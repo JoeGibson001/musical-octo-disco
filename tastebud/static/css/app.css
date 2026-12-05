@@ -1,0 +1,105 @@
+:root {
+  color-scheme: dark;
+  --bg: #000;
+  --card: #16161a;
+  --text: #f2f2f2;
+  --muted: #9a9aa3;
+  --accent: #ff4f6d;
+  --error: #ff7a7a;
+  --radius: 14px;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.screen {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.25rem;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+}
+
+.brand {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: 0.02em;
+}
+
+.card {
+  width: min(100%, 22rem);
+  background: var(--card);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+input {
+  font: inherit;
+  font-size: 1rem;
+  color: var(--text);
+  background: #0c0c0f;
+  border: 1px solid #2c2c33;
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+}
+
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent);
+  border: 0;
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.error {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--error);
+  font-size: 0.9rem;
+}
+
+.version {
+  font-size: 0.8rem;
+}

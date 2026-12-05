@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <title>Tastebud</title>
+    <link rel="stylesheet" href="/static/css/app.css" />
+    <script type="module" src="/static/js/app.js"></script>
+  </head>
+  <body>
+    <main class="screen">
+      <h1 class="brand">Tastebud</h1>
+
+      <section id="login-view" class="card" hidden>
+        <form id="login-form" autocomplete="on">
+          <label>
+            Username
+            <input name="username" autocomplete="username" autocapitalize="none" required />
+          </label>
+          <label>
+            Password
+            <input name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit">Log in</button>
+          <p id="login-error" class="error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="home-view" class="card" hidden>
+        <p>Logged in as <strong id="who"></strong> <span id="role" class="muted"></span></p>
+        <p class="muted">The video player arrives in Phase 3.</p>
+        <button id="logout" type="button">Log out</button>
+      </section>
+
+      <p class="version muted">v<span id="version"></span></p>
+    </main>
+  </body>
+</html>

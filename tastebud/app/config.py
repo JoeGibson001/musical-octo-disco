@@ -1,0 +1,77 @@
+"""Settings for the tastebud web app, read from environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _env(name)
+    return int(raw) if raw else default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _env(name).lower()
+    if not raw:
+        return default
+    return raw in {"1", "true", "yes", "on"}
+
+
+def read_version() -> str:
+    """Find the repo's VERSION file (it sits above the app package)."""
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "VERSION"
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8").strip()
+    return "0.0.0"
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path = Path("/data")
+    media_dir: Path = Path("/media")
+    database_url: str = ""
+    admin_username: str = ""
+    admin_password: str = field(default="", repr=False)
+    # Token the importer uses to call our /internal API.
+    importer_token: str = field(default="", repr=False)
+    # Token we use to call the importer's API.
+    importer_api_token: str = field(default="", repr=False)
+    importer_url: str = "http://tastebud-importer:8000"
+    cookie_secure: bool = True
+    session_days: int = 365
+    login_max_failures: int = 5
+    login_window_minutes: int = 15
+    min_password_length: int = 12
+    timezone: str = "Australia/Sydney"
+    version: str = field(default_factory=read_version)
+
+    def __post_init__(self) -> None:
+        if not self.database_url:
+            url = f"sqlite:///{(self.data_dir / 'tastebud.db').as_posix()}"
+            object.__setattr__(self, "database_url", url)
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        return cls(
+            data_dir=Path(_env("DATA_DIR", "/data")),
+            media_dir=Path(_env("MEDIA_DIR", "/media")),
+            database_url=_env("DATABASE_URL"),
+            admin_username=_env("ADMIN_USERNAME"),
+            admin_password=os.environ.get("ADMIN_PASSWORD", ""),
+            importer_token=_env("IMPORTER_TOKEN"),
+            importer_api_token=_env("IMPORTER_API_TOKEN"),
+            importer_url=_env("IMPORTER_URL", "http://tastebud-importer:8000"),
+            cookie_secure=_env_bool("COOKIE_SECURE", True),
+            session_days=_env_int("SESSION_DAYS", 365),
+            login_max_failures=_env_int("LOGIN_MAX_FAILURES", 5),
+            login_window_minutes=_env_int("LOGIN_WINDOW_MINUTES", 15),
+            min_password_length=_env_int("MIN_PASSWORD_LENGTH", 12),
+            timezone=_env("TZ", "Australia/Sydney"),
+        )

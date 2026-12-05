@@ -1,0 +1,1 @@
+"""Tastebud web app."""

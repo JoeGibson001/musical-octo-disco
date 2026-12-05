@@ -82,8 +82,18 @@ They share a media volume. The importer writes files into it; `tastebud` only re
 | Downloader | `yt-dlp` with plugin support (section 11), and `ffmpeg`, in the importer image. |
 | Scheduler | APScheduler inside the importer. |
 | Auth | Local accounts, passwords hashed with argon2 (`argon2-cffi`), long-lived server-side session cookie (the phone should stay logged in). Service-to-service calls use shared bearer tokens from env. |
+| Server | `uvicorn`, started with `--factory` (`app.main:create_app`). |
+| HTTP client | `httpx` (FastAPI's test client, and calls between the services). |
+| Dev tools | `pytest` and `ruff`, in `requirements-dev.txt` only. |
 
 Vendor any front-end files into `static/vendor/`. No CDNs.
+
+### Development workflow
+
+- This PC has **no local Python**. Run checks inside Docker with `.\scripts\check.ps1` (builds a `dev` image per service, mounts the repo at `/src`, then runs `ruff format`, `ruff check` and `pytest`).
+- Each Dockerfile has three stages: `base` (runtime deps), `dev` (adds dev deps) and `runtime` (the app). Build from the repo root, e.g. `docker build -f tastebud/Dockerfile .`.
+- Both services use the package name `app`, an app factory `create_app(settings)` that stores settings, engine and sessionmaker on `app.state`, and run their Alembic migrations on start. Tests build an app per test with a temp DB.
+- The local `.env` uses Docker named volumes (no `*_PATH` lines) and `COOKIE_SECURE=false`.
 
 ## 4. Data model (tastebud)
 
@@ -283,6 +293,8 @@ A watch is something the importer checks for new videos:
 
 - **Production**: Joe's **Unraid** server with the **Docker Compose Manager** plugin, behind his **SWAG** reverse proxy, **reachable from the internet**.
 - **Development**: Windows with Docker Desktop, in `C:\Users\JoeGibson\Claude Code\Test`.
+- **Unraid folders** (Joe's choice): appdata `/mnt/user/appdata/tastebud`, media `/mnt/user/transcode/tastebud`.
+- **Unraid access**: Claude drives the Unraid web UI through Claude in Chrome. Use it **only** to deploy and update Tastebud. Ask Joe before touching anything else there (other containers, SWAG, shares, settings). Never run the tests on Unraid. Never type secrets into Unraid; generate them on the server (e.g. `openssl rand -hex 32`).
 - `docker-compose.yml` with both services and volumes for `/data` (each service's DB, config, plugins, cookies) and `/media` (shared). Unraid-friendly paths in `.env.example` (e.g. `/mnt/user/appdata/tastebud` and `/mnt/user/media/tastebud`) and `PUID` / `PGID` so files are owned correctly.
 - Only `tastebud` is exposed through SWAG. The importer and `/internal` routes stay on the compose network.
 - Sample SWAG conf in `deploy/swag/` with range-request friendly settings (no buffering of video responses) and the `/internal` path blocked.
@@ -314,6 +326,7 @@ importer/                 importer service
   migrations/ tests/
   Dockerfile
 deploy/swag/
+scripts/                  check.ps1 (ruff + pytest in Docker)
 docker-compose.yml
 .env.example
 VERSION
@@ -328,7 +341,7 @@ Business logic lives in `services/`. Routers stay thin.
 
 Work through these in order. Finish, test and commit each phase before starting the next. Tick them off here as they complete.
 
-- [ ] **Phase 1: Foundation**: (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
+- [x] **Phase 1: Foundation** (v0.1.0): (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
 - [ ] **Phase 2: Importer**: sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
 - [ ] **Phase 3: Player**: PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
 - [ ] **Phase 4: Verdicts and feed**: swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
@@ -351,15 +364,12 @@ Work through these in order. Finish, test and commit each phase before starting 
   - The remote URL includes the username, so Git Credential Manager uses the JoeGibson001 sign-in for this repo: `https://JoeGibson001@github.com/JoeGibson001/musical-octo-disco.git`
   - `user.name` and `user.email` are set with `git config` (no `--global`) inside the repo.
   - Before the first push, check with `git config user.name` and `git remote -v`. If a push fails with a 403 or "permission denied", stop and tell Joe rather than trying other credentials.
-- **End of every change**: finish with one copy/paste PowerShell block that runs the git commands first (`git add`, `git commit`, `git push`), followed by the Docker build and restart command. Example:
-
-```powershell
-git add -A
-git commit -m "v0.1.5: add undo for last verdict"
-git push
-docker compose build; docker compose up -d
-```
-
+- **End of every change**: Claude does the whole loop itself and does **not** hand Joe commands to run (Joe's instruction, 5 Dec 2026):
+  1. Run `.\scripts\check.ps1` (tests on Windows Docker only, never on Unraid).
+  2. Bump `VERSION`, add a `CHANGELOG.md` line, `git add -A`, `git commit -m "v0.1.5: ..."`, `git push`.
+  3. Rebuild and restart locally (`docker compose build; docker compose up -d`).
+  4. Update the Unraid deployment (section 12, "Unraid deployment").
+- Keep working through the build phases without stopping for confirmation; ask only when a decision is genuinely Joe's.
 - Australian English in the UI ("Favourites", "colour").
 - Dates shown as `5 Dec 2026`, times in `Australia/Sydney`. Store UTC in the DBs.
 - Type hints everywhere. Format with `ruff format`, lint with `ruff check`. Run `pytest` before each commit.

@@ -1,0 +1,24 @@
+# Secrets and local config
+.env
+*.cookies.txt
+cookies*.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
+/data/
+/media/
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

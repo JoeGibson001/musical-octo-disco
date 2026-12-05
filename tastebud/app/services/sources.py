@@ -19,6 +19,13 @@ def list_sources(db: Session) -> list[Source]:
     return list(db.scalars(select(Source).order_by(Source.name)))
 
 
+def update_source(db: Session, source: Source, *, use_proxy: bool | None = None) -> Source:
+    if use_proxy is not None:
+        source.use_proxy = use_proxy
+    db.commit()
+    return source
+
+
 def get_source_by_platform(db: Session, platform: str) -> Source | None:
     return db.scalar(select(Source).where(Source.platform == platform))
 

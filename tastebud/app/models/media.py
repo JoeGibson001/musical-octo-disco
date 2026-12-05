@@ -16,6 +16,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -48,6 +49,9 @@ class Source(Base):
     creator_url_suffix: Mapped[str] = mapped_column(String(255), default="")
     tag_url_suffix: Mapped[str] = mapped_column(String(255), default="")
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # When the importer has a proxy (PROXY_URL), fetch from this site through it.
+    # Off: this site connects directly (DNS still goes over HTTPS).
+    use_proxy: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 

@@ -15,6 +15,12 @@ DNS:
   through the proxy when one is set. The DoH endpoints are IP addresses, so no
   lookup is needed to reach them. If DoH fails the lookup fails: no fallback.
   (With a proxy, source names are resolved by the proxy and never looked up here.)
+
+Per source:
+  A source can be set to skip the proxy (tastebud's admin menu). The importer runs
+  that source's job inside direct(), which lets that thread (only) connect
+  directly and send its DoH lookups directly. Everything else stays guarded, and
+  anything unsure (an unknown source, tastebud unreachable) uses the proxy.
 """
 
 from __future__ import annotations
@@ -25,7 +31,8 @@ import os
 import socket
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -48,6 +55,7 @@ _original_connect_ex = socket.socket.connect_ex
 
 _lock = threading.Lock()
 _active: Guard | None = None
+_local = threading.local()
 
 
 class NetworkPolicyError(ConnectionRefusedError):
@@ -128,19 +136,21 @@ class DohResolver:
     transport: httpx.BaseTransport | None = None
     clock: Callable[[], float] = time.monotonic
     _cache: dict[tuple[str, str], tuple[float, list[str]]] = field(default_factory=dict)
-    _client: httpx.Client | None = None
+    _clients: dict[bool, httpx.Client] = field(default_factory=dict)
 
     def client(self) -> httpx.Client:
-        if self._client is None:
-            self._client = httpx.Client(
+        """Through the proxy, unless this thread is running a direct source."""
+        via_proxy = bool(self.proxy_url) and not is_direct()
+        if via_proxy not in self._clients:
+            self._clients[via_proxy] = httpx.Client(
                 # (A test transport replaces the network, proxy included.)
-                proxy=None if self.transport else (self.proxy_url or None),
+                proxy=self.proxy_url if via_proxy and not self.transport else None,
                 timeout=self.timeout,
                 trust_env=False,
                 transport=self.transport,
                 headers={"Accept": "application/dns-json"},
             )
-        return self._client
+        return self._clients[via_proxy]
 
     def resolve(self, name: str, rtype: str) -> list[str]:
         """Addresses for a name ("A" or "AAAA"). [] if it has none; gaierror if DoH fails."""
@@ -234,7 +244,7 @@ class Guard:
         if not _is_ip(host):
             host = self.getaddrinfo(host, port, 0, socket.SOCK_STREAM)[0][4][0]
             address = (host, port, *address[2:])
-        if self.proxy is None:
+        if self.proxy is None or is_direct():
             return address
         ip = ipaddress.ip_address(host.split("%", 1)[0])
         if (host, port) == self.proxy or not ip.is_global:
@@ -244,6 +254,21 @@ class Guard:
         raise NetworkPolicyError(
             f"Blocked a direct connection to {host}:{port}: all traffic must go through the proxy."
         )
+
+
+@contextmanager
+def direct() -> Iterator[None]:
+    """Let this thread skip the proxy (a source set to connect directly). DNS stays on HTTPS."""
+    previous = getattr(_local, "direct", False)
+    _local.direct = True
+    try:
+        yield
+    finally:
+        _local.direct = previous
+
+
+def is_direct() -> bool:
+    return getattr(_local, "direct", False)
 
 
 def _guarded_connect(sock: socket.socket, address: Any) -> None:

@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.models import Creator, Source, Tag, Video, VideoMetrics
 from app.services.sources import SourceError, build_watch_url
-from tests.conftest import INTERNAL_TOKEN
+from tests.conftest import INTERNAL_TOKEN, csrf
 
 AUTH = {"Authorization": f"Bearer {INTERNAL_TOKEN}"}
 
@@ -157,6 +157,24 @@ def test_older_metrics_do_not_overwrite_newer(app: FastAPI, client: TestClient) 
 def test_internal_endpoints_need_token(client: TestClient) -> None:
     assert client.post("/internal/videos", json=video_body()).status_code == 401
     assert client.post("/internal/metrics", json={"items": []}).status_code == 401
+    assert client.get("/internal/sources").status_code == 401
+
+
+def test_proxy_choice_per_source(client: TestClient, admin_client: TestClient) -> None:
+    # New and seeded sources use the proxy by default.
+    listed = client.get("/internal/sources", headers=AUTH).json()
+    youtube = next(s for s in listed if s["platform"] == "youtube")
+    assert youtube["use_proxy"] is True
+    path = f"/api/v1/admin/sources/{youtube['id']}"
+    response = admin_client.patch(path, json={"use_proxy": False}, headers=csrf(admin_client))
+    assert response.status_code == 200
+    assert response.json()["use_proxy"] is False
+    listed = client.get("/internal/sources", headers=AUTH).json()
+    assert next(s for s in listed if s["platform"] == "youtube")["use_proxy"] is False
+    missing = admin_client.patch(
+        "/api/v1/admin/sources/999", json={"use_proxy": True}, headers=csrf(admin_client)
+    )
+    assert missing.status_code == 404
 
 
 def _yt() -> Source:

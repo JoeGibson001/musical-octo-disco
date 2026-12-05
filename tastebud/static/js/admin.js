@@ -297,6 +297,46 @@ export function openAdmin({ onLibraryChanged }) {
     return rows;
   }
 
+  // --- sources: proxy or direct ---
+  const sourceBox = el("div", {}, el("p", { className: "muted" }, "Loading..."));
+  async function loadSources() {
+    try {
+      const [list, status] = await Promise.all([
+        api("GET", "/admin/sources"),
+        api("GET", "/admin/importer/status").catch(() => null),
+      ]);
+      const proxy = status ? status.proxy : null;
+      const note = !status
+        ? "Couldn't reach the importer to check its proxy."
+        : proxy
+          ? `Proxy: ${proxy}. Ticked sources are fetched through it; unticked ones connect directly. DNS is always encrypted.`
+          : "No proxy is set on this server (PROXY_URL), so every source connects directly. DNS is always encrypted.";
+      sourceBox.replaceChildren(
+        el("p", { className: "muted small" }, note),
+        el("div", { className: "checks" }, ...list.map((s) => sourceRow(s))),
+      );
+    } catch (err) {
+      sourceBox.replaceChildren(el("p", { className: "error" }, err instanceof ApiError ? err.message : "Could not load."));
+    }
+  }
+
+  function sourceRow(s) {
+    const box = el("input", { type: "checkbox", checked: s.use_proxy });
+    box.addEventListener("change", async () => {
+      box.disabled = true;
+      try {
+        await api("PATCH", `/admin/sources/${s.id}`, { use_proxy: box.checked });
+        toast(box.checked ? `${s.name} goes through the proxy.` : `${s.name} connects directly.`);
+      } catch (err) {
+        box.checked = !box.checked;
+        toast(err instanceof ApiError ? err.message : "Could not save.");
+      } finally {
+        box.disabled = false;
+      }
+    });
+    return el("label", { className: "check" }, box, el("span", {}, `${s.name}: use the proxy`));
+  }
+
   // --- guest visibility ---
   const visibility = el("div", {}, el("p", { className: "muted" }, "Loading..."));
   async function loadVisibility() {
@@ -376,6 +416,8 @@ export function openAdmin({ onLibraryChanged }) {
       el("button", { type: "button", className: "button small", onClick: () => refreshJobs() }, "Refresh"),
     ),
     jobs,
+    el("h3", {}, "Sources"),
+    sourceBox,
     el("h3", {}, "Guest access"),
     visibility,
     el("p", { className: "muted small" }, "The media library, users and the rest of the admin tools arrive in a later update."),
@@ -383,6 +425,7 @@ export function openAdmin({ onLibraryChanged }) {
 
   refreshJobs();
   loadVisibility();
+  loadSources();
   loadWatches();
   syncWatchForm();
   return overlay;

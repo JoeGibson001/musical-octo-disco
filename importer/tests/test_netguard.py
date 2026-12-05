@@ -220,5 +220,45 @@ def test_ytdlp_uses_the_proxy_and_its_own_downloader(tmp_path: Path) -> None:
     assert opts["proxy"] == PROXY
     assert opts["external_downloader"] == {"default": "native"}
     plain = YtDlpDownloader(make_settings(tmp_path), lambda line: None)._base_opts()
-    assert "proxy" not in plain
+    assert plain["proxy"] == ""  # direct, and never HTTPS_PROXY from the environment
     assert plain["external_downloader"] == {"default": "native"}
+
+
+# --- per source -----------------------------------------------------------------------------
+
+
+def test_direct_lets_only_this_thread_skip_the_proxy() -> None:
+    import threading
+
+    guard, _ = install(PROXY)
+    with netguard.direct():
+        assert netguard.is_direct()
+        assert guard.check(("93.184.216.34", 443)) == ("93.184.216.34", 443)
+        # Another thread at the same moment is still held to the proxy.
+        errors: list[Exception] = []
+
+        def other() -> None:
+            try:
+                guard.check(("93.184.216.34", 443))
+            except netguard.NetworkPolicyError as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=other)
+        thread.start()
+        thread.join()
+        assert len(errors) == 1
+    assert not netguard.is_direct()
+    with pytest.raises(netguard.NetworkPolicyError):
+        guard.check(("93.184.216.34", 443))
+
+
+def test_doh_goes_direct_only_for_a_direct_source() -> None:
+    resolver = netguard.DohResolver(list(netguard.DEFAULT_DOH_URLS), PROXY)
+    proxied = resolver.client()
+    with netguard.direct():
+        plain = resolver.client()
+    assert proxied is not plain
+    assert proxied._mounts and not plain._mounts  # only the first goes through the proxy
+    # With no proxy configured there is only the direct client.
+    bare = netguard.DohResolver(list(netguard.DEFAULT_DOH_URLS))
+    assert not bare.client()._mounts

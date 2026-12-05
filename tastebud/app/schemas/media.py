@@ -95,6 +95,13 @@ class SourceOut(BaseModel):
     creator_url_suffix: str
     tag_url_suffix: str
     is_enabled: bool
+    use_proxy: bool = True
+
+
+class SourcePatch(BaseModel):
+    """Change a source. (Phase 7 adds the name, URLs and suffixes.)"""
+
+    use_proxy: bool | None = None
 
 
 class ImportIn(BaseModel):

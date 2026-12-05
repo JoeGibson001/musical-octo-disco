@@ -48,14 +48,19 @@ class WatchBusyError(RuntimeError):
     pass
 
 
-def source_key(watch: Watch) -> str:
-    if watch.platform:
-        return watch.platform
-    host = (urlsplit(watch.url).hostname or "").lower()
+def bare_host(url: str) -> str:
+    """The URL's host without www. or m., lowercased."""
+    host = (urlsplit(url).hostname or "").lower()
     for prefix in ("www.", "m."):
         if host.startswith(prefix):
             host = host[len(prefix) :]
-    return host or "unknown"
+    return host
+
+
+def source_key(watch: Watch) -> str:
+    if watch.platform:
+        return watch.platform
+    return bare_host(watch.url) or "unknown"
 
 
 def list_watches(db: Session) -> list[Watch]:

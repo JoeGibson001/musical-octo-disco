@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from app.deps import DbDep, SettingsDep, csrf_protect, require_admin
 from app.models import Source
 from app.schemas.feed import VisibilityIn, VisibilityOut
-from app.schemas.media import ImportIn, SourceOut, WatchIn, WatchPatch
+from app.schemas.media import ImportIn, SourceOut, SourcePatch, WatchIn, WatchPatch
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
 from app.services import sources, users, visibility
 from app.services.importer_client import ImporterClient, ImporterError
@@ -59,6 +59,15 @@ def _importer_call(fn: Callable[[], Any]) -> Any:
 @router.get("/sources", response_model=list[SourceOut])
 def list_sources(db: DbDep) -> list[SourceOut]:
     return [SourceOut.model_validate(s) for s in sources.list_sources(db)]
+
+
+@router.patch("/sources/{source_id}", response_model=SourceOut)
+def update_source(source_id: int, body: SourcePatch, db: DbDep) -> SourceOut:
+    """For now: whether the importer fetches from this source through the proxy."""
+    source = db.get(Source, source_id)
+    if source is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such source.")
+    return SourceOut.model_validate(sources.update_source(db, source, use_proxy=body.use_proxy))
 
 
 @router.get("/importer/status")

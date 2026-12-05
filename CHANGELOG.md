@@ -2,6 +2,14 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.8 - 5 Dec 2026
+
+Proxy or direct, per source.
+
+- Each source has a "use the proxy" setting (Admin > Sources), on by default for every source, including new ones. Untick a source and its imports and watch checks connect directly instead of through `PROXY_URL`. DNS stays on HTTPS either way.
+- The importer asks tastebud (`GET /internal/sources`) at the start of each job. If it can't tell (tastebud unreachable, or a URL that matches no source), it uses the proxy, so nothing leaks by accident. The job log says which way it went.
+- Only the job's own thread may go direct; the leak guard still blocks everything else.
+
 ## 0.1.7 - 5 Dec 2026
 
 Importer network: proxy only, and no plaintext DNS.

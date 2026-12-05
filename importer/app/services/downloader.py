@@ -112,8 +112,9 @@ class YtDlpDownloader:
             # itself (it would bypass the network guard). ffmpeg only remuxes local files.
             "external_downloader": {"default": "native"},
         }
-        if self.settings.proxy_url:
-            opts["proxy"] = self.settings.proxy_url
+        # Always set, so yt-dlp never picks up HTTPS_PROXY from the environment on its own:
+        # "" means direct (no proxy configured, or a source set to skip it).
+        opts["proxy"] = self.settings.proxy_url
         return opts
 
     def list(self, url: str, limit: int) -> Listing:

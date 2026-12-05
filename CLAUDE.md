@@ -101,7 +101,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 Core tables (names indicative):
 
 - `users`: id, username, password_hash, role (`admin` / `user`), is_active, created_at, last_login_at.
-- `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
+- `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
 - `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
 - `video_metrics`: video_id, view_count, like_count, comment_count, repost_count, fetched_at, plus a computed `popularity` (section 6). Keep a small history (one row per refresh) so the trend can be used later; the feed uses the latest.
@@ -289,7 +289,7 @@ A watch is something the importer checks for new videos:
 
 ### Network
 
-- `PROXY_URL` (Joe's privoxy, `http://10.38.1.2:8119`, unauthenticated): all HTTP/S traffic to sources must go through it when it is set, with no leakage. yt-dlp gets `proxy` and `external_downloader: native`; `services/netguard.py` also refuses direct connections to public addresses from the importer process while a proxy is set.
+- `PROXY_URL` (Joe's privoxy, `http://10.38.1.2:8119`, unauthenticated): all HTTP/S traffic to sources must go through it when it is set, with no leakage. Each source has a `use_proxy` setting (default on; Admin > Sources). A source set to skip it connects directly; the importer asks tastebud (`GET /internal/sources`) per job and uses the proxy whenever unsure. The proxy is only required on Unraid; the local `.env` leaves it commented out. yt-dlp gets `proxy` and `external_downloader: native`; `services/netguard.py` also refuses direct connections to public addresses from the importer process while a proxy is set.
 - No plaintext DNS: outside names are resolved over DNS over HTTPS (`DOH_URLS`, IP-literal endpoints), via the proxy when set, with no fallback. Only dotless container names and localhost use Docker's resolver.
 - Anything new in the importer that talks to the network (yt-dlp updates, pip for `EXTRA_PIP_PACKAGES`, plugin downloads) must go through the proxy too; child processes inherit `HTTP(S)_PROXY`.
 

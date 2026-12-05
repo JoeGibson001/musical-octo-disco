@@ -51,6 +51,25 @@ class TastebudClient:
                 time.sleep(self.backoff * (attempt + 1))
         raise TastebudError(f"tastebud {path} failed: {last_error}")
 
+    def _get(self, path: str) -> Any:
+        try:
+            with httpx.Client(
+                trust_env=False,
+                base_url=self.base_url,
+                transport=self.transport,
+                timeout=10,
+                headers={"Authorization": f"Bearer {self._token}"},
+            ) as client:
+                response = client.get(path)
+                response.raise_for_status()
+                return response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise TastebudError(f"tastebud {path} failed: {type(exc).__name__}") from None
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        """Sources with their base URL and whether the importer should use the proxy."""
+        return self._get("/internal/sources")
+
     def register_video(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._post("/internal/videos", payload)
 

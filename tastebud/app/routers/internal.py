@@ -8,8 +8,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.deps import DbDep, require_importer_token
-from app.schemas.media import MetricsBulkIn, MetricsBulkOut, VideoIn, VideoRegisteredOut
-from app.services import media
+from app.schemas.media import (
+    MetricsBulkIn,
+    MetricsBulkOut,
+    SourceOut,
+    VideoIn,
+    VideoRegisteredOut,
+)
+from app.services import media, sources
 
 router = APIRouter(
     prefix="/internal", tags=["internal"], dependencies=[Depends(require_importer_token)]
@@ -20,6 +26,12 @@ router = APIRouter(
 def ping() -> dict[str, str]:
     """Lets the importer check that it can reach tastebud and its token works."""
     return {"status": "ok"}
+
+
+@router.get("/sources", response_model=list[SourceOut])
+def list_sources(db: DbDep) -> list[SourceOut]:
+    """The importer asks before each job whether that source goes through the proxy."""
+    return [SourceOut.model_validate(s) for s in sources.list_sources(db)]
 
 
 @router.post("/videos", response_model=VideoRegisteredOut)

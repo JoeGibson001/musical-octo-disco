@@ -217,3 +217,76 @@ def test_runner_recovers_interrupted_jobs(factory, settings, h264_clip) -> None:
         job = db.get(Job, job.id)
         assert job.status == JOB_DONE
         assert "Restarted" in job.log
+
+
+class SourcesTastebud(FakeTastebud):
+    def __init__(self, use_proxy: bool | None) -> None:
+        super().__init__()
+        self.use_proxy = use_proxy
+
+    def list_sources(self) -> list[dict[str, Any]]:
+        if self.use_proxy is None:
+            raise TastebudError("down")
+        return [
+            {
+                "id": 1,
+                "name": "YouTube",
+                "platform": "youtube",
+                "base_url": "https://www.youtube.com",
+                "use_proxy": self.use_proxy,
+            }
+        ]
+
+
+class NetworkSpy(FakeDownloader):
+    """Records the proxy setting and whether the thread was allowed to go direct."""
+
+    def __init__(self, clip: Path, settings: Any) -> None:
+        super().__init__(clip, ["a1"])
+        self.proxy = settings.proxy_url
+        self.direct_while_listing: bool | None = None
+
+    def list(self, url: str, limit: int) -> Listing:
+        from app.services import netguard
+
+        self.direct_while_listing = netguard.is_direct()
+        return super().list(url, limit)
+
+
+def _spy_run(factory, tmp_path, h264_clip, use_proxy: bool | None, url: str) -> tuple:
+    from tests.conftest import make_settings
+
+    settings = make_settings(tmp_path, proxy_url="http://10.38.1.2:8119")
+    spies: list[NetworkSpy] = []
+
+    def make(s, log):
+        spies.append(NetworkSpy(h264_clip, s))
+        return spies[-1]
+
+    runner = jobs.JobRunner(factory, settings, SourcesTastebud(use_proxy), downloader_factory=make)
+    job = _run(factory, runner, url=url)
+    return job, spies[0]
+
+
+def test_source_set_to_skip_the_proxy_goes_direct(factory, tmp_path, h264_clip) -> None:
+    job, spy = _spy_run(factory, tmp_path, h264_clip, False, "https://m.youtube.com/@x/shorts")
+    assert job.status == JOB_DONE, job.log
+    assert spy.proxy == ""
+    assert spy.direct_while_listing is True
+    assert "Network: direct (YouTube is set to skip the proxy)." in job.log
+
+
+def test_source_using_the_proxy(factory, tmp_path, h264_clip) -> None:
+    job, spy = _spy_run(factory, tmp_path, h264_clip, True, "https://www.youtube.com/@x/shorts")
+    assert spy.proxy == "http://10.38.1.2:8119"
+    assert spy.direct_while_listing is False
+    assert "Network: through the proxy." in job.log
+
+
+def test_unknown_source_or_tastebud_down_uses_the_proxy(factory, tmp_path, h264_clip) -> None:
+    _, spy = _spy_run(factory, tmp_path, h264_clip, False, "https://vimeo.com/123")
+    assert spy.proxy == "http://10.38.1.2:8119"
+    job, spy = _spy_run(factory, tmp_path, h264_clip, None, "https://www.youtube.com/@x/shorts")
+    assert spy.proxy == "http://10.38.1.2:8119"
+    assert spy.direct_while_listing is False
+    assert "couldn't ask tastebud" in job.log

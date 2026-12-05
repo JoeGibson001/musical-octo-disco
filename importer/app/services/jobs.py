@@ -20,6 +20,8 @@ import queue
 import shutil
 import threading
 from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -40,7 +42,7 @@ from app.models import (
     Job,
     Watch,
 )
-from app.services import metadata, watches
+from app.services import metadata, netguard, watches
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
 from app.services.tastebud_client import TastebudClient, TastebudError
 from app.services.transcode import ProbeResult, finalise_mp4
@@ -151,8 +153,13 @@ class JobRunner:
                 db.commit()
 
             rate_limited = False
+            network = ExitStack()
             try:
-                downloader = self.downloader_factory(self.settings, write_log)
+                settings = self.settings
+                if not self._use_proxy(db, job, write_log):
+                    network.enter_context(netguard.direct())
+                    settings = replace(settings, proxy_url="")
+                downloader = self.downloader_factory(settings, write_log)
                 self._retry_unregistered(db, write_log)
                 limit = job.max_items or self.settings.default_import_limit
                 listing = downloader.list(job.url, limit)
@@ -194,6 +201,7 @@ class JobRunner:
                 job.error = f"{type(exc).__name__}: {exc}"[:2000]
                 write_log(f"Failed: {job.error}")
             finally:
+                network.close()
                 job.finished_at = utcnow()
                 if job.kind == JOB_KIND_WATCH:
                     try:
@@ -202,6 +210,36 @@ class JobRunner:
                         log.exception("Could not record the result of job %s", job.id)
                 db.commit()
                 shutil.rmtree(self.settings.incoming_dir / f"job{job.id}", ignore_errors=True)
+
+    def _use_proxy(self, db: Session, job: Job, write_log: LogFn) -> bool:
+        """Through the proxy unless this job's source is set to skip it (tastebud's admin).
+
+        Anything unsure (no matching source, tastebud unreachable) uses the proxy.
+        """
+        if not self.settings.proxy_url:
+            return True  # no proxy configured: everything is direct anyway
+        try:
+            listed = self.client.list_sources()
+        except Exception:
+            write_log("Network: through the proxy (couldn't ask tastebud about this source).")
+            return True
+        source_id = None
+        if job.watch_id is not None:
+            watch = db.get(Watch, job.watch_id)
+            source_id = watch.source_id if watch else None
+        source = next(
+            (s for s in listed if source_id is not None and s.get("id") == source_id), None
+        )
+        host = watches.bare_host(job.url)
+        if source is None and host:
+            source = next(
+                (s for s in listed if watches.bare_host(s.get("base_url") or "") == host), None
+            )
+        if source is not None and source.get("use_proxy") is False:
+            write_log(f"Network: direct ({source.get('name')} is set to skip the proxy).")
+            return False
+        write_log("Network: through the proxy.")
+        return True
 
     def _stop_after(self, db: Session, job: Job) -> int | None:
         """Later watch checks stop downloading after this many already-imported videos in a row."""

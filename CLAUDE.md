@@ -93,7 +93,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 - This PC has **no local Python**. Run checks inside Docker with `.\scripts\check.ps1` (builds a `dev` image per service, mounts the repo at `/src`, then runs `ruff format`, `ruff check` and `pytest`).
 - Each Dockerfile has three stages: `base` (runtime deps), `dev` (adds dev deps) and `runtime` (the app). Build from the repo root, e.g. `docker build -f tastebud/Dockerfile .`.
 - Both services use the package name `app`, an app factory `create_app(settings)` that stores settings, engine and sessionmaker on `app.state`, and run their Alembic migrations on start. Tests build an app per test with a temp DB.
-- The local `.env` uses Docker named volumes (no `*_PATH` lines) and `COOKIE_SECURE=false`. It also holds a local-only test admin (`TEST_ADMIN_USERNAME` / `TEST_ADMIN_PASSWORD`) for browser testing.
+- The local `.env` keeps data in git-ignored folders in the repo so Joe can see them (Joe, 5 Dec 2026): `TASTEBUD_DATA_PATH=./appdata/tastebud`, `IMPORTER_DATA_PATH=./appdata/importer` (plugins in `appdata\importer\yt-dlp-plugins`), `SECRETS_PATH=./appdata/secrets`, `MEDIA_PATH=./media`. The old named volumes (`tastebud_*`) are left as a backup. It also sets `COOKIE_SECURE=false`. It also holds a local-only test admin (`TEST_ADMIN_USERNAME` / `TEST_ADMIN_PASSWORD`) for browser testing.
 - Front-end checks: the desktop app's built-in browser pane doesn't support service workers; check those in Chrome. `/static` is served with `Cache-Control: no-cache` so updates show at once.
 
 ## 4. Data model (tastebud)
@@ -176,6 +176,8 @@ No bottom bar.
 ### Admin menu (admins only)
 
 Every admin route and API checks the role on the server; hiding the menu item isn't the protection.
+
+Two places (Joe, 5 Dec 2026): the **pop-out** (burger > Admin) keeps the quick tools (import, watches, schedule, jobs, sources, plugins), and the **advanced admin page** at `/admin` (non-admins are redirected to `/`) has tabs for Videos (search, filter, sort, edit title, re-tag, hide, delete), Tags (similar-name groups, merge, rename, hide, delete), Creators (merge on the same source, rename, hide) and Users and access (create users including admins, role, disable, reset password, and each viewer's source visibility, guests included). Like and dislike counts there are Tastebud users' verdicts, never the source site's likes. Lists sort by user likes, dislikes, videos and more.
 
 - **Media library**: search and filter all videos (by source, creator, tag, status, date, popularity), view metadata and metrics, edit title and tags, hide or unhide, delete (removes the DB rows, video, thumbnail and metadata JSON), re-download, refresh metrics.
 - **Tags**: list with video counts, rename, merge, hide, delete. "Watch this tag" on a source that has a tag suffix.
@@ -356,7 +358,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [x] **Phase 5: Library** (v0.1.5): collections, moods with rules, filtered views, Taste screen.
 - [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
-- [ ] **Phase 7: Admin**: media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
+- [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
 - [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends.
 

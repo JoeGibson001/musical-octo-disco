@@ -558,6 +558,11 @@ export function openAdmin({ onLibraryChanged }) {
   }
 
   body.append(
+    el(
+      "a",
+      { className: "button admin-advanced", href: "/admin" },
+      "Advanced admin: videos, tags, creators, users and access",
+    ),
     el("h3", {}, "Import videos"),
     importForm,
     el(

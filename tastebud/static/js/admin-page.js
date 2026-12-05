@@ -1,0 +1,968 @@
+// The advanced admin page (/admin): videos, tags, creators, and users with the
+// sources each one can see. The quick admin tools stay in the pop-out in the app.
+// Like and dislike counts here are from Tastebud's users, not the source sites.
+
+import { api, ApiError } from "./api.js";
+import { el, formatCount, formatDate, formatDateTime, formatDuration } from "./format.js";
+import { toast } from "./sheets.js";
+
+const TABS = [
+  ["videos", "Videos"],
+  ["tags", "Tags"],
+  ["creators", "Creators"],
+  ["users", "Users and access"],
+];
+
+const MODE_LABELS = {
+  all: "All sources, including new ones",
+  all_except: "All sources except the ticked ones",
+  only: "Only the ticked sources",
+};
+
+const PAGE = 50;
+const panel = document.getElementById("panel");
+const tabBar = document.querySelector(".ap-tabs");
+let sources = [];
+let me = null;
+
+// Filters carried from one tab to another ("videos with this tag").
+const videoState = {
+  q: "",
+  source_id: "",
+  status: "",
+  sort: "imported",
+  order: "desc",
+  creator: null, // { id, name }
+  tag: null, // { id, name }
+};
+
+// --- helpers ---------------------------------------------------------------------------------
+
+function message(err, fallback) {
+  return err instanceof ApiError ? err.message : fallback;
+}
+
+function query(params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== "" && value !== null && value !== undefined) search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+}
+
+function debounce(fn, ms = 300) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+/** A button that needs a second press within 4 seconds. */
+function confirmButton(label, confirmLabel, action, className = "button small danger") {
+  const button = el("button", { type: "button", className }, label);
+  button.addEventListener("click", async () => {
+    if (button.dataset.armed !== "1") {
+      button.dataset.armed = "1";
+      button.textContent = confirmLabel;
+      setTimeout(() => {
+        button.dataset.armed = "";
+        button.textContent = label;
+      }, 4000);
+      return;
+    }
+    button.disabled = true;
+    try {
+      await action();
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return button;
+}
+
+function select(options, value, onChange, label) {
+  const node = el(
+    "select",
+    { "aria-label": label },
+    ...options.map(([v, text]) => el("option", { value: v, selected: String(v) === String(value) }, text)),
+  );
+  node.addEventListener("change", () => onChange(node.value));
+  return node;
+}
+
+function orderButton(state, onChange) {
+  const button = el("button", { type: "button", className: "button small" });
+  const sync = () => {
+    button.textContent = state.order === "desc" ? "Descending" : "Ascending";
+  };
+  sync();
+  button.addEventListener("click", () => {
+    state.order = state.order === "desc" ? "asc" : "desc";
+    sync();
+    onChange();
+  });
+  return button;
+}
+
+function searchBox(state, placeholder, onChange) {
+  const input = el("input", { type: "search", placeholder, value: state.q, "aria-label": placeholder });
+  input.addEventListener(
+    "input",
+    debounce(() => {
+      state.q = input.value.trim();
+      onChange();
+    }),
+  );
+  return input;
+}
+
+function switchInput(checked, label, onChange) {
+  const input = el("input", { type: "checkbox", role: "switch", checked, "aria-label": label });
+  input.addEventListener("change", async () => {
+    input.disabled = true;
+    try {
+      await onChange(input.checked);
+    } catch (err) {
+      input.checked = !input.checked;
+      toast(message(err, "Could not save."));
+    } finally {
+      input.disabled = false;
+    }
+  });
+  return el("label", { className: "toggle mini", title: label }, input);
+}
+
+/** replaceChildren, skipping null children (optional buttons). */
+function setChildren(node, ...children) {
+  node.replaceChildren(...children.filter((c) => c !== null && c !== undefined));
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function stat(label, value) {
+  return el("span", {}, `${label} `, el("b", {}, value));
+}
+
+function sourceOptions(first) {
+  return [["", first], ...sources.map((s) => [String(s.id), s.name])];
+}
+
+// --- tabs -------------------------------------------------------------------------------------
+
+function currentTab() {
+  const name = location.hash.replace(/^#/, "");
+  return TABS.some(([key]) => key === name) ? name : "videos";
+}
+
+function renderTabs() {
+  const active = currentTab();
+  tabBar.replaceChildren(
+    ...TABS.map(([key, label]) =>
+      el(
+        "button",
+        {
+          type: "button",
+          className: "ap-tab",
+          role: "tab",
+          "aria-selected": key === active ? "true" : "false",
+          onClick: () => {
+            location.hash = key;
+          },
+        },
+        label,
+      ),
+    ),
+  );
+}
+
+function show() {
+  renderTabs();
+  const tab = currentTab();
+  if (tab === "videos") renderVideos();
+  else if (tab === "tags") renderTags();
+  else if (tab === "creators") renderCreators();
+  else renderUsers();
+  window.scrollTo(0, 0);
+}
+
+function openVideosWith(filter) {
+  Object.assign(videoState, { q: "", source_id: "", status: "", creator: null, tag: null }, filter);
+  if (location.hash === "#videos") show();
+  else location.hash = "videos";
+}
+
+// --- videos -----------------------------------------------------------------------------------
+
+function renderVideos() {
+  const state = videoState;
+  const list = el("div", { className: "ap-list" });
+  const count = el("p", { className: "ap-count" });
+  const more = el("div", { className: "ap-more" });
+  let offset = 0;
+  let total = 0;
+  const showCount = () => {
+    count.textContent = plural(total, "video");
+  };
+  const dropOne = () => {
+    total -= 1;
+    offset -= 1;
+    showCount();
+  };
+
+  async function load(reset = true) {
+    if (reset) {
+      offset = 0;
+      list.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+    }
+    try {
+      const page = await api(
+        "GET",
+        `/admin/videos${query({
+          q: state.q,
+          source_id: state.source_id,
+          status: state.status,
+          creator_id: state.creator?.id,
+          tag_id: state.tag?.id,
+          sort: state.sort,
+          order: state.order,
+          offset,
+          limit: PAGE,
+        })}`,
+      );
+      if (reset) list.replaceChildren();
+      list.append(...page.items.map(videoRow));
+      offset += page.items.length;
+      total = page.total;
+      showCount();
+      more.replaceChildren(
+        offset < page.total
+          ? el("button", { type: "button", className: "button", onClick: () => load(false) }, "Load more")
+          : "",
+      );
+      if (!page.total) list.replaceChildren(el("p", { className: "muted" }, "No videos match."));
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, message(err, "Could not load videos.")));
+    }
+  }
+
+  const filters = el("div", { className: "ap-chips" });
+  function syncFilters() {
+    const chips = [];
+    for (const key of ["creator", "tag"]) {
+      if (!state[key]) continue;
+      chips.push(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "ap-chip active",
+            onClick: () => {
+              state[key] = null;
+              syncFilters();
+              load();
+            },
+            "aria-label": `Remove the ${key} filter`,
+          },
+          `${key === "creator" ? "Creator" : "Tag"}: ${state[key].name}`,
+          el("span", { "aria-hidden": "true" }, " x"),
+        ),
+      );
+    }
+    filters.replaceChildren(...chips);
+  }
+  syncFilters();
+
+  function filterBy(key, value) {
+    state[key] = value;
+    syncFilters();
+    load();
+  }
+
+  function videoRow(v) {
+    const row = el("div", { className: `ap-row${v.status === "hidden" ? " is-hidden" : ""}` });
+    const body = el("div", { className: "ap-body" });
+
+    function fill(video) {
+      row.className = `ap-row${video.status === "hidden" ? " is-hidden" : ""}`;
+      const meta = [
+        video.creator_id
+          ? el(
+              "button",
+              { type: "button", className: "ap-link", onClick: () => filterBy("creator", { id: video.creator_id, name: video.creator_name }) },
+              video.creator_name,
+            )
+          : el("span", {}, "No creator"),
+        el("span", {}, video.source_name),
+        video.published_at ? el("span", {}, `Published ${formatDate(video.published_at)}`) : null,
+        el("span", {}, `Imported ${formatDate(video.imported_at)}`),
+        video.duration_s ? el("span", {}, formatDuration(video.duration_s)) : null,
+        video.status !== "ready" ? el("span", { className: "badge" }, video.status) : null,
+      ];
+      const tags = video.tags.length
+        ? video.tags.map((t) =>
+            el("button", { type: "button", className: "ap-chip", onClick: () => filterBy("tag", t) }, `#${t.name}`),
+          )
+        : [el("span", { className: "muted small" }, "No tags")];
+      body.replaceChildren(
+        el(
+          "div",
+          { className: "ap-name" },
+          el("a", { href: video.original_url, target: "_blank", rel: "noopener noreferrer" }, video.title || "(no title)"),
+        ),
+        el("div", { className: "ap-meta" }, ...meta),
+        el("div", { className: "ap-chips" }, ...tags),
+        el(
+          "div",
+          { className: "ap-stats" },
+          stat("User likes", video.user_likes),
+          stat("User dislikes", video.user_dislikes),
+          stat("Views", formatCount(video.view_count) || "-"),
+          stat("Site likes", formatCount(video.like_count) || "-"),
+          stat("Popularity", video.popularity === null ? "-" : video.popularity.toFixed(2)),
+        ),
+      );
+      actions.replaceChildren(
+        el("button", { type: "button", className: "button small", onClick: () => edit(video) }, "Edit"),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button small",
+            onClick: async () => {
+              try {
+                const next = video.status === "hidden" ? "ready" : "hidden";
+                const saved = await api("PATCH", `/admin/videos/${video.id}`, { status: next });
+                toast(next === "hidden" ? "Hidden from every feed." : "Back in the feeds.");
+                fill(saved);
+              } catch (err) {
+                toast(message(err, "Could not change it."));
+              }
+            },
+          },
+          video.status === "hidden" ? "Unhide" : "Hide",
+        ),
+        confirmButton("Delete", "Delete for good?", async () => {
+          try {
+            await api("DELETE", `/admin/videos/${video.id}`);
+            toast("Deleted, with its files. Watches won't fetch it again.");
+            row.remove();
+            dropOne();
+          } catch (err) {
+            toast(message(err, "Could not delete it."));
+          }
+        }),
+      );
+    }
+
+    function edit(video) {
+      const title = el("input", { type: "text", value: video.title, maxLength: 1024 });
+      const tags = el("input", {
+        type: "text",
+        value: video.tags.map((t) => t.name).join(", "),
+        placeholder: "pasta, quick dinner, vegetarian",
+      });
+      const error = el("p", { className: "error", role: "alert" });
+      const form = el(
+        "form",
+        { className: "ap-edit form" },
+        el("label", {}, "Title", title),
+        el("label", {}, "Tags (comma separated)", tags),
+        error,
+        el(
+          "div",
+          { className: "row-links" },
+          el("button", { type: "submit", className: "button small primary" }, "Save"),
+          el("button", { type: "button", className: "button small", onClick: () => fill(video) }, "Cancel"),
+        ),
+      );
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        try {
+          const saved = await api("PATCH", `/admin/videos/${video.id}`, {
+            title: title.value,
+            tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean),
+          });
+          toast("Saved.");
+          fill(saved);
+        } catch (err) {
+          error.textContent = message(err, "Could not save.");
+        }
+      });
+      body.append(form);
+      title.focus();
+    }
+
+    const actions = el("div", { className: "ap-actions" });
+    const thumb = v.thumb_url
+      ? el("img", { className: "ap-thumb", src: v.thumb_url, alt: "", loading: "lazy" })
+      : el("div", { className: "ap-thumb" });
+    row.append(thumb, body, actions);
+    fill(v);
+    return row;
+  }
+
+  const bar = el(
+    "div",
+    { className: "ap-bar" },
+    searchBox(state, "Search titles", () => load()),
+    select(sourceOptions("All sources"), state.source_id, (v) => {
+      state.source_id = v;
+      load();
+    }, "Source"),
+    select(
+      [
+        ["", "Any status"],
+        ["ready", "Ready"],
+        ["hidden", "Hidden"],
+        ["missing", "Missing file"],
+      ],
+      state.status,
+      (v) => {
+        state.status = v;
+        load();
+      },
+      "Status",
+    ),
+    select(
+      [
+        ["imported", "Sort: imported"],
+        ["published", "Sort: published"],
+        ["popularity", "Sort: popularity"],
+        ["views", "Sort: site views"],
+        ["likes", "Sort: user likes"],
+        ["dislikes", "Sort: user dislikes"],
+        ["title", "Sort: title"],
+      ],
+      state.sort,
+      (v) => {
+        state.sort = v;
+        load();
+      },
+      "Sort",
+    ),
+    orderButton(state, () => load()),
+  );
+  panel.replaceChildren(bar, filters, count, list, more);
+  load();
+}
+
+// --- tags and creators share a list with selection and merging ---------------------------------
+
+function entityTab({ kind, path, sorts, searchLabel, extraFilters = () => [], rowBody, mergeNote, top }) {
+  const state = { q: "", sort: "likes", order: "desc", hidden: "", source_id: "" };
+  const list = el("div", { className: "ap-list" });
+  const count = el("p", { className: "ap-count" });
+  const more = el("div", { className: "ap-more" });
+  const mergeBar = el("div", { className: "ap-merge", hidden: true });
+  const selected = new Map(); // id -> item
+  let offset = 0;
+  let total = 0;
+  const showCount = () => {
+    count.textContent = `${plural(total, kind)}. Likes and dislikes are from Tastebud users.`;
+  };
+  const dropOne = () => {
+    total -= 1;
+    offset -= 1;
+    showCount();
+  };
+
+  async function load(reset = true) {
+    if (reset) {
+      offset = 0;
+      selected.clear();
+      syncMerge();
+      list.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+    }
+    try {
+      const page = await api(
+        "GET",
+        `${path}${query({
+          q: state.q,
+          sort: state.sort,
+          order: state.order,
+          hidden: state.hidden,
+          source_id: state.source_id,
+          offset,
+          limit: PAGE,
+        })}`,
+      );
+      if (reset) list.replaceChildren();
+      list.append(...page.items.map(row));
+      offset += page.items.length;
+      total = page.total;
+      showCount();
+      more.replaceChildren(
+        offset < page.total
+          ? el("button", { type: "button", className: "button", onClick: () => load(false) }, "Load more")
+          : "",
+      );
+      if (!page.total) list.replaceChildren(el("p", { className: "muted" }, `No ${kind}s match.`));
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, message(err, `Could not load ${kind}s.`)));
+    }
+  }
+
+  function syncMerge() {
+    mergeBar.hidden = selected.size < 2;
+    if (mergeBar.hidden) return;
+    const items = [...selected.values()];
+    const keep = select(
+      items.map((i) => [String(i.id), `Keep ${i.name}`]),
+      items[0].id,
+      () => {},
+      `The ${kind} to keep`,
+    );
+    setChildren(mergeBar, 
+      el("span", {}, `Merge ${items.length} ${kind}s:`),
+      keep,
+      confirmButton("Merge", "Merge them?", async () => {
+        const target = Number(keep.value);
+        try {
+          await api("POST", `${path}/merge`, {
+            target_id: target,
+            source_ids: items.map((i) => i.id).filter((id) => id !== target),
+          });
+          toast(`Merged into ${items.find((i) => i.id === target).name}.`);
+          load();
+          top?.refresh?.();
+        } catch (err) {
+          toast(message(err, "Could not merge."));
+        }
+      }, "button small primary"),
+      el("button", { type: "button", className: "button small", onClick: () => {
+        selected.clear();
+        list.querySelectorAll(".ap-check").forEach((c) => {
+          c.checked = false;
+          c.closest(".ap-row")?.classList.remove("selected");
+        });
+        syncMerge();
+      } }, "Clear"),
+      mergeNote ? el("span", { className: "muted small" }, mergeNote) : null,
+    );
+  }
+
+  function row(item) {
+    const node = el("div", { className: `ap-row${item.is_hidden ? " is-hidden" : ""}` });
+    const check = el("input", { type: "checkbox", className: "ap-check", "aria-label": `Select ${item.name}` });
+    check.addEventListener("change", () => {
+      if (check.checked) selected.set(item.id, item);
+      else selected.delete(item.id);
+      node.classList.toggle("selected", check.checked);
+      syncMerge();
+    });
+    const body = el("div", { className: "ap-body" });
+    const actions = el("div", { className: "ap-actions" });
+
+    function fill(current) {
+      Object.assign(item, current);
+      node.className = `ap-row${item.is_hidden ? " is-hidden" : ""}${check.checked ? " selected" : ""}`;
+      body.replaceChildren(...rowBody(item));
+      setChildren(actions, 
+        switchInput(!item.is_hidden, item.is_hidden ? `Hidden from every feed` : `Shown in feeds`, async (shown) => {
+          const saved = await api("PATCH", `${path}/${item.id}`, { is_hidden: !shown });
+          toast(shown ? `${item.name} is back in the feeds.` : `${item.name} is hidden from every feed.`);
+          fill(saved);
+        }),
+        el("button", { type: "button", className: "button small", onClick: () => rename() }, "Rename"),
+        el("button", { type: "button", className: "button small", onClick: () => openVideosWith({ [kind]: { id: item.id, name: item.name } }) }, "Videos"),
+        kind === "tag"
+          ? confirmButton("Delete", "Delete tag?", async () => {
+              try {
+                await api("DELETE", `${path}/${item.id}`);
+                toast(`Deleted #${item.name}. Its videos stay.`);
+                node.remove();
+                dropOne();
+                top?.refresh?.();
+              } catch (err) {
+                toast(message(err, "Could not delete it."));
+              }
+            })
+          : null,
+      );
+    }
+
+    function rename() {
+      const input = el("input", { type: "text", value: item.name, maxLength: 200 });
+      const error = el("p", { className: "error", role: "alert" });
+      const form = el(
+        "form",
+        { className: "ap-edit form" },
+        el("label", {}, "New name", input),
+        error,
+        el(
+          "div",
+          { className: "row-links" },
+          el("button", { type: "submit", className: "button small primary" }, "Save"),
+          el("button", { type: "button", className: "button small", onClick: () => fill(item) }, "Cancel"),
+        ),
+      );
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          fill(await api("PATCH", `${path}/${item.id}`, { name: input.value }));
+          toast("Renamed.");
+          top?.refresh?.();
+        } catch (err) {
+          error.textContent = message(err, "Could not rename it.");
+        }
+      });
+      body.append(form);
+      input.focus();
+    }
+
+    node.append(check, body, actions);
+    fill(item);
+    return node;
+  }
+
+  const bar = el(
+    "div",
+    { className: "ap-bar" },
+    searchBox(state, searchLabel, () => load()),
+    ...extraFilters(state, load),
+    select(
+      [
+        ["", "Shown and hidden"],
+        ["false", "Shown only"],
+        ["true", "Hidden only"],
+      ],
+      state.hidden,
+      (v) => {
+        state.hidden = v;
+        load();
+      },
+      "Hidden",
+    ),
+    select(sorts, state.sort, (v) => {
+      state.sort = v;
+      load();
+    }, "Sort"),
+    orderButton(state, () => load()),
+  );
+  panel.replaceChildren(...(top ? [top.node] : []), bar, count, list, more, mergeBar);
+  load();
+  return { load };
+}
+
+function renderTags() {
+  const similarBox = el("details", { className: "ap-panel" }, el("summary", {}, "Similar names"));
+  const top = {
+    node: similarBox,
+    async refresh() {
+      try {
+        const groups = await api("GET", "/admin/tags/similar");
+        similarBox.replaceChildren(
+          el("summary", {}, `Similar names (${groups.length})`),
+          groups.length
+            ? el("p", { className: "muted small" }, "Tags that only differ in spacing, punctuation, accents, case or a plural 's'. Merging moves their videos, users' likes, moods and hides onto the one you keep.")
+            : el("p", { className: "muted small" }, "No similar tag names right now."),
+          ...groups.map(similarGroup),
+        );
+        if (groups.length && !similarBox.dataset.opened) {
+          similarBox.open = true;
+          similarBox.dataset.opened = "1";
+        }
+      } catch (err) {
+        similarBox.replaceChildren(el("summary", {}, "Similar names"), el("p", { className: "error small" }, message(err, "Could not load.")));
+      }
+    },
+  };
+
+  function similarGroup(group) {
+    const keep = select(
+      group.map((t) => [String(t.id), `Keep ${t.name} (${plural(t.videos, "video")}, ${plural(t.user_likes, "like")})`]),
+      group[0].id,
+      () => {},
+      "The tag to keep",
+    );
+    return el(
+      "div",
+      { className: "ap-group" },
+      el("span", {}, group.map((t) => `#${t.name}`).join(", ")),
+      keep,
+      el(
+        "button",
+        {
+          type: "button",
+          className: "button small primary",
+          onClick: async () => {
+            const target = Number(keep.value);
+            try {
+              await api("POST", "/admin/tags/merge", {
+                target_id: target,
+                source_ids: group.map((t) => t.id).filter((id) => id !== target),
+              });
+              toast(`Merged into #${group.find((t) => t.id === target).name}.`);
+              top.refresh();
+              tab.load();
+            } catch (err) {
+              toast(message(err, "Could not merge."));
+            }
+          },
+        },
+        "Merge",
+      ),
+    );
+  }
+
+  const tab = entityTab({
+    kind: "tag",
+    path: "/admin/tags",
+    searchLabel: "Search tags",
+    sorts: [
+      ["likes", "Sort: user likes"],
+      ["dislikes", "Sort: user dislikes"],
+      ["videos", "Sort: videos"],
+      ["name", "Sort: name"],
+    ],
+    rowBody: (t) => [
+      el("div", { className: "ap-name" }, `#${t.name}`),
+      el("div", { className: "ap-stats" }, stat("Videos", t.videos), stat("User likes", t.user_likes), stat("User dislikes", t.user_dislikes)),
+    ],
+    mergeNote: "Their videos get the kept tag.",
+    top,
+  });
+  top.refresh();
+}
+
+function renderCreators() {
+  entityTab({
+    kind: "creator",
+    path: "/admin/creators",
+    searchLabel: "Search creators",
+    sorts: [
+      ["likes", "Sort: user likes"],
+      ["dislikes", "Sort: user dislikes"],
+      ["videos", "Sort: videos"],
+      ["followers", "Sort: followers"],
+      ["name", "Sort: name"],
+    ],
+    extraFilters: (state, load) => [
+      select(sourceOptions("All sources"), state.source_id, (v) => {
+        state.source_id = v;
+        load();
+      }, "Source"),
+    ],
+    rowBody: (c) => [
+      el(
+        "div",
+        { className: "ap-name" },
+        c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name,
+      ),
+      el("div", { className: "ap-meta" }, c.handle ? el("span", {}, `@${c.handle}`) : null, el("span", {}, c.source_name)),
+      el(
+        "div",
+        { className: "ap-stats" },
+        stat("Videos", c.videos),
+        stat("User likes", c.user_likes),
+        stat("User dislikes", c.user_dislikes),
+        stat("Followers", formatCount(c.follower_count) || "-"),
+      ),
+    ],
+    mergeNote: "Same source only. Their videos move to the kept creator.",
+  });
+}
+
+// --- users and access -------------------------------------------------------------------------
+
+async function renderUsers() {
+  panel.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+  let users;
+  let rules;
+  try {
+    [users, rules] = await Promise.all([api("GET", "/admin/users"), api("GET", "/admin/visibility")]);
+  } catch (err) {
+    panel.replaceChildren(el("p", { className: "error" }, message(err, "Could not load users.")));
+    return;
+  }
+  const ruleFor = (userId) => rules.find((r) => (userId === null ? r.subject === "guest" : r.user_id === userId));
+
+  panel.replaceChildren(
+    el("h2", {}, "Add a user"),
+    createForm(),
+    el("h2", {}, "Guests (not logged in)"),
+    el("div", { className: "ap-row ap-user" }, accessForm(null, ruleFor(null))),
+    el("h2", {}, `Users (${users.length})`),
+    el("div", { className: "ap-list" }, ...users.map((u) => userCard(u, ruleFor(u.id)))),
+  );
+}
+
+function createForm() {
+  const username = el("input", { type: "text", name: "username", autocomplete: "off", required: true, maxLength: 64 });
+  const password = el("input", { type: "password", name: "new-password", autocomplete: "new-password", required: true, minLength: 12 });
+  const role = el("select", {}, el("option", { value: "user" }, "User"), el("option", { value: "admin" }, "Admin"));
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form ap-panel" },
+    el(
+      "div",
+      { className: "ap-columns" },
+      el("label", {}, "Username", username),
+      el("label", {}, "Password (at least 12 characters)", password),
+      el("label", {}, "Role", role),
+    ),
+    error,
+    el("div", {}, el("button", { type: "submit", className: "button primary" }, "Create user")),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    try {
+      const made = await api("POST", "/admin/users", { username: username.value, password: password.value, role: role.value });
+      toast(`Created ${made.username}${made.role === "admin" ? " (admin)" : ""}.`);
+      renderUsers();
+    } catch (err) {
+      error.textContent = message(err, "Could not create the user.");
+    }
+  });
+  return form;
+}
+
+function userCard(user, rule) {
+  const isMe = me && user.id === me.id;
+  const card = el("div", { className: "ap-row ap-user" });
+
+  async function patch(body, done) {
+    try {
+      const saved = await api("PATCH", `/admin/users/${user.id}`, body);
+      Object.assign(user, saved);
+      toast(done);
+    } catch (err) {
+      toast(message(err, "Could not save."));
+      renderUsers();
+    }
+  }
+
+  const role = select(
+    [
+      ["user", "User"],
+      ["admin", "Admin"],
+    ],
+    user.role,
+    (v) => patch({ role: v }, v === "admin" ? `${user.username} is now an admin.` : `${user.username} is now a user.`),
+    `Role for ${user.username}`,
+  );
+  const active = switchInput(user.is_active, `${user.username} can log in`, async (on) => {
+    const saved = await api("PATCH", `/admin/users/${user.id}`, { is_active: on });
+    Object.assign(user, saved);
+    toast(on ? `${user.username} can log in again.` : `${user.username} is disabled and logged out.`);
+  });
+
+  const passwordBox = el("div");
+  const resetButton = el("button", {
+    type: "button",
+    className: "button small",
+    onClick: () => {
+      const input = el("input", { type: "password", autocomplete: "new-password", minLength: 12, placeholder: "New password (12+ characters)" });
+      const form = el(
+        "form",
+        { className: "ap-edit form" },
+        input,
+        el(
+          "div",
+          { className: "row-links" },
+          el("button", { type: "submit", className: "button small primary" }, "Set password"),
+          el("button", { type: "button", className: "button small", onClick: () => passwordBox.replaceChildren() }, "Cancel"),
+        ),
+      );
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        await patch({ password: input.value }, `New password set for ${user.username}. Their sessions were logged out.`);
+        passwordBox.replaceChildren();
+        if (isMe) location.href = "/";
+      });
+      passwordBox.replaceChildren(form);
+      input.focus();
+    },
+  }, "Reset password");
+
+  card.append(
+    el(
+      "div",
+      { className: "ap-user-head" },
+      el("span", { className: "ap-name" }, user.username, isMe ? el("span", { className: "muted" }, " (you)") : null),
+      role,
+      el("span", { className: "ap-meta" }, active, el("span", {}, user.is_active ? "Active" : "Disabled")),
+      el(
+        "span",
+        { className: "ap-meta" },
+        el("span", {}, `Created ${formatDate(user.created_at)}`),
+        el("span", {}, user.last_login_at ? `Last login ${formatDateTime(user.last_login_at)}` : "Never logged in"),
+      ),
+      resetButton,
+    ),
+    passwordBox,
+    accessForm(user, rule),
+  );
+  return card;
+}
+
+/** Which sources a user (or guests, when user is null) can see: same modes as before. */
+function accessForm(user, rule) {
+  const current = rule || { mode: user ? "all" : "only", source_ids: [] };
+  const mode = el(
+    "select",
+    { "aria-label": "Sources this viewer can see" },
+    ...Object.entries(MODE_LABELS).map(([value, label]) => el("option", { value, selected: value === current.mode }, label)),
+  );
+  const boxes = sources.map((s) =>
+    el(
+      "label",
+      { className: "check" },
+      el("input", { type: "checkbox", value: String(s.id), checked: current.source_ids.includes(s.id) }),
+      el("span", {}, s.name + (s.is_enabled ? "" : " (disabled)")),
+    ),
+  );
+  const list = el("div", { className: "checks" }, ...boxes);
+  const sync = () => {
+    list.hidden = mode.value === "all";
+  };
+  mode.addEventListener("change", sync);
+  sync();
+  const form = el(
+    "form",
+    { className: "form" },
+    el("label", {}, user ? "Sources they can see" : "Sources guests can see", mode),
+    list,
+    el("div", {}, el("button", { type: "submit", className: "button small" }, "Save access")),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const ids = boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => Number(i.value));
+    const path = user ? `/admin/visibility/users/${user.id}` : "/admin/visibility/guest";
+    try {
+      await api("PUT", path, { mode: mode.value, source_ids: ids });
+      toast(user ? `Saved what ${user.username} can see.` : "Saved what guests can see.");
+    } catch (err) {
+      toast(message(err, "Could not save."));
+    }
+  });
+  return form;
+}
+
+// --- start ------------------------------------------------------------------------------------
+
+async function start() {
+  try {
+    const session = await api("GET", "/auth/me");
+    me = session.user;
+    if (!me || me.role !== "admin") {
+      location.href = "/";
+      return;
+    }
+    sources = await api("GET", "/admin/sources");
+  } catch (err) {
+    panel.replaceChildren(el("p", { className: "error" }, message(err, "Could not load the admin page.")));
+    return;
+  }
+  window.addEventListener("hashchange", show);
+  show();
+}
+
+start();

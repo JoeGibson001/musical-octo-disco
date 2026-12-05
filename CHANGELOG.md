@@ -2,6 +2,18 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.11 - 5 Dec 2026
+
+Advanced admin page.
+
+- New admin page at `/admin` (link at the top of the Admin pop-out), with tabs. The pop-out keeps the quick tools.
+- Videos: search, filter by source, status, creator or tag, sort by imported, published, popularity, site views, user likes or dislikes, or title. Edit the title, re-tag, hide or unhide, and delete (removes the files too, and watches won't fetch it again).
+- Tags: groups of similar names (spacing, punctuation, accents, case, plural 's') with one-click merge, plus tick-and-merge, rename, hide and delete. Counts show videos and Tastebud users' likes and dislikes, not the source site's.
+- Creators: the same, with a source filter and a followers sort. Merging is limited to one source.
+- Users and access: create users (including admins), change role, disable, reset passwords, and set which sources each user and guests can see.
+- Re-tagging, merging and deleting rebuild users' taste scores from their verdicts.
+- Local development keeps app data and media in visible folders (`appdata\`, `media\`, git-ignored) rather than Docker volumes.
+
 ## 0.1.10 - 5 Dec 2026
 
 yt-dlp plugins.

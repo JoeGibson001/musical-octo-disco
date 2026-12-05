@@ -81,6 +81,10 @@ class ImporterClient:
     def reset_cooldown(self, source_key: str) -> None:
         self._request("DELETE", f"/api/cooldowns/{quote(source_key, safe='')}")
 
+    def delete_video_files(self, platform: str, external_id: str) -> dict[str, Any]:
+        path = f"/api/videos/{quote(platform, safe='')}/{quote(external_id, safe='')}"
+        return self._request("DELETE", path)
+
     def list_plugins(self) -> dict[str, Any]:
         return self._request("GET", "/api/plugins")
 

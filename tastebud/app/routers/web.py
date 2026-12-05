@@ -6,9 +6,9 @@ from functools import cache
 from pathlib import Path
 
 from fastapi import APIRouter
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
-from app.deps import SettingsDep
+from app.deps import SettingsDep, ViewerDep
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "static"
 
@@ -20,6 +20,15 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 @router.get("/")
 def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers=NO_CACHE)
+
+
+@router.get("/admin", response_model=None)
+def admin_page(viewer: ViewerDep) -> FileResponse | RedirectResponse:
+    """The advanced admin page (videos, tags, creators, users). Everyone else goes home;
+    the admin API checks the role itself too."""
+    if viewer.user is None or not viewer.user.is_admin:
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC_DIR / "admin.html", headers=NO_CACHE)
 
 
 @router.get("/favicon.ico")

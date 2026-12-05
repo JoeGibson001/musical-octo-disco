@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import DbDep, SettingsDep, require_api_token
 from app.models import Job, ScheduleSlot, Watch
-from app.services import jobs, netguard, plugins, schedule, tools, watches
+from app.services import jobs, netguard, plugins, removal, schedule, tools, watches
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_api_token)])
 
@@ -389,3 +389,19 @@ def reload_plugins(request: Request) -> dict[str, bool]:
     once the jobs already queued have run."""
     request.app.state.runner.request_restart()
     return {"restart_pending": True}
+
+
+# --- deleting videos ------------------------------------------------------------------------
+
+
+@router.delete("/videos/{platform}/{external_id}")
+def delete_video(
+    platform: str, external_id: str, db: DbDep, settings: SettingsDep
+) -> dict[str, list[str]]:
+    """Delete a video's files (tastebud's admin deleted it). Its download record stays,
+    marked deleted, so it's never fetched again."""
+    try:
+        removed = removal.delete_video(db, settings, platform, external_id)
+    except removal.RemovalError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    return {"removed": removed}

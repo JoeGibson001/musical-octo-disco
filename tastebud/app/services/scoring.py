@@ -16,10 +16,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import case, delete, func, literal, select
 from sqlalchemy.orm import Session
 
-from app.models import DISLIKE, ENTITY_CREATOR, ENTITY_TAG, LIKE, Score, Video
+from app.models import DISLIKE, ENTITY_CREATOR, ENTITY_TAG, LIKE, Score, Verdict, Video
+from app.models.media import video_tags
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,48 @@ def change_verdict(
         _apply(db, user_id, video, old, -1)
     if new is not None:
         _apply(db, user_id, video, new, +1)
+    db.flush()
+
+
+def recompute(db: Session, entity_type: str, entity_ids: Iterable[int]) -> None:
+    """Rebuild every user's score for these creators or tags from their verdicts.
+
+    Used when the admin changes which videos they cover (re-tag, merge, delete). No commit.
+    """
+    ids = {i for i in entity_ids if i is not None}
+    if not ids:
+        return
+    db.flush()
+    db.execute(delete(Score).where(Score.entity_type == entity_type, Score.entity_id.in_(ids)))
+    if entity_type == ENTITY_TAG:
+        rows = db.execute(
+            select(Verdict.user_id, video_tags.c.tag_id, func.count(), literal(0))
+            .join(video_tags, video_tags.c.video_id == Verdict.video_id)
+            .where(Verdict.value == LIKE, video_tags.c.tag_id.in_(ids))
+            .group_by(Verdict.user_id, video_tags.c.tag_id)
+        )
+    else:
+        rows = db.execute(
+            select(
+                Verdict.user_id,
+                Video.creator_id,
+                func.sum(case((Verdict.value == LIKE, 1), else_=0)),
+                func.sum(case((Verdict.value == DISLIKE, 1), else_=0)),
+            )
+            .join(Video, Video.id == Verdict.video_id)
+            .where(Video.creator_id.in_(ids))
+            .group_by(Verdict.user_id, Video.creator_id)
+        )
+    for user_id, entity_id, likes, dislikes in rows:
+        row = Score(
+            user_id=user_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            likes=int(likes or 0),
+            dislikes=int(dislikes or 0),
+        )
+        _rescore(row)
+        db.add(row)
     db.flush()
 
 

@@ -15,6 +15,10 @@ ADMIN_ENDPOINTS = [
     ("PATCH", "/api/v1/admin/users/1", {"is_active": True}),
     ("GET", "/api/v1/admin/sources", None),
     ("PATCH", "/api/v1/admin/sources/1", {"use_proxy": True}),
+    ("GET", "/api/v1/admin/videos", None),
+    ("GET", "/api/v1/admin/tags", None),
+    ("GET", "/api/v1/admin/tags/similar", None),
+    ("GET", "/api/v1/admin/creators", None),
     ("GET", "/api/v1/admin/visibility", None),
     ("PUT", "/api/v1/admin/visibility/guest", {"mode": "only", "source_ids": []}),
     ("PUT", "/api/v1/admin/visibility/users/1", {"mode": "all"}),
@@ -184,3 +188,26 @@ def test_internal_hidden_through_proxy(client: TestClient, header: str) -> None:
 def test_internal_not_in_openapi(client: TestClient) -> None:
     paths = client.get("/api/openapi.json").json()["paths"]
     assert not any(p.startswith("/internal") for p in paths)
+
+
+# Advanced admin writes: guests and users are refused before anything is looked up.
+CATALOGUE_WRITES = [
+    ("GET", "/api/v1/admin/videos/1", None),
+    ("PATCH", "/api/v1/admin/videos/1", {"title": "x"}),
+    ("DELETE", "/api/v1/admin/videos/1", None),
+    ("PATCH", "/api/v1/admin/tags/1", {"name": "x"}),
+    ("POST", "/api/v1/admin/tags/merge", {"target_id": 1, "source_ids": [2]}),
+    ("DELETE", "/api/v1/admin/tags/1", None),
+    ("PATCH", "/api/v1/admin/creators/1", {"name": "x"}),
+    ("POST", "/api/v1/admin/creators/merge", {"target_id": 1, "source_ids": [2]}),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), CATALOGUE_WRITES)
+def test_catalogue_writes_need_admin(
+    client: TestClient, user_client: TestClient, method: str, path: str, body: dict | None
+) -> None:
+    guest = TestClient(client.app)
+    assert guest.request(method, path, json=body).status_code == 401
+    response = user_client.request(method, path, json=body, headers=csrf(user_client))
+    assert response.status_code == 403

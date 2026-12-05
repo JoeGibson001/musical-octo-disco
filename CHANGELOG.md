@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.12 - 5 Dec 2026
+
+Override plugins work.
+
+- yt-dlp plugins that override a built-in extractor (`class X(BuiltInIE, plugin_name=...)`) now handle the new kinds of link they add. The importer turns off yt-dlp's lazy extractors (`YTDLP_NO_LAZY_EXTRACTORS=1`), which matched links against the built-in URL patterns only, and builds the extractor list after the plugins load.
+- Admin > yt-dlp plugins lists override plugins as "replaces <extractor>" instead of saying the plugin adds nothing, and shows an error if yt-dlp wouldn't use one.
+
 ## 0.1.11 - 5 Dec 2026
 
 Advanced admin page.

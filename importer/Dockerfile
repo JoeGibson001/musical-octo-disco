@@ -2,10 +2,13 @@
 # Build from the repo root: docker build -f importer/Dockerfile .
 
 FROM python:3.12-slim AS base
+# YTDLP_NO_LAZY_EXTRACTORS: lazy extractors would hide plugins that override an
+# extractor's URL pattern (see app/services/plugins.py).
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    YTDLP_NO_LAZY_EXTRACTORS=1
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg tzdata \
     && rm -rf /var/lib/apt/lists/*

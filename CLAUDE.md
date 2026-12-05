@@ -288,6 +288,7 @@ A watch is something the importer checks for new videos:
 - Admins can upload a plugin as a zip, remove one, and see which plugins and extra extractors loaded, in the admin menu. Joe can also drop a plugin into the folder directly.
 - Optional `EXTRA_PIP_PACKAGES` env var, installed when the container starts, for plugins distributed on PyPI.
 - Reload yt-dlp after a plugin change (restart the worker), and show load errors rather than failing silently. The importer restarts itself (SIGTERM once the job queue reaches the restart marker) and Docker's `unless-stopped` policy starts it again. Uploaded zips may have `yt_dlp_plugins/` at the top or inside one top folder. `EXTRA_PIP_PACKAGES` is installed by `docker-entrypoint.sh` (as root) via `python -m app.pip_extra`, with the network guard on; plain package specs only.
+- Override plugins (a subclass of a built-in extractor with `plugin_name=`) are supported: the importer runs with `YTDLP_NO_LAZY_EXTRACTORS=1` (lazy extractors match links with the built-in URL patterns only), loads plugins before yt-dlp builds its extractor list, and reports overrides as "replaces <IE_NAME>", with an error if one is not in use.
 
 ### Network
 

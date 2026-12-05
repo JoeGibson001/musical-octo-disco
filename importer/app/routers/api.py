@@ -297,6 +297,8 @@ class LoadedClassOut(BaseModel):
     name: str
     kind: str
     plugin: str
+    replaces: str = ""  # an override plugin: the built-in extractor it replaces
+    active: bool = True  # whether yt-dlp actually uses the override for links
 
 
 class PluginOut(BaseModel):
@@ -324,7 +326,9 @@ def _plugins_out(request: Request, settings: SettingsDep) -> PluginsOut:
     report: plugins.LoadReport = request.app.state.plugin_report
 
     def out(c: plugins.LoadedClass) -> LoadedClassOut:
-        return LoadedClassOut(name=c.name, kind=c.kind, plugin=c.plugin)
+        return LoadedClassOut(
+            name=c.name, kind=c.kind, plugin=c.plugin, replaces=c.replaces, active=c.active
+        )
 
     return PluginsOut(
         folder=str(settings.plugin_dir),

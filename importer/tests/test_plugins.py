@@ -283,3 +283,75 @@ def test_pip_status_copes_with_a_missing_or_broken_file(tmp_path: Path) -> None:
     assert plugins.pip_status(settings) is None
     (tmp_path / plugins.PIP_STATUS_FILE).write_text("{broken")
     assert plugins.pip_status(settings) is None
+
+
+# --- override plugins ---------------------------------------------------------------------------
+
+OVERRIDE = r"""from yt_dlp.extractor.archiveorg import ArchiveOrgIE
+
+
+class TastebudOverrideIE(ArchiveOrgIE, plugin_name="tastebud-override"):
+    _VALID_URL = r"https?://override\.invalid/(?P<id>\w+)"
+"""
+
+# Overrides patch yt-dlp's modules for the whole process, so each check runs in a fresh one.
+PROBE = """\
+import json, sys, types
+from pathlib import Path
+from app.services import plugins
+report = plugins.load(types.SimpleNamespace(plugin_dir=Path(sys.argv[1])))
+from yt_dlp.extractor import gen_extractor_classes
+matched = [c.IE_NAME for c in gen_extractor_classes() if c.suitable("https://override.invalid/abc")]
+print(json.dumps({
+    "classes": [c.__dict__ for c in report.classes],
+    "errors": report.errors,
+    "matched": matched[0],
+}))
+"""
+
+
+def _probe(settings: Settings, lazy: str | None) -> dict:
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "YTDLP_NO_LAZY_EXTRACTORS"}
+    if lazy is not None:
+        env["YTDLP_NO_LAZY_EXTRACTORS"] = lazy
+    done = subprocess.run(
+        [sys.executable, "-c", PROBE, str(settings.plugin_dir)],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    )
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def test_override_plugins_are_reported_and_used(settings: Settings) -> None:
+    """An override (a subclass of a built-in with plugin_name=) is listed with what it
+    replaces, and yt-dlp sends its new links to it (lazy extractors are off by default)."""
+    plugins.install_zip(
+        settings, "override.zip", make_zip({"yt_dlp_plugins/extractor/over.py": OVERRIDE})
+    )
+    result = _probe(settings, lazy=None)
+    [found] = result["classes"]
+    assert found["name"] == "TastebudOverrideIE"
+    assert found["plugin"] == "override"
+    assert found["replaces"] == "archive.org"
+    assert found["active"] is True
+    assert result["errors"] == []
+    assert result["matched"] == "archive.org+tastebud-override"
+
+
+def test_override_plugins_warn_when_lazy_extractors_hide_them(settings: Settings) -> None:
+    plugins.install_zip(
+        settings, "override.zip", make_zip({"yt_dlp_plugins/extractor/over.py": OVERRIDE})
+    )
+    result = _probe(settings, lazy="")  # set but empty: yt-dlp uses lazy extractors
+    [found] = result["classes"]
+    assert found["active"] is False
+    assert "lazy extractors are on" in result["errors"][0]
+    assert result["matched"] == "generic"

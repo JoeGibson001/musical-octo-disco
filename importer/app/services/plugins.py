@@ -53,6 +53,10 @@ class LoadedClass:
     kind: str  # "extractor" or "postprocessor"
     plugin: str  # the plugin folder it came from, or "PyPI"
     file: str
+    # Override plugins (class X(BuiltInIE, plugin_name=...)) replace a built-in extractor
+    # rather than adding one: the built-in's IE_NAME, and whether yt-dlp actually uses it.
+    replaces: str = ""
+    active: bool = True
 
 
 @dataclass
@@ -83,9 +87,13 @@ def load(settings: Settings) -> LoadReport:
     import yt_dlp  # noqa: F401  (registers the extractor and postprocessor plugin types)
     from yt_dlp import globals as ytg
     from yt_dlp import plugins as ytp
+    from yt_dlp.extractor import import_extractors
 
     ytg.plugin_dirs.value = [str(settings.plugin_dir), "default"]
     importlib.invalidate_caches()
+    # Overrides register themselves as their module is imported; start a fresh list so the
+    # report only shows what this load found.
+    ytg.plugin_ies_overrides.value.clear()
     messages: list[str] = []
     original = ytp.write_string
     ytp.write_string = lambda text, *args, **kwargs: messages.append(str(text))
@@ -93,6 +101,8 @@ def load(settings: Settings) -> LoadReport:
         ytp.load_all_plugins()
     finally:
         ytp.write_string = original
+    # Build yt-dlp's extractor list now, after the plugins, so overrides are in it.
+    import_extractors()
 
     report = LoadReport(loaded_at=utcnow())
     for kind, classes in (
@@ -102,6 +112,7 @@ def load(settings: Settings) -> LoadReport:
         for name, cls in sorted(classes.items()):
             file = _file_of(cls)
             report.classes.append(LoadedClass(name, kind, _plugin_of(settings, file), file))
+    report.classes.extend(_overrides(settings, report.errors))
     for message in messages:
         lines = [line for line in message.strip().splitlines() if line.strip()]
         if not lines:
@@ -112,6 +123,46 @@ def load(settings: Settings) -> LoadReport:
     names = ", ".join(c.name for c in report.classes) or "none"
     log.info("yt-dlp plugins loaded: %s", names)
     return report
+
+
+def _overrides(settings: Settings, errors: list[str]) -> list[LoadedClass]:
+    """Override plugins, and whether yt-dlp matches links with them.
+
+    yt-dlp picks the extractor for a link from its extractor list. An override only
+    takes part if that list holds it: not when lazy extractors are on (the list holds
+    stubs with the built-in's URL pattern) or when the list was built before the
+    plugin loaded.
+    """
+    from yt_dlp import globals as ytg
+
+    registry = ytg.extractors.value
+    found = []
+    for base, overrides in ytg.plugin_ies_overrides.value.items():
+        replaces = str(getattr(base, "IE_NAME", "") or base.__name__.removesuffix("IE"))
+        current = registry.get(base.__name__)
+        for cls in overrides:
+            active = isinstance(current, type) and issubclass(current, cls)
+            file = _file_of(cls)
+            found.append(
+                LoadedClass(
+                    cls.__name__,
+                    "extractor",
+                    _plugin_of(settings, file),
+                    file,
+                    replaces=replaces,
+                    active=active,
+                )
+            )
+            if not active:
+                why = (
+                    "lazy extractors are on (set YTDLP_NO_LAZY_EXTRACTORS=1)"
+                    if ytg.LAZY_EXTRACTORS.value
+                    else "yt-dlp's extractor list was built before it loaded"
+                )
+                errors.append(
+                    f"{cls.__name__} replaces {replaces}, but yt-dlp won't use it for links: {why}."
+                )
+    return found
 
 
 def _file_of(cls: type) -> str:

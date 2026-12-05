@@ -390,7 +390,7 @@ export function openAdmin({ onLibraryChanged }) {
     if (!info.plugins.length) rows.push(el("p", { className: "muted small" }, "No plugins yet."));
     for (const p of info.plugins) rows.push(pluginRow(p, info.loaded_at));
     if (info.from_pypi.length) {
-      rows.push(el("p", { className: "small" }, `From PyPI: ${info.from_pypi.map((c) => c.name).join(", ")}`));
+      rows.push(el("p", { className: "small" }, `From PyPI: ${info.from_pypi.map(describeClass).join(", ")}`));
     }
     if (info.extra_pip_packages || info.pip) {
       const pip = info.pip;
@@ -407,8 +407,14 @@ export function openAdmin({ onLibraryChanged }) {
     return rows;
   }
 
+  // An override plugin replaces a built-in extractor rather than adding one.
+  function describeClass(c) {
+    if (!c.replaces) return c.name;
+    return `${c.name} (replaces ${c.replaces}${c.active ? "" : ", but isn't used: see the error above"})`;
+  }
+
   function pluginRow(p, loadedAt) {
-    const loaded = p.loaded.map((c) => c.name).join(", ");
+    const loaded = p.loaded.map(describeClass).join(", ");
     const state = !p.valid
       ? "No yt_dlp_plugins folder, so yt-dlp ignores it."
       : loaded

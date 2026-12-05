@@ -2,6 +2,20 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.3 - 5 Dec 2026
+
+Phase 3: Player (code complete; still needs a test on a real phone).
+
+- Installable PWA: web app manifest (logo pack icons, standalone, portrait) and a service worker that caches the app shell only, never videos or the API.
+- Full-screen vertical player with snap scrolling. Videos autoplay muted and loop; the first tap turns sound on and the choice is remembered. The next two videos (and the previous one) are preloaded; far away ones are unloaded to save memory.
+- Only a small burger icon and mute icon stay on screen. The title and creator fade after a few seconds and come back on tap; a tap also shows a control row (Info for now).
+- Info sheet with title, creator, source, tags, published date, views, likes, comments, length and the full description (line breaks kept, links clickable). Tapping a creator, tag or source opens a filtered feed; the back button returns.
+- Burger menu: Feed, Settings (sound, autoplay, change password, version), Admin (admins only), Log in / Log out.
+- A first Admin sheet: import a URL, follow the job history and logs, and choose which sources guests can see.
+- Source visibility per viewer (all / all except / only), with admin API endpoints. Guests see nothing until an admin allows a source; users see everything by default.
+- Video and thumbnail files are served with HTTP range requests and the same visibility checks (404 when hidden).
+- Guest mode: guests can watch and scroll the sources they're allowed to see.
+- Static files are revalidated on every load, so updates show up straight away.
 ## 0.1.2 - 5 Dec 2026
 
 Phase 2: Importer.

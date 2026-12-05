@@ -1,0 +1,120 @@
+"""What the player sees: videos in the feed, and visibility rules for the admin."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.models import Video
+from app.services.visibility import Rule
+
+
+class CreatorRef(BaseModel):
+    id: int
+    name: str
+    handle: str | None
+    url: str | None
+
+
+class SourceRef(BaseModel):
+    id: int
+    name: str
+
+
+class TagRef(BaseModel):
+    id: int
+    name: str
+
+
+class MetricsOut(BaseModel):
+    view_count: int | None
+    like_count: int | None
+    comment_count: int | None
+    repost_count: int | None
+    fetched_at: datetime | None
+
+
+class VideoOut(BaseModel):
+    id: int
+    title: str
+    description: str
+    original_url: str
+    creator: CreatorRef | None
+    source: SourceRef
+    tags: list[TagRef]
+    duration_s: float | None
+    width: int | None
+    height: int | None
+    published_at: datetime | None
+    metrics: MetricsOut
+    video_url: str
+    thumb_url: str | None
+
+    @classmethod
+    def from_video(cls, video: Video) -> VideoOut:
+        creator = video.creator
+        return cls(
+            id=video.id,
+            title=video.title,
+            description=video.description,
+            original_url=video.original_url,
+            creator=(
+                CreatorRef(id=creator.id, name=creator.name, handle=creator.handle, url=creator.url)
+                if creator
+                else None
+            ),
+            source=SourceRef(id=video.source.id, name=video.source.name),
+            tags=sorted(
+                (TagRef(id=t.id, name=t.name) for t in video.tags if not t.is_hidden),
+                key=lambda t: t.name,
+            ),
+            duration_s=video.duration_s,
+            width=video.width,
+            height=video.height,
+            published_at=video.published_at,
+            metrics=MetricsOut(
+                view_count=video.view_count,
+                like_count=video.like_count,
+                comment_count=video.comment_count,
+                repost_count=video.repost_count,
+                fetched_at=video.metrics_fetched_at,
+            ),
+            video_url=f"/media/videos/{video.id}",
+            thumb_url=f"/media/thumbs/{video.id}" if video.thumb_path else None,
+        )
+
+
+class FeedOut(BaseModel):
+    items: list[VideoOut]
+    next_cursor: str | None
+    filter: str | None
+    # A short label for a filtered feed, e.g. the creator's or tag's name.
+    title: str | None = None
+
+
+VisibilityMode = Literal["all", "all_except", "only"]
+
+
+class VisibilityIn(BaseModel):
+    mode: VisibilityMode
+    source_ids: list[int] = Field(default_factory=list, max_length=1000)
+
+
+class VisibilityOut(BaseModel):
+    subject: str
+    user_id: int | None
+    username: str | None
+    mode: VisibilityMode
+    source_ids: list[int]
+
+    @classmethod
+    def build(cls, subject: str, user_id: int | None, username: str | None, rule: Rule):
+        return cls(
+            subject=subject,
+            user_id=user_id,
+            username=username,
+            mode=rule.mode,  # type: ignore[arg-type]
+            source_ids=sorted(rule.source_ids),
+        )

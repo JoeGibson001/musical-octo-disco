@@ -93,7 +93,8 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 - This PC has **no local Python**. Run checks inside Docker with `.\scripts\check.ps1` (builds a `dev` image per service, mounts the repo at `/src`, then runs `ruff format`, `ruff check` and `pytest`).
 - Each Dockerfile has three stages: `base` (runtime deps), `dev` (adds dev deps) and `runtime` (the app). Build from the repo root, e.g. `docker build -f tastebud/Dockerfile .`.
 - Both services use the package name `app`, an app factory `create_app(settings)` that stores settings, engine and sessionmaker on `app.state`, and run their Alembic migrations on start. Tests build an app per test with a temp DB.
-- The local `.env` uses Docker named volumes (no `*_PATH` lines) and `COOKIE_SECURE=false`.
+- The local `.env` uses Docker named volumes (no `*_PATH` lines) and `COOKIE_SECURE=false`. It also holds a local-only test admin (`TEST_ADMIN_USERNAME` / `TEST_ADMIN_PASSWORD`) for browser testing.
+- Front-end checks: the desktop app's built-in browser pane doesn't support service workers; check those in Chrome. `/static` is served with `Cache-Control: no-cache` so updates show at once.
 
 ## 4. Data model (tastebud)
 
@@ -196,7 +197,7 @@ An admin sets which sources each viewer can see, for **guests**, **themselves** 
 
 - Default for new users: `all`. Default for guests: `only` with an empty list (guests see nothing until an admin allows it).
 - Visibility applies everywhere a viewer sees videos: the feed, moods, collections, search, video URLs and thumbnails. A video from a source the viewer can't see returns 404.
-- Admin screens always show everything.
+- Admin screens always show everything. Admins can also open any video directly (video page, file, thumbnail), because the media library needs that; their own feed still follows their own rule.
 
 ## 9. Video storage and playback
 
@@ -343,7 +344,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 
 - [x] **Phase 1: Foundation** (v0.1.0): (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
 - [x] **Phase 2: Importer** (v0.1.2): sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
-- [ ] **Phase 3: Player**: PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
+- [ ] **Phase 3: Player** (code complete in v0.1.3; waiting on Joe's real-phone test before ticking): PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
 - [ ] **Phase 4: Verdicts and feed**: swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [ ] **Phase 5: Library**: collections, moods with rules, filtered views, Taste screen.
 - [ ] **Phase 6: Watches**: creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.

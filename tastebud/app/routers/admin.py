@@ -8,9 +8,10 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.deps import DbDep, SettingsDep, csrf_protect, require_admin
+from app.schemas.feed import VisibilityIn, VisibilityOut
 from app.schemas.media import ImportIn, SourceOut
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
-from app.services import sources, users
+from app.services import sources, users, visibility
 from app.services.importer_client import ImporterClient, ImporterError
 
 # require_admin runs first so guests get 401 and users 403 before any CSRF check.
@@ -97,3 +98,43 @@ def update_user(user_id: int, body: UserUpdateIn, db: DbDep, settings: SettingsD
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     return UserOut.model_validate(user)
+
+
+@router.get("/visibility", response_model=list[VisibilityOut])
+def list_visibility(db: DbDep) -> list[VisibilityOut]:
+    """Guests first, then every user, with the sources each can see."""
+    return [
+        VisibilityOut.build(
+            visibility.subject_for(user),
+            user.id if user else None,
+            user.username if user else None,
+            rule,
+        )
+        for user, rule in visibility.all_rules(db, users.list_users(db))
+    ]
+
+
+def _set_visibility(db: DbDep, user: Any, body: VisibilityIn) -> VisibilityOut:
+    try:
+        rule = visibility.set_rule(db, user, body.mode, body.source_ids)
+    except visibility.VisibilityError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    return VisibilityOut.build(
+        visibility.subject_for(user),
+        user.id if user else None,
+        user.username if user else None,
+        rule,
+    )
+
+
+@router.put("/visibility/guest", response_model=VisibilityOut)
+def set_guest_visibility(body: VisibilityIn, db: DbDep) -> VisibilityOut:
+    return _set_visibility(db, None, body)
+
+
+@router.put("/visibility/users/{user_id}", response_model=VisibilityOut)
+def set_user_visibility(user_id: int, body: VisibilityIn, db: DbDep) -> VisibilityOut:
+    user = users.get_user(db, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+    return _set_visibility(db, user, body)

@@ -1,54 +1,363 @@
-// Phase 1 shell: log in, show who is logged in, log out.
+// Tastebud front end: wires the player, burger menu and sheets together.
+//
+// Routes live in the URL hash so the back button works:
+//   #/                 the main feed
+//   #/feed/tag:3       a feed filtered by creator, tag or source
+
+import { openAdmin } from "./admin.js";
 import { api, ApiError } from "./api.js";
+import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
+import { icons } from "./icons.js";
+import { openMenu } from "./menu.js";
+import { Player } from "./player.js";
+import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
 const $ = (id) => document.getElementById(id);
 
-function show(view) {
-  for (const id of ["login-view", "home-view"]) $(id).hidden = id !== view;
-}
+// --- preferences (per device) ----------------------------------------------------
 
-async function refresh() {
-  const me = await api("GET", "/auth/me");
-  $("version").textContent = me.version;
-  if (me.user) {
-    $("who").textContent = me.user.username;
-    $("role").textContent = me.user.role === "admin" ? "(admin)" : "";
-    show("home-view");
-  } else {
-    show("login-view");
-  }
-}
+const prefs = {
+  autoplay: () => localStorage.getItem("tastebud.autoplay") !== "off",
+  soundOnTap: () => localStorage.getItem("tastebud.sound") !== "off",
+  set(key, on) {
+    localStorage.setItem(`tastebud.${key}`, on ? "on" : "off");
+  },
+};
 
-$("login-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const button = form.querySelector("button");
-  $("login-error").textContent = "";
-  button.disabled = true;
-  try {
-    await api("POST", "/auth/login", {
-      username: form.username.value,
-      password: form.password.value,
-    });
-    form.password.value = "";
-    await refresh();
-  } catch (err) {
-    $("login-error").textContent =
-      err instanceof ApiError ? err.message : "Could not reach Tastebud.";
-  } finally {
-    button.disabled = false;
-  }
+// --- state -----------------------------------------------------------------------
+
+const state = { user: null, version: "", filter: null, filterTitle: null };
+
+const isAdmin = () => state.user?.role === "admin";
+
+// --- player ------------------------------------------------------------------------
+
+const player = new Player($("feed"), {
+  prefs,
+  controls: [{ icon: "info", label: "Info", onClick: (item) => openInfo(item) }],
+  onPage: (data) => {
+    if (data.filter) setFilterChip(data.title || "Filtered");
+  },
+  emptyMessage: () => {
+    if (state.filter) return el("p", {}, "Nothing here yet.");
+    if (!state.user) {
+      return el(
+        "div",
+        {},
+        el("p", {}, "Nothing to watch yet."),
+        el("button", { type: "button", className: "button primary", onClick: openLogin }, "Log in"),
+      );
+    }
+    return el(
+      "div",
+      {},
+      el("p", {}, "No videos yet."),
+      isAdmin()
+        ? el("button", { type: "button", className: "button primary", onClick: () => openAdminSheet() }, "Import some")
+        : el("p", { className: "muted" }, "Ask your admin to import some."),
+    );
+  },
 });
 
-$("logout").addEventListener("click", async () => {
+player.on((type, detail) => {
+  if (type === "muted") renderMute(detail);
+});
+
+function renderMute(muted) {
+  const button = $("mute");
+  button.innerHTML = muted ? icons.soundOff : icons.soundOn;
+  button.setAttribute("aria-label", muted ? "Sound on" : "Mute");
+  button.title = muted ? "Sound on" : "Mute";
+}
+
+$("mute").addEventListener("click", () => {
+  const muted = !player.muted;
+  player.unlocked = true;
+  player.setMuted(muted);
+  prefs.set("sound", !muted);
+  if (!muted && player.currentVideo?.paused && !player.userPaused) player.play();
+});
+
+$("menu-button").addEventListener("click", () => {
+  player.hideControls();
+  openMenu({
+    user: state.user,
+    version: state.version,
+    items: [
+      { label: "Feed", current: !state.filter, onSelect: () => go(null) },
+      { label: "Settings", onSelect: openSettings },
+      isAdmin() ? { label: "Admin", onSelect: () => openAdminSheet() } : null,
+      state.user ? { label: "Log out", onSelect: logout } : { label: "Log in", onSelect: openLogin },
+    ],
+  });
+});
+
+// --- routing -------------------------------------------------------------------------
+
+function filterFromHash() {
+  const match = location.hash.match(/^#\/feed\/((?:creator|tag|source):\d+)$/);
+  return match ? match[1] : null;
+}
+
+function go(filter) {
+  const hash = filter ? `#/feed/${filter}` : "#/";
+  if (location.hash === hash || (!filter && !location.hash)) {
+    route();
+  } else {
+    location.hash = hash;
+  }
+}
+
+function setFilterChip(title) {
+  const chip = $("filter-chip");
+  chip.hidden = !state.filter;
+  $("filter-title").textContent = title;
+}
+
+function route() {
+  closeOverlay();
+  state.filter = filterFromHash();
+  setFilterChip("");
+  player.start(state.filter);
+}
+
+window.addEventListener("hashchange", route);
+
+$("filter-chip").addEventListener("click", () => {
+  if (history.length > 1 && state.cameFromMain) history.back();
+  else go(null);
+});
+
+function openFiltered(filter) {
+  state.cameFromMain = !state.filter;
+  go(filter);
+}
+
+// --- info sheet --------------------------------------------------------------------
+
+function openInfo(item) {
+  player.hideControls();
+  const chips = el("div", { className: "chips" });
+  if (item.creator) {
+    chips.append(
+      el(
+        "button",
+        { type: "button", className: "chip chip-creator", onClick: () => openFiltered(`creator:${item.creator.id}`) },
+        `@${item.creator.handle || item.creator.name}`,
+      ),
+    );
+  }
+  chips.append(
+    el(
+      "button",
+      { type: "button", className: "chip", onClick: () => openFiltered(`source:${item.source.id}`) },
+      item.source.name,
+    ),
+  );
+  const tags = el(
+    "div",
+    { className: "chips" },
+    ...item.tags.map((tag) =>
+      el("button", { type: "button", className: "chip chip-tag", onClick: () => openFiltered(`tag:${tag.id}`) }, `#${tag.name}`),
+    ),
+  );
+
+  const m = item.metrics;
+  const facts = [
+    item.published_at ? ["Published", formatDate(item.published_at)] : null,
+    m.view_count !== null ? ["Views", formatCount(m.view_count)] : null,
+    m.like_count !== null ? ["Likes", formatCount(m.like_count)] : null,
+    m.comment_count !== null ? ["Comments", formatCount(m.comment_count)] : null,
+    item.duration_s ? ["Length", formatDuration(item.duration_s)] : null,
+  ].filter(Boolean);
+  const factList = el(
+    "dl",
+    { className: "facts" },
+    ...facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))),
+  );
+
+  const description = el(
+    "div",
+    { className: "description" },
+    richText(item.description || "", { tags: item.tags, onTag: (tag) => openFiltered(`tag:${tag.id}`) }),
+  );
+
+  const original = el(
+    "a",
+    { className: "button small", href: item.original_url, target: "_blank", rel: "noopener noreferrer" },
+    `Open on ${item.source.name}`,
+  );
+
+  const body = el(
+    "div",
+    { className: "info" },
+    chips,
+    factList,
+    item.tags.length ? tags : null,
+    item.description ? description : el("p", { className: "muted" }, "No description."),
+    el("p", {}, original),
+  );
+  openOverlay({ title: item.title || "Untitled", body });
+}
+
+// --- login, logout, settings ---------------------------------------------------------
+
+function openLogin() {
+  const username = el("input", { name: "username", autocomplete: "username", autocapitalize: "none", required: true });
+  const password = el("input", { name: "password", type: "password", autocomplete: "current-password", required: true });
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form" },
+    el("label", {}, "Username", username),
+    el("label", {}, "Password", password),
+    el("button", { type: "submit", className: "button primary" }, "Log in"),
+    error,
+  );
+  const overlay = openOverlay({ title: "Log in", body: form });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    const button = form.querySelector("button");
+    button.disabled = true;
+    try {
+      const me = await api("POST", "/auth/login", { username: username.value.trim(), password: password.value });
+      password.value = "";
+      setMe(me);
+      overlay.close();
+      toast(`Welcome, ${me.user.username}.`);
+      player.start(state.filter);
+    } catch (err) {
+      error.textContent = err instanceof ApiError ? err.message : "Could not reach Tastebud.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  setTimeout(() => username.focus(), 300);
+}
+
+async function logout() {
   try {
     await api("POST", "/auth/logout");
-  } finally {
-    await refresh();
+  } catch {
+    // the session is gone either way
+  }
+  setMe({ user: null, version: state.version });
+  toast("Logged out.");
+  go(null);
+}
+
+function toggle(label, hint, checked, onChange) {
+  const input = el("input", { type: "checkbox", checked, role: "switch" });
+  input.addEventListener("change", () => onChange(input.checked));
+  return el(
+    "label",
+    { className: "toggle" },
+    el("span", {}, el("span", { className: "toggle-label" }, label), el("span", { className: "muted small" }, hint)),
+    input,
+  );
+}
+
+function openSettings() {
+  const body = el(
+    "div",
+    { className: "settings" },
+    el("h3", {}, "Playback"),
+    toggle("Sound", "Turn sound on when you first tap a video.", prefs.soundOnTap(), (on) => prefs.set("sound", on)),
+    toggle("Autoplay", "Start each video as soon as it's on screen.", prefs.autoplay(), (on) => prefs.set("autoplay", on)),
+  );
+  if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
+  body.append(
+    el("h3", {}, "About"),
+    el("p", { className: "muted" }, `Tastebud v${state.version}`),
+    state.user ? el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${state.user.role})`) : null,
+  );
+  openOverlay({ title: "Settings", body });
+}
+
+function passwordForm() {
+  const current = el("input", { type: "password", autocomplete: "current-password", required: true });
+  const next = el("input", { type: "password", autocomplete: "new-password", minLength: 12, required: true });
+  const again = el("input", { type: "password", autocomplete: "new-password", minLength: 12, required: true });
+  const message = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form" },
+    el("label", {}, "Current password", current),
+    el("label", {}, "New password (at least 12 characters)", next),
+    el("label", {}, "New password again", again),
+    el("button", { type: "submit", className: "button" }, "Change password"),
+    message,
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    message.textContent = "";
+    if (next.value !== again.value) {
+      message.textContent = "The new passwords don't match.";
+      return;
+    }
+    try {
+      await api("POST", "/auth/password", { current_password: current.value, new_password: next.value });
+      form.reset();
+      toast("Password changed. Your other devices are logged out.");
+    } catch (err) {
+      message.textContent = err instanceof ApiError ? err.message : "Could not change the password.";
+    }
+  });
+  return form;
+}
+
+function openAdminSheet() {
+  openAdmin({
+    onLibraryChanged: () => {
+      toast("Import finished.");
+      if (!player.items.length) player.start(state.filter);
+    },
+  });
+}
+
+// --- keyboard (desktop) ---------------------------------------------------------------
+
+document.addEventListener("keydown", (event) => {
+  if (overlayOpen() || event.target.closest?.("input, textarea, select")) return;
+  const actions = {
+    ArrowDown: () => player.next(),
+    PageDown: () => player.next(),
+    j: () => player.next(),
+    ArrowUp: () => player.previous(),
+    PageUp: () => player.previous(),
+    k: () => player.previous(),
+    " ": () => player.togglePlay(),
+    m: () => $("mute").click(),
+    i: () => player.current && openInfo(player.current),
+  };
+  const action = actions[event.key];
+  if (action) {
+    event.preventDefault();
+    action();
   }
 });
 
-refresh().catch(() => {
-  $("login-error").textContent = "Could not reach Tastebud.";
-  show("login-view");
-});
+// --- start -----------------------------------------------------------------------------
+
+function setMe(me) {
+  state.user = me.user;
+  state.version = me.version;
+  document.body.classList.toggle("guest", !me.user);
+}
+
+async function boot() {
+  renderMute(true);
+  $("menu-button").innerHTML = icons.burger;
+  try {
+    setMe(await api("GET", "/auth/me"));
+  } catch {
+    toast("Could not reach Tastebud.");
+  }
+  route();
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+}
+
+boot();

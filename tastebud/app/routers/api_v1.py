@@ -12,8 +12,10 @@ from app.deps import (
     client_ip,
     csrf_protect,
 )
+from app.models import Creator, Source, Tag
+from app.schemas.feed import FeedOut, VideoOut
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, users
+from app.services import auth, feed, users, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -93,3 +95,46 @@ def change_password(
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+_FILTER_MODELS = {"creator": Creator, "tag": Tag, "source": Source}
+
+
+@router.get("/feed", response_model=FeedOut, tags=["feed"])
+def get_feed(
+    viewer: ViewerDep,
+    db: DbDep,
+    filter: str | None = None,
+    cursor: str | None = None,
+    limit: int = feed.PAGE_SIZE,
+) -> FeedOut:
+    """A page of the feed. Pass next_cursor back to get the following page.
+
+    filter: 'creator:<id>', 'tag:<id>' or 'source:<id>'.
+    """
+    try:
+        flt = feed.parse_filter(filter)
+        rule = visibility.rule_for(db, viewer.user)
+        videos, next_cursor = feed.feed_page(db, rule, flt, cursor, limit)
+    except feed.FeedError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    title = None
+    if flt is not None:
+        entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
+        title = getattr(entity, "name", None)
+        if flt.kind == "tag" and title:
+            title = f"#{title}"
+    return FeedOut(
+        items=[VideoOut.from_video(v) for v in videos],
+        next_cursor=next_cursor,
+        filter=str(flt) if flt else None,
+        title=title,
+    )
+
+
+@router.get("/videos/{video_id}", response_model=VideoOut, tags=["feed"])
+def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
+    video = feed.viewable_video(db, viewer.user, video_id)
+    if video is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not found.")
+    return VideoOut.from_video(video)

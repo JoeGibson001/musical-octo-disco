@@ -13,7 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings
 from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
-from app.routers import admin, api_v1, health, internal, web
+from app.routers import admin, api_v1, health, internal, media, web
 from app.services import auth, users
 from app.services.importer_client import ImporterClient
 
@@ -81,6 +81,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        if request.url.path.startswith("/static/"):
+            # Revalidate every time (a cheap 304 via ETag) so a new release is
+            # picked up at once; the service worker covers offline use.
+            response.headers.setdefault("Cache-Control", "no-cache")
         if not request.url.path.startswith(_NO_CSP_PATHS):
             response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         return response
@@ -89,6 +93,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_v1.router)
     app.include_router(admin.router)
     app.include_router(internal.router, include_in_schema=False)
+    app.include_router(media.router)
     app.include_router(web.router)
     app.mount("/static", StaticFiles(directory=web.STATIC_DIR), name="static")
     return app

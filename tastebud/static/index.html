@@ -3,8 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#14213D" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Tastebud" />
     <title>Tastebud</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png" />
     <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png" />
@@ -12,32 +18,18 @@
     <script type="module" src="/static/js/app.js"></script>
   </head>
   <body>
-    <main class="screen">
-      <img class="logo" src="/static/icons/icon-192.png" alt="" width="96" height="96" />
-      <h1 class="brand">Tastebud</h1>
+    <main id="feed" class="feed" aria-label="Videos"></main>
 
-      <section id="login-view" class="card" hidden>
-        <form id="login-form" autocomplete="on">
-          <label>
-            Username
-            <input name="username" autocomplete="username" autocapitalize="none" required />
-          </label>
-          <label>
-            Password
-            <input name="password" type="password" autocomplete="current-password" required />
-          </label>
-          <button type="submit">Log in</button>
-          <p id="login-error" class="error" role="alert"></p>
-        </form>
-      </section>
+    <div class="topbar">
+      <button id="filter-chip" class="filter-chip" type="button" hidden aria-label="Back to the feed">
+        <span class="filter-x" aria-hidden="true">&times;</span>
+        <span id="filter-title"></span>
+      </button>
+      <span class="spacer"></span>
+      <button id="mute" class="icon-button overlay-button" type="button" aria-label="Sound on"></button>
+      <button id="menu-button" class="icon-button overlay-button" type="button" aria-label="Menu" title="Menu"></button>
+    </div>
 
-      <section id="home-view" class="card" hidden>
-        <p>Logged in as <strong id="who"></strong> <span id="role" class="muted"></span></p>
-        <p class="muted">The video player arrives in Phase 3.</p>
-        <button id="logout" type="button">Log out</button>
-      </section>
-
-      <p class="version muted">v<span id="version"></span></p>
-    </main>
+    <noscript><p class="noscript">Tastebud needs JavaScript.</p></noscript>
   </body>
 </html>

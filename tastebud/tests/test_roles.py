@@ -14,6 +14,9 @@ ADMIN_ENDPOINTS = [
     ("POST", "/api/v1/admin/users", {"username": "x1", "password": "x" * 12}),
     ("PATCH", "/api/v1/admin/users/1", {"is_active": True}),
     ("GET", "/api/v1/admin/sources", None),
+    ("GET", "/api/v1/admin/visibility", None),
+    ("PUT", "/api/v1/admin/visibility/guest", {"mode": "only", "source_ids": []}),
+    ("PUT", "/api/v1/admin/visibility/users/1", {"mode": "all"}),
 ]
 
 # Admin endpoints that call the importer: role checks only (no importer in tests).

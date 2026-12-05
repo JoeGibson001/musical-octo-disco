@@ -264,6 +264,16 @@ def _slot_out(slot: ScheduleSlot, watch: Watch | None) -> SlotOut:
     )
 
 
+@router.delete("/cooldowns/{source_key}", status_code=status.HTTP_204_NO_CONTENT)
+def reset_cooldown(source_key: str, db: DbDep) -> Response:
+    """Reset a source's rate limiter: its watches can be checked again straight away, and
+    the next rate limit starts from the base cooldown. Checks skipped today stay skipped
+    (use Check now), so the site isn't hit with all of them at once."""
+    if not watches.reset_cooldown(db, source_key):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source_key} isn't cooling down.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/schedule", response_model=ScheduleOut)
 def get_schedule(db: DbDep, settings: SettingsDep) -> ScheduleOut:
     """Today's checks in order (Australia/Sydney day), and sources cooling down."""

@@ -211,6 +211,16 @@ def clear_strikes(db: Session, key: str) -> None:
         row.updated_at = utcnow()
 
 
+def reset_cooldown(db: Session, key: str) -> bool:
+    """Forget a source's rate-limit cooldown and strikes (admin 'Reset'). True if it had one."""
+    row = db.get(Cooldown, key)
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True
+
+
 def record_result(db: Session, job: Job, settings: Settings, *, rate_limited: bool = False) -> None:
     """After a watch job: update the watch, cooldowns and today's schedule. No commit."""
     from app.services import schedule  # schedule imports this module

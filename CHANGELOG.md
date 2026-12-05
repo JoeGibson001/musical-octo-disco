@@ -2,6 +2,14 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.9 - 5 Dec 2026
+
+Reset the rate limiter.
+
+- A source cooling down after a rate limit or bot check now has a **Reset rate limiter** button, on its watches and in Today's schedule (Admin). It clears the cooldown and its strikes, so the next rate limit starts from the base cooldown again.
+- Checks already skipped today stay skipped, so the site isn't hit with all of them at once; use **Check now** to try one straight away.
+- API: importer `DELETE /api/cooldowns/{source_key}`, admin `DELETE /api/v1/admin/cooldowns/{source_key}`.
+
 ## 0.1.8 - 5 Dec 2026
 
 Proxy or direct, per source.

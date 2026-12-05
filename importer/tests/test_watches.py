@@ -406,6 +406,15 @@ def test_check_now_refuses_during_cooldown(
     cooldowns = client.get("/api/schedule", headers=auth).json()["cooldowns"]
     assert [c["source_key"] for c in cooldowns] == ["youtube"]
 
+    # Reset: the watch can be checked straight away, and strikes start again from zero.
+    assert client.delete("/api/cooldowns/youtube", headers=auth).status_code == 204
+    assert client.get("/api/schedule", headers=auth).json()["cooldowns"] == []
+    with client.app.state.sessionmaker() as db:
+        assert watches.strike(db, "youtube", "429", settings).strikes == 1
+        db.rollback()
+    assert client.post(f"/api/watches/{made['id']}/check", headers=auth).status_code == 202
+    assert client.delete("/api/cooldowns/youtube", headers=auth).status_code == 404
+
 
 @pytest.mark.parametrize(
     ("method", "path"),
@@ -416,6 +425,7 @@ def test_check_now_refuses_during_cooldown(
         ("DELETE", "/api/watches/1"),
         ("POST", "/api/watches/1/check"),
         ("GET", "/api/schedule"),
+        ("DELETE", "/api/cooldowns/youtube"),
     ],
 )
 def test_watch_api_needs_the_token(client: TestClient, method: str, path: str) -> None:

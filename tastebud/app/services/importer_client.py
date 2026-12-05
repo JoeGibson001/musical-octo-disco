@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -76,3 +77,6 @@ class ImporterClient:
 
     def schedule(self) -> dict[str, Any]:
         return self._request("GET", "/api/schedule")
+
+    def reset_cooldown(self, source_key: str) -> None:
+        self._request("DELETE", f"/api/cooldowns/{quote(source_key, safe='')}")

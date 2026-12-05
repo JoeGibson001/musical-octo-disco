@@ -273,14 +273,37 @@ export function openAdmin({ onLibraryChanged }) {
       el("p", { className: "muted small" }, `${next} · ${last} · ${w.total_new} imported in all`),
       w.cooldown_until ? el("p", { className: "error small" }, `${w.source_key} is cooling down until ${formatDateTime(w.cooldown_until)} after a rate limit.`) : null,
       w.last_status === "failed" && w.last_error ? el("p", { className: "error small" }, w.last_error) : null,
-      el("div", { className: "row-links" }, check, remove),
+      el("div", { className: "row-links" }, check, w.cooldown_until ? resetButton(w.source_key) : null, remove),
+    );
+  }
+
+  function resetButton(key) {
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "button small",
+        onClick: async () => {
+          try {
+            await api("DELETE", `/admin/cooldowns/${encodeURIComponent(key)}`);
+            toast(`Rate limiter reset for ${key}. Use Check now to try again.`);
+          } catch (err) {
+            toast(err instanceof ApiError ? err.message : "Could not reset it.");
+          }
+          loadWatches();
+        },
+      },
+      "Reset rate limiter",
     );
   }
 
   function scheduleRows(day) {
     const rows = [];
     for (const c of day.cooldowns) {
-      rows.push(el("p", { className: "error small" }, `${c.source_key} cooling down until ${formatDateTime(c.until)} (strike ${c.strikes}).`));
+      rows.push(
+        el("p", { className: "error small" }, `${c.source_key} cooling down until ${formatDateTime(c.until)} (strike ${c.strikes}).`),
+        el("div", { className: "row-links" }, resetButton(c.source_key)),
+      );
     }
     if (!day.slots.length) rows.push(el("p", { className: "muted small" }, "No checks planned today."));
     for (const s of day.slots) {

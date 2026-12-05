@@ -267,7 +267,7 @@ A watch is something the importer checks for new videos:
 - Every day at midnight `Australia/Sydney`, build that day's schedule: **shuffle the enabled watches into a new random order** and **space them evenly across the 24 hours** (interval = 24h / number of watches), with a little random jitter on each start time (e.g. up to 10% of the interval).
 - A watch added during the day goes into the largest remaining gap. "Check now" runs it immediately and doesn't change the rest of the schedule.
 - Only one watch runs at a time. Downloads within a watch run one at a time with yt-dlp's sleep options between requests (`--sleep-requests`, `--sleep-interval`, values in env).
-- On HTTP 429 or a similar rate-limit error, stop that watch, put the source in a cooldown (env, default 2 hours, doubling on repeats), and skip that source's watches until the cooldown ends. Show it in the admin menu.
+- On HTTP 429 or a similar rate-limit error, stop that watch, put the source in a cooldown (env, default 2 hours, doubling on repeats), and skip that source's watches until the cooldown ends. Show it in the admin menu, with a **Reset rate limiter** button that clears the cooldown and its strikes.
 
 ### Popularity metrics
 

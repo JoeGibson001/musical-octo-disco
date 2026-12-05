@@ -158,6 +158,13 @@ def get_schedule(importer: ImporterDep) -> Any:
     return _importer_call(importer.schedule)
 
 
+@router.delete("/cooldowns/{source_key}", status_code=status.HTTP_204_NO_CONTENT)
+def reset_cooldown(source_key: str, importer: ImporterDep) -> Response:
+    """Reset a source's rate limiter so its watches can be checked again now."""
+    _importer_call(lambda: importer.reset_cooldown(source_key))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.patch("/users/{user_id}", response_model=UserOut)
 def update_user(user_id: int, body: UserUpdateIn, db: DbDep, settings: SettingsDep) -> UserOut:
     user = users.get_user(db, user_id)

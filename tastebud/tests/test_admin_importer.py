@@ -32,6 +32,10 @@ def importer_calls(app: FastAPI) -> list[httpx.Request]:
             return httpx.Response(201, json={"id": 3, **json.loads(request.content)})
         if request.url.path == "/api/watches/3" and request.method == "DELETE":
             return httpx.Response(204)
+        if request.url.path.startswith("/api/cooldowns/"):
+            if request.url.path.endswith("/vimeo.com"):
+                return httpx.Response(404, json={"detail": "vimeo.com isn't cooling down."})
+            return httpx.Response(204)
         if request.url.path == "/api/watches/3/check":
             return httpx.Response(409, json={"detail": "youtube is cooling down."})
         return httpx.Response(200, json={"id": 7, "log": ""})
@@ -173,3 +177,13 @@ def test_watch_passthrough(admin_client: TestClient, importer_calls: list[httpx.
     assert "cooling down" in busy.json()["detail"]
     admin_client.patch("/api/v1/admin/watches/3", json={"enabled": False}, headers=h)
     assert json.loads(importer_calls[-1].content) == {"enabled": False}
+
+
+def test_reset_cooldown(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
+    h = csrf(admin_client)
+    assert admin_client.delete("/api/v1/admin/cooldowns/youtube", headers=h).status_code == 204
+    assert importer_calls[-1].method == "DELETE"
+    assert importer_calls[-1].url.path == "/api/cooldowns/youtube"
+    missing = admin_client.delete("/api/v1/admin/cooldowns/vimeo.com", headers=h)
+    assert missing.status_code == 404
+    assert "isn't cooling down" in missing.json()["detail"]

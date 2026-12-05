@@ -7,12 +7,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-import pytest
 from sqlalchemy import select
-from sqlalchemy.orm import Session, sessionmaker
 
-from app.config import Settings
-from app.db import create_db_engine, run_migrations
 from app.models import JOB_DONE, JOB_FAILED, Download, Job
 from app.services import jobs
 from app.services.downloader import DownloadedVideo, DownloadError, ListedEntry, Listing
@@ -85,13 +81,6 @@ class FakeDownloader:
         thumb.write_bytes(b"\xff\xd8jpeg")
         self.downloaded.append(vid)
         return DownloadedVideo(_info(vid), "youtube", vid, video, thumb)
-
-
-@pytest.fixture
-def factory(settings: Settings) -> sessionmaker[Session]:
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    run_migrations(settings.database_url)
-    return sessionmaker(create_db_engine(settings.database_url), expire_on_commit=False)
 
 
 def _runner(factory, settings, downloader, tastebud) -> jobs.JobRunner:

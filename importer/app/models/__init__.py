@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, UTCDateTime, utcnow
@@ -14,12 +14,23 @@ JOB_RUNNING = "running"
 JOB_DONE = "done"
 JOB_FAILED = "failed"
 
+JOB_KIND_IMPORT = "import"
+JOB_KIND_WATCH = "watch"
+
+WATCH_KINDS = ("creator", "tag", "url")
+
+SLOT_PENDING = "pending"
+SLOT_QUEUED = "queued"
+SLOT_DONE = "done"
+SLOT_FAILED = "failed"
+SLOT_SKIPPED = "skipped"
+
 DOWNLOAD_OK = "ok"
 DOWNLOAD_DELETED = "deleted"
 
 
 class Job(Base):
-    """One import run: a one-off URL now, a watch check from Phase 6."""
+    """One import run: a one-off URL (kind "import") or a watch check (kind "watch")."""
 
     __tablename__ = "jobs"
 
@@ -57,6 +68,63 @@ class Download(Base):
     status: Mapped[str] = mapped_column(String(16), default=DOWNLOAD_OK)
     registered: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # When the source published it; metrics stop being refreshed once it's old.
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Watch(Base):
+    """A creator, tag or URL the importer checks for new videos (CLAUDE.md section 11)."""
+
+    __tablename__ = "watches"
+    __table_args__ = (CheckConstraint("kind IN ('creator', 'tag', 'url')", name="kind"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    url: Mapped[str] = mapped_column(String(2048), unique=True)
+    # The creator handle or tag (creator and tag watches).
+    name: Mapped[str | None] = mapped_column(String(255))
+    # The tastebud source (platform key and id), when known. Rate-limit cooldowns
+    # are per source: platform, or the URL's host for a URL watch without one.
+    platform: Mapped[str | None] = mapped_column(String(64))
+    source_id: Mapped[int | None] = mapped_column(Integer)
+    label: Mapped[str] = mapped_column(String(255), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # False until the first successful check (which takes INITIAL_IMPORT_LIMIT videos).
+    initial_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_status: Mapped[str | None] = mapped_column(String(16))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    last_found: Mapped[int] = mapped_column(Integer, default=0)
+    last_new: Mapped[int] = mapped_column(Integer, default=0)
+    last_job_id: Mapped[int | None] = mapped_column(Integer)
+    total_new: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ScheduleSlot(Base):
+    """One planned check in a day's schedule (the day is an Australia/Sydney date)."""
+
+    __tablename__ = "schedule"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True)
+    watch_id: Mapped[int] = mapped_column(ForeignKey("watches.id", ondelete="CASCADE"), index=True)
+    run_at: Mapped[datetime] = mapped_column(UTCDateTime, index=True)
+    status: Mapped[str] = mapped_column(String(16), default=SLOT_PENDING)
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(255))
+
+
+class Cooldown(Base):
+    """A source that rate limited us: its watches are skipped until `until`."""
+
+    __tablename__ = "cooldowns"
+
+    source_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    strikes: Mapped[int] = mapped_column(Integer, default=0)
+    until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    reason: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 __all__ = [
@@ -64,8 +132,19 @@ __all__ = [
     "DOWNLOAD_OK",
     "JOB_DONE",
     "JOB_FAILED",
+    "JOB_KIND_IMPORT",
+    "JOB_KIND_WATCH",
     "JOB_QUEUED",
     "JOB_RUNNING",
+    "SLOT_DONE",
+    "SLOT_FAILED",
+    "SLOT_PENDING",
+    "SLOT_QUEUED",
+    "SLOT_SKIPPED",
+    "WATCH_KINDS",
+    "Cooldown",
     "Download",
     "Job",
+    "ScheduleSlot",
+    "Watch",
 ]

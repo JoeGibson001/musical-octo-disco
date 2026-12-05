@@ -259,7 +259,8 @@ A watch is something the importer checks for new videos:
 
 - Watches are added and managed in the admin menu (Watches screen, or "Watch this creator / tag" buttons).
 - Each check downloads **only new content**. Use a yt-dlp download archive plus the importer DB, so nothing is downloaded twice and videos an admin deleted aren't fetched again.
-- A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Later checks stop once they reach videos already seen.
+- A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Later checks look `WATCH_CHECK_LIMIT` deep (default 30) and stop downloading after 3 already-seen videos in a row, but still refresh metrics for the rest of the listing.
+- Watches, the daily schedule (`schedule` table, one row per planned check) and cooldowns live in the importer DB. tastebud's admin API builds creator and tag URLs from the source suffixes and passes them to the importer; a URL watch is matched to a source by host. Cooldowns are keyed by platform (or host for unmatched URL watches).
 
 ### Scheduling (avoiding "too many requests")
 
@@ -348,7 +349,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [ ] **Phase 3: Player** (code complete in v0.1.3; waiting on Joe's real-phone test before ticking): PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
 - [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [x] **Phase 5: Library** (v0.1.5): collections, moods with rules, filtered views, Taste screen.
-- [ ] **Phase 6: Watches**: creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
+- [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
 - [ ] **Phase 7: Admin**: media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
 - [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends.

@@ -2,6 +2,18 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.6 - 5 Dec 2026
+
+Phase 6: Watches.
+
+- Creator, tag and URL watches. Creator and tag URLs are built from the source's suffixes (e.g. `https://www.youtube.com/@andy_cooks/shorts`); a URL watch is matched to its source by host.
+- Daily schedule: at midnight Australia/Sydney the enabled watches are shuffled and spaced evenly across the day, each with up to 10% random jitter. A watch added during the day goes into the largest gap left; if the importer starts mid-day, today is planned over what is left of it. Only one watch runs at a time; checks still due after the day ends are skipped.
+- A new watch imports its most recent `INITIAL_IMPORT_LIMIT` videos (default 30). Later checks look `WATCH_CHECK_LIMIT` deep (default 30) and stop downloading after three videos in a row they already have.
+- Rate limits: on HTTP 429 (or a "confirm you're not a bot"), the watch stops and its source cools down for `RATE_LIMIT_COOLDOWN_HOURS` (default 2), doubling on repeats; that source's checks are skipped until it ends, and a successful check resets it.
+- Metrics from each check's listing are sent to tastebud (and written to the metadata JSON) for videos published in the last `METRICS_REFRESH_DAYS` (default 30).
+- Admin sheet: a Watches section to add a creator, tag or URL watch (with a preview of the URL it checks), turn watches on and off, check now, remove, see the next and last check, cooldowns and today's schedule.
+- Importer API: `/api/watches` (CRUD and `/check`) and `/api/schedule`; tastebud admin passthroughs under `/api/v1/admin/watches` and `/api/v1/admin/schedule`.
+- Compose passes the feed and importer settings through (`WATCHED_SECONDS`, `PREFERENCE_WEIGHT`, `INITIAL_IMPORT_LIMIT`, `WATCH_CHECK_LIMIT`, `METRICS_REFRESH_DAYS`, `RATE_LIMIT_COOLDOWN_HOURS`, `SLEEP_*`), documented in `.env.example`.
 ## 0.1.5 - 5 Dec 2026
 
 Phase 5: Library.

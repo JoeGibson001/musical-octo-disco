@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import DbDep, SettingsDep, require_api_token
-from app.models import Job
-from app.services import jobs, tools
+from app.models import Job, ScheduleSlot, Watch
+from app.services import jobs, schedule, tools, watches
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_api_token)])
 
@@ -73,3 +74,201 @@ def get_job(job_id: int, db: DbDep) -> JobDetailOut:
     if job is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found.")
     return JobDetailOut.model_validate(job)
+
+
+# --- watches -------------------------------------------------------------------------------
+
+
+class WatchIn(BaseModel):
+    kind: Literal["creator", "tag", "url"]
+    url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
+    name: str | None = Field(default=None, max_length=255)
+    platform: str | None = Field(default=None, max_length=64)
+    source_id: int | None = None
+    label: str | None = Field(default=None, max_length=255)
+    enabled: bool = True
+
+
+class WatchPatch(BaseModel):
+    enabled: bool | None = None
+    label: str | None = Field(default=None, max_length=255)
+
+
+class WatchOut(BaseModel):
+    id: int
+    kind: str
+    url: str
+    name: str | None
+    platform: str | None
+    source_id: int | None
+    source_key: str
+    label: str
+    enabled: bool
+    created_at: datetime
+    initial_done: bool
+    last_checked_at: datetime | None
+    last_status: str | None
+    last_error: str | None
+    last_found: int
+    last_new: int
+    last_job_id: int | None
+    total_new: int
+    next_run_at: datetime | None
+    checking: bool
+    cooldown_until: datetime | None
+
+
+def _watch_out(db: DbDep, watch: Watch) -> WatchOut:
+    key = watches.source_key(watch)
+    slot = watches.pending_slot(db, watch.id)
+    cooldown = watches.cooldown_for(db, key)
+    return WatchOut(
+        id=watch.id,
+        kind=watch.kind,
+        url=watch.url,
+        name=watch.name,
+        platform=watch.platform,
+        source_id=watch.source_id,
+        source_key=key,
+        label=watch.label,
+        enabled=watch.enabled,
+        created_at=watch.created_at,
+        initial_done=watch.initial_done,
+        last_checked_at=watch.last_checked_at,
+        last_status=watch.last_status,
+        last_error=watch.last_error,
+        last_found=watch.last_found,
+        last_new=watch.last_new,
+        last_job_id=watch.last_job_id,
+        total_new=watch.total_new,
+        next_run_at=slot.run_at if slot else None,
+        checking=watches.active_job(db, watch.id) is not None,
+        cooldown_until=cooldown.until if cooldown else None,
+    )
+
+
+def _get_watch(db: DbDep, watch_id: int) -> Watch:
+    try:
+        return watches.get_watch(db, watch_id)
+    except watches.WatchNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Watch not found.") from None
+
+
+@router.get("/watches", response_model=list[WatchOut])
+def list_watches(db: DbDep, settings: SettingsDep) -> list[WatchOut]:
+    schedule.ensure_today(db, settings)
+    return [_watch_out(db, w) for w in watches.list_watches(db)]
+
+
+@router.post("/watches", response_model=WatchOut, status_code=status.HTTP_201_CREATED)
+def create_watch(body: WatchIn, db: DbDep, settings: SettingsDep) -> WatchOut:
+    """Add a watch. If enabled, it goes into the largest gap left in today's schedule."""
+    try:
+        watch = watches.create_watch(
+            db,
+            kind=body.kind,
+            url=body.url,
+            name=body.name,
+            platform=body.platform,
+            source_id=body.source_id,
+            label=body.label,
+            enabled=body.enabled,
+        )
+    except watches.WatchError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    schedule.add_to_today(db, settings, watch)
+    return _watch_out(db, watch)
+
+
+@router.patch("/watches/{watch_id}", response_model=WatchOut)
+def update_watch(watch_id: int, body: WatchPatch, db: DbDep, settings: SettingsDep) -> WatchOut:
+    """Turn a watch on (it joins today's schedule) or off (its planned checks go)."""
+    watch = _get_watch(db, watch_id)
+    try:
+        watches.update_watch(db, watch, enabled=body.enabled, label=body.label)
+    except watches.WatchError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    if body.enabled is True:
+        schedule.add_to_today(db, settings, watch)
+    elif body.enabled is False:
+        schedule.remove_pending(db, watch.id)
+    return _watch_out(db, watch)
+
+
+@router.delete("/watches/{watch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_watch(watch_id: int, db: DbDep) -> Response:
+    """Stop watching. Videos it already imported stay."""
+    watches.delete_watch(db, _get_watch(db, watch_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/watches/{watch_id}/check", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED
+)
+def check_watch(watch_id: int, request: Request, db: DbDep, settings: SettingsDep) -> JobOut:
+    """Check now. Doesn't change the rest of the schedule."""
+    watch = _get_watch(db, watch_id)
+    cooldown = watches.cooldown_for(db, watches.source_key(watch))
+    if cooldown is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{cooldown.source_key} is cooling down after a rate limit until "
+            f"{cooldown.until.isoformat() if cooldown.until else 'later'}.",
+        )
+    try:
+        job = watches.create_watch_job(db, watch, settings)
+    except watches.WatchBusyError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    request.app.state.runner.submit(job.id)
+    return JobOut.model_validate(job)
+
+
+class SlotOut(BaseModel):
+    watch_id: int
+    label: str
+    kind: str | None
+    run_at: datetime
+    status: str
+    job_id: int | None
+    note: str | None
+
+
+class CooldownOut(BaseModel):
+    source_key: str
+    strikes: int
+    until: datetime | None
+    reason: str | None
+
+
+class ScheduleOut(BaseModel):
+    day: str
+    timezone: str
+    slots: list[SlotOut]
+    cooldowns: list[CooldownOut]
+
+
+def _slot_out(slot: ScheduleSlot, watch: Watch | None) -> SlotOut:
+    return SlotOut(
+        watch_id=slot.watch_id,
+        label=watch.label if watch else f"Watch {slot.watch_id}",
+        kind=watch.kind if watch else None,
+        run_at=slot.run_at,
+        status=slot.status,
+        job_id=slot.job_id,
+        note=slot.note,
+    )
+
+
+@router.get("/schedule", response_model=ScheduleOut)
+def get_schedule(db: DbDep, settings: SettingsDep) -> ScheduleOut:
+    """Today's checks in order (Australia/Sydney day), and sources cooling down."""
+    view = schedule.today(db, settings)
+    return ScheduleOut(
+        day=view.day,
+        timezone=settings.timezone,
+        slots=[_slot_out(slot, watch) for slot, watch in view.slots],
+        cooldowns=[
+            CooldownOut(source_key=c.source_key, strikes=c.strikes, until=c.until, reason=c.reason)
+            for c in watches.active_cooldowns(db)
+        ],
+    )

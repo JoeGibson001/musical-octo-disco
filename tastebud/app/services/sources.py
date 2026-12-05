@@ -50,3 +50,28 @@ def ensure_source(db: Session, platform: str, example_url: str) -> Source:
     db.add(source)
     db.flush()
     return source
+
+
+def _bare_host(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    for prefix in ("www.", "m."):
+        if host.startswith(prefix):
+            host = host[len(prefix) :]
+    return host
+
+
+def source_for_url(db: Session, url: str) -> Source | None:
+    """The source whose base URL has the same host (ignoring www. and m.), if any."""
+    host = _bare_host(url)
+    if not host:
+        return None
+    for source in list_sources(db):
+        if source.base_url and _bare_host(source.base_url) == host:
+            return source
+    return None
+
+
+def watch_label(source: Source, kind: str, name: str) -> str:
+    clean = name.strip().lstrip("@#")
+    mark = "@" if kind == "creator" else "#"
+    return f"{mark}{clean} on {source.name}"

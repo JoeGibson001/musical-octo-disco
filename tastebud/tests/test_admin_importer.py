@@ -28,6 +28,12 @@ def importer_calls(app: FastAPI) -> list[httpx.Request]:
             return httpx.Response(404, json={"detail": "Job not found."})
         if request.url.path == "/api/status":
             return httpx.Response(500, text="boom")
+        if request.url.path == "/api/watches" and request.method == "POST":
+            return httpx.Response(201, json={"id": 3, **json.loads(request.content)})
+        if request.url.path == "/api/watches/3" and request.method == "DELETE":
+            return httpx.Response(204)
+        if request.url.path == "/api/watches/3/check":
+            return httpx.Response(409, json={"detail": "youtube is cooling down."})
         return httpx.Response(200, json={"id": 7, "log": ""})
 
     app.state.importer = ImporterClient(
@@ -86,3 +92,84 @@ def test_import_rejects_bad_url(admin_client: TestClient) -> None:
         "/api/v1/admin/import", json={"url": "file:///etc/passwd"}, headers=csrf(admin_client)
     )
     assert response.status_code == 422
+
+
+def test_watch_creator_builds_url_from_the_source_suffix(
+    admin_client: TestClient, importer_calls: list[httpx.Request]
+) -> None:
+    youtube = next(
+        s for s in admin_client.get("/api/v1/admin/sources").json() if s["platform"] == "youtube"
+    )
+    response = admin_client.post(
+        "/api/v1/admin/watches",
+        json={"kind": "creator", "source_id": youtube["id"], "name": "@andy_cooks"},
+        headers=csrf(admin_client),
+    )
+    assert response.status_code == 201, response.text
+    sent = json.loads(importer_calls[-1].content)
+    assert sent == {
+        "kind": "creator",
+        "url": "https://www.youtube.com/@andy_cooks/shorts",
+        "name": "andy_cooks",
+        "platform": "youtube",
+        "source_id": youtube["id"],
+        "label": "@andy_cooks on YouTube",
+        "enabled": True,
+    }
+
+    tag = admin_client.post(
+        "/api/v1/admin/watches",
+        json={"kind": "tag", "source_id": youtube["id"], "name": "#pasta bake"},
+        headers=csrf(admin_client),
+    )
+    assert tag.status_code == 201
+    assert json.loads(importer_calls[-1].content)["url"] == (
+        "https://www.youtube.com/hashtag/pasta%20bake/shorts"
+    )
+
+
+def test_watch_url_matches_a_source_by_host(
+    admin_client: TestClient, importer_calls: list[httpx.Request]
+) -> None:
+    response = admin_client.post(
+        "/api/v1/admin/watches",
+        json={"kind": "url", "url": "https://m.youtube.com/playlist?list=PL1"},
+        headers=csrf(admin_client),
+    )
+    assert response.status_code == 201
+    sent = json.loads(importer_calls[-1].content)
+    assert (sent["platform"], sent["kind"]) == ("youtube", "url")
+    other = admin_client.post(
+        "/api/v1/admin/watches",
+        json={"kind": "url", "url": "https://example.com/feed"},
+        headers=csrf(admin_client),
+    )
+    assert other.status_code == 201
+    assert json.loads(importer_calls[-1].content)["platform"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"kind": "creator", "name": "andy"},
+        {"kind": "creator", "source_id": 999, "name": "andy"},
+        {"kind": "creator", "source_id": 1, "name": "  "},
+        {"kind": "url"},
+    ],
+)
+def test_bad_watches_are_refused(
+    admin_client: TestClient, importer_calls: list[httpx.Request], body: dict
+) -> None:
+    response = admin_client.post("/api/v1/admin/watches", json=body, headers=csrf(admin_client))
+    assert response.status_code == 400
+    assert importer_calls == []
+
+
+def test_watch_passthrough(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
+    h = csrf(admin_client)
+    assert admin_client.delete("/api/v1/admin/watches/3", headers=h).status_code == 204
+    busy = admin_client.post("/api/v1/admin/watches/3/check", headers=h)
+    assert busy.status_code == 409
+    assert "cooling down" in busy.json()["detail"]
+    admin_client.patch("/api/v1/admin/watches/3", json={"enabled": False}, headers=h)
+    assert json.loads(importer_calls[-1].content) == {"enabled": False}

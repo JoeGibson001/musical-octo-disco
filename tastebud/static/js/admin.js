@@ -1,5 +1,6 @@
-// A first, small admin screen: import videos, watch the job history, and choose
-// which sources guests can see. The full admin menu comes in Phase 7.
+// A first, small admin screen: import videos, manage watches and today's
+// schedule, see the job history, and choose which sources guests can see.
+// The full admin menu comes in Phase 7.
 
 import { api, ApiError } from "./api.js";
 import { el, formatDateTime } from "./format.js";
@@ -107,6 +108,195 @@ export function openAdmin({ onLibraryChanged }) {
     return details;
   }
 
+  // --- watches ---
+  const watchList = el("div", { className: "jobs" }, el("p", { className: "muted" }, "Loading..."));
+  const scheduleBox = el("div", { className: "jobs" });
+  const kind = el(
+    "select",
+    { name: "kind" },
+    el("option", { value: "creator" }, "Creator"),
+    el("option", { value: "tag" }, "Tag"),
+    el("option", { value: "url" }, "URL"),
+  );
+  const source = el("select", { name: "source" });
+  const watchName = el("input", { name: "name", placeholder: "andy_cooks", autocomplete: "off", autocapitalize: "none" });
+  const watchUrl = el("input", { type: "url", name: "url", placeholder: "https://www.youtube.com/playlist?list=...", autocomplete: "off", inputMode: "url" });
+  const preview = el("p", { className: "muted small" });
+  const watchError = el("p", { className: "error", role: "alert" });
+  const sourceLabel = el("label", {}, "Source", source);
+  const nameLabel = el("label", {}, "Creator handle", watchName);
+  const urlLabel = el("label", {}, "Channel or playlist URL", watchUrl);
+  let sourceList = [];
+  const watchForm = el(
+    "form",
+    { className: "form" },
+    el("label", {}, "Watch a", kind),
+    sourceLabel,
+    nameLabel,
+    urlLabel,
+    preview,
+    el("button", { type: "submit", className: "button primary" }, "Add watch"),
+    watchError,
+  );
+
+  function syncWatchForm() {
+    const isUrl = kind.value === "url";
+    sourceLabel.hidden = isUrl;
+    nameLabel.hidden = isUrl;
+    urlLabel.hidden = !isUrl;
+    nameLabel.firstChild.textContent = kind.value === "tag" ? "Tag" : "Creator handle";
+    watchName.placeholder = kind.value === "tag" ? "pasta" : "andy_cooks";
+    const s = sourceList.find((x) => String(x.id) === source.value);
+    const suffix = s ? (kind.value === "tag" ? s.tag_url_suffix : s.creator_url_suffix) : "";
+    const name = watchName.value.trim().replace(/^[@#]+/, "");
+    if (isUrl) preview.textContent = "";
+    else if (!s) preview.textContent = "Add a source first.";
+    else if (!suffix) preview.textContent = `${s.name} has no ${kind.value} URL suffix yet.`;
+    else preview.textContent = `Checks ${s.base_url.replace(/\/$/, "")}${suffix.replace("{name}", encodeURIComponent(name || "name"))}`;
+  }
+  for (const input of [kind, source, watchName]) {
+    input.addEventListener("input", syncWatchForm);
+    input.addEventListener("change", syncWatchForm);
+  }
+
+  watchForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    watchError.textContent = "";
+    const body =
+      kind.value === "url"
+        ? { kind: "url", url: watchUrl.value.trim() }
+        : { kind: kind.value, source_id: Number(source.value), name: watchName.value.trim() };
+    const button = watchForm.querySelector("button");
+    button.disabled = true;
+    try {
+      const made = await api("POST", "/admin/watches", body);
+      toast(`Watching ${made.label}.`);
+      watchName.value = "";
+      watchUrl.value = "";
+      syncWatchForm();
+      loadWatches();
+    } catch (err) {
+      watchError.textContent = err instanceof ApiError ? err.message : "Could not add the watch.";
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  async function loadWatches() {
+    try {
+      const [list, day] = await Promise.all([api("GET", "/admin/watches"), api("GET", "/admin/schedule")]);
+      watchList.replaceChildren(
+        ...(list.length ? list.map(watchRow) : [el("p", { className: "muted" }, "Nothing watched yet.")]),
+      );
+      scheduleBox.replaceChildren(...scheduleRows(day));
+    } catch (err) {
+      watchList.replaceChildren(el("p", { className: "error" }, err instanceof ApiError ? err.message : "Could not load watches."));
+    }
+  }
+
+  function watchRow(w) {
+    const last = w.last_checked_at
+      ? `Last checked ${formatDateTime(w.last_checked_at)}: ${w.last_status === "done" ? `${w.last_new} new of ${w.last_found}` : "failed"}`
+      : "Not checked yet";
+    const next = !w.enabled
+      ? "Off"
+      : w.checking
+        ? "Checking now"
+        : w.next_run_at
+          ? `Next ${formatDateTime(w.next_run_at)}`
+          : "Next check tomorrow";
+    const toggle = el("input", { type: "checkbox", checked: w.enabled, role: "switch", "aria-label": `Watch ${w.label}` });
+    toggle.addEventListener("change", async () => {
+      try {
+        await api("PATCH", `/admin/watches/${w.id}`, { enabled: toggle.checked });
+        loadWatches();
+      } catch (err) {
+        toggle.checked = !toggle.checked;
+        toast(err instanceof ApiError ? err.message : "Could not change it.");
+      }
+    });
+    const check = el(
+      "button",
+      {
+        type: "button",
+        className: "button small",
+        disabled: w.checking,
+        onClick: async () => {
+          try {
+            await api("POST", `/admin/watches/${w.id}/check`);
+            toast(`Checking ${w.label}.`);
+            loadWatches();
+            refreshJobs();
+          } catch (err) {
+            toast(err instanceof ApiError ? err.message : "Could not start the check.");
+          }
+        },
+      },
+      "Check now",
+    );
+    const remove = el(
+      "button",
+      {
+        type: "button",
+        className: "button small danger",
+        onClick: async () => {
+          if (remove.dataset.armed !== "1") {
+            remove.dataset.armed = "1";
+            remove.textContent = "Stop watching?";
+            setTimeout(() => {
+              remove.dataset.armed = "";
+              remove.textContent = "Remove";
+            }, 4000);
+            return;
+          }
+          try {
+            await api("DELETE", `/admin/watches/${w.id}`);
+            toast(`Stopped watching ${w.label}.`);
+            loadWatches();
+          } catch (err) {
+            toast(err instanceof ApiError ? err.message : "Could not remove it.");
+          }
+        },
+      },
+      "Remove",
+    );
+    return el(
+      "div",
+      { className: "job watch" },
+      el(
+        "div",
+        { className: "watch-head" },
+        el("span", { className: "badge" }, w.kind),
+        el("span", { className: "job-url" }, w.label),
+        el("label", { className: "toggle mini" }, toggle),
+      ),
+      el("p", { className: "muted small" }, `${next} · ${last} · ${w.total_new} imported in all`),
+      w.cooldown_until ? el("p", { className: "error small" }, `${w.source_key} is cooling down until ${formatDateTime(w.cooldown_until)} after a rate limit.`) : null,
+      w.last_status === "failed" && w.last_error ? el("p", { className: "error small" }, w.last_error) : null,
+      el("div", { className: "row-links" }, check, remove),
+    );
+  }
+
+  function scheduleRows(day) {
+    const rows = [];
+    for (const c of day.cooldowns) {
+      rows.push(el("p", { className: "error small" }, `${c.source_key} cooling down until ${formatDateTime(c.until)} (strike ${c.strikes}).`));
+    }
+    if (!day.slots.length) rows.push(el("p", { className: "muted small" }, "No checks planned today."));
+    for (const s of day.slots) {
+      rows.push(
+        el(
+          "div",
+          { className: "slot" },
+          el("span", { className: "slot-time" }, formatDateTime(s.run_at)),
+          el("span", { className: "job-url" }, s.label),
+          el("span", { className: `badge badge-${s.status}` }, s.status),
+        ),
+      );
+    }
+    return rows;
+  }
+
   // --- guest visibility ---
   const visibility = el("div", {}, el("p", { className: "muted" }, "Loading..."));
   async function loadVisibility() {
@@ -116,6 +306,9 @@ export function openAdmin({ onLibraryChanged }) {
         api("GET", "/admin/sources"),
       ]);
       visibility.replaceChildren(visibilityForm(rules[0], sources));
+      sourceList = sources.filter((s) => s.is_enabled);
+      source.replaceChildren(...sourceList.map((s) => el("option", { value: String(s.id) }, s.name)));
+      syncWatchForm();
     } catch (err) {
       visibility.replaceChildren(el("p", { className: "error" }, err instanceof ApiError ? err.message : "Could not load."));
     }
@@ -169,16 +362,28 @@ export function openAdmin({ onLibraryChanged }) {
     el(
       "div",
       { className: "section-head" },
+      el("h3", {}, "Watches"),
+      el("button", { type: "button", className: "button small", onClick: () => loadWatches() }, "Refresh"),
+    ),
+    el("p", { className: "muted small" }, "Each watch is checked once a day, at a random time; the day's checks are spread evenly so the sites aren't hit all at once."),
+    watchList,
+    el("details", { className: "job" }, el("summary", {}, "Add a watch"), watchForm),
+    el("details", { className: "job" }, el("summary", {}, "Today's schedule"), scheduleBox),
+    el(
+      "div",
+      { className: "section-head" },
       el("h3", {}, "Recent imports"),
       el("button", { type: "button", className: "button small", onClick: () => refreshJobs() }, "Refresh"),
     ),
     jobs,
     el("h3", {}, "Guest access"),
     visibility,
-    el("p", { className: "muted small" }, "Watches, the media library, users and the rest of the admin tools arrive in a later update."),
+    el("p", { className: "muted small" }, "The media library, users and the rest of the admin tools arrive in a later update."),
   );
 
   refreshJobs();
   loadVisibility();
+  loadWatches();
+  syncWatchForm();
   return overlay;
 }

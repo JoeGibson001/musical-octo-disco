@@ -103,3 +103,18 @@ class ImportIn(BaseModel):
 
 
 WatchKind = Literal["creator", "tag"]
+
+
+class WatchIn(BaseModel):
+    """A creator or tag on a source (the URL is built from its suffix), or any URL."""
+
+    kind: Literal["creator", "tag", "url"]
+    source_id: int | None = None
+    name: str | None = Field(default=None, max_length=255)
+    url: str | None = Field(default=None, max_length=2048, pattern=r"^https?://")
+    enabled: bool = True
+
+
+class WatchPatch(BaseModel):
+    enabled: bool | None = None
+    label: str | None = Field(default=None, min_length=1, max_length=255)

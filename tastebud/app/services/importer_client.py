@@ -58,3 +58,21 @@ class ImporterClient:
 
     def get_job(self, job_id: int) -> dict[str, Any]:
         return self._request("GET", f"/api/jobs/{job_id}")
+
+    def list_watches(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/watches")
+
+    def create_watch(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/watches", json=body)
+
+    def update_watch(self, watch_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PATCH", f"/api/watches/{watch_id}", json=body)
+
+    def delete_watch(self, watch_id: int) -> None:
+        self._request("DELETE", f"/api/watches/{watch_id}")
+
+    def check_watch(self, watch_id: int) -> dict[str, Any]:
+        return self._request("POST", f"/api/watches/{watch_id}/check")
+
+    def schedule(self) -> dict[str, Any]:
+        return self._request("GET", "/api/schedule")

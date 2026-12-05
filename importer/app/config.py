@@ -37,10 +37,22 @@ class Settings:
     sleep_requests: float = 1.0
     sleep_interval: float = 2.0
     max_sleep_interval: float = 5.0
-    # How many videos a channel/playlist import takes when no limit is given.
+    # How many videos a channel/playlist import takes when no limit is given, and
+    # how many a new watch imports on its first check (INITIAL_IMPORT_LIMIT).
     default_import_limit: int = 30
-    # Run the background job worker (tests turn this off and run jobs directly).
+    # How far down the listing later watch checks look (for new videos and metrics).
+    watch_check_limit: int = 30
+    # Later checks stop downloading after this many videos in a row they already have.
+    stop_after_seen: int = 3
+    # Metrics are refreshed for videos published within this many days.
+    metrics_refresh_days: int = 30
+    # Rate-limit cooldown per source; doubles on each repeat.
+    cooldown_hours: float = 2.0
+    # How often the scheduler looks for due checks.
+    schedule_tick_seconds: float = 30.0
+    # Run the background job worker and scheduler (tests turn these off).
     start_worker: bool = True
+    start_scheduler: bool = True
     version: str = field(default_factory=read_version)
 
     def __post_init__(self) -> None:
@@ -71,6 +83,9 @@ class Settings:
             sleep_interval=float(_env("SLEEP_INTERVAL", "2") or 2),
             max_sleep_interval=float(_env("MAX_SLEEP_INTERVAL", "5") or 5),
             default_import_limit=int(_env("INITIAL_IMPORT_LIMIT", "30") or 30),
+            watch_check_limit=int(_env("WATCH_CHECK_LIMIT", "30") or 30),
+            metrics_refresh_days=int(_env("METRICS_REFRESH_DAYS", "30") or 30),
+            cooldown_hours=float(_env("RATE_LIMIT_COOLDOWN_HOURS", "2") or 2),
         )
 
     @property

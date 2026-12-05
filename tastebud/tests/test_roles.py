@@ -25,6 +25,12 @@ IMPORTER_ENDPOINTS = [
     ("POST", "/api/v1/admin/import", {"url": "https://example.com/v"}),
     ("GET", "/api/v1/admin/jobs", None),
     ("GET", "/api/v1/admin/jobs/1", None),
+    ("GET", "/api/v1/admin/watches", None),
+    ("POST", "/api/v1/admin/watches", {"kind": "url", "url": "https://example.com/p"}),
+    ("PATCH", "/api/v1/admin/watches/1", {"enabled": False}),
+    ("DELETE", "/api/v1/admin/watches/1", None),
+    ("POST", "/api/v1/admin/watches/1/check", None),
+    ("GET", "/api/v1/admin/schedule", None),
 ]
 
 

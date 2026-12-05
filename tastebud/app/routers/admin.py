@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from app.deps import DbDep, SettingsDep, csrf_protect, require_admin
+from app.models import Source
 from app.schemas.feed import VisibilityIn, VisibilityOut
-from app.schemas.media import ImportIn, SourceOut
+from app.schemas.media import ImportIn, SourceOut, WatchIn, WatchPatch
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
 from app.services import sources, users, visibility
 from app.services.importer_client import ImporterClient, ImporterError
@@ -79,6 +80,73 @@ def list_jobs(importer: ImporterDep, limit: int = 50) -> Any:
 @router.get("/jobs/{job_id}")
 def get_job(job_id: int, importer: ImporterDep) -> Any:
     return _importer_call(lambda: importer.get_job(job_id))
+
+
+@router.get("/watches")
+def list_watches(importer: ImporterDep) -> Any:
+    """Creator, tag and URL watches, with their next check and last result."""
+    return _importer_call(importer.list_watches)
+
+
+@router.post("/watches", status_code=status.HTTP_201_CREATED)
+def create_watch(body: WatchIn, db: DbDep, importer: ImporterDep) -> Any:
+    """Watch a creator or tag on a source (URL built from its suffix), or any URL."""
+    if body.kind in ("creator", "tag"):
+        source = db.get(Source, body.source_id) if body.source_id is not None else None
+        if source is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a source.")
+        name = (body.name or "").strip().lstrip("@#").strip()
+        try:
+            url = sources.build_watch_url(source, body.kind, name)
+        except sources.SourceError as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+        payload: dict[str, Any] = {
+            "kind": body.kind,
+            "url": url,
+            "name": name,
+            "platform": source.platform,
+            "source_id": source.id,
+            "label": sources.watch_label(source, body.kind, name),
+            "enabled": body.enabled,
+        }
+    else:
+        if not body.url:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the URL to watch.")
+        source = sources.source_for_url(db, body.url)
+        payload = {
+            "kind": "url",
+            "url": body.url.strip(),
+            "platform": source.platform if source else None,
+            "source_id": source.id if source else None,
+            "enabled": body.enabled,
+        }
+    return _importer_call(lambda: importer.create_watch(payload))
+
+
+@router.patch("/watches/{watch_id}")
+def update_watch(watch_id: int, body: WatchPatch, importer: ImporterDep) -> Any:
+    """Turn a watch on or off, or rename it."""
+    return _importer_call(
+        lambda: importer.update_watch(watch_id, body.model_dump(exclude_none=True))
+    )
+
+
+@router.delete("/watches/{watch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_watch(watch_id: int, importer: ImporterDep) -> Response:
+    _importer_call(lambda: importer.delete_watch(watch_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/watches/{watch_id}/check", status_code=status.HTTP_202_ACCEPTED)
+def check_watch(watch_id: int, importer: ImporterDep) -> Any:
+    """Check now (doesn't change the rest of today's schedule)."""
+    return _importer_call(lambda: importer.check_watch(watch_id))
+
+
+@router.get("/schedule")
+def get_schedule(importer: ImporterDep) -> Any:
+    """Today's planned checks (Australia/Sydney) and sources cooling down after a rate limit."""
+    return _importer_call(importer.schedule)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)

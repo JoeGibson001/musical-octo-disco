@@ -2,7 +2,14 @@
 
 A job lists a URL, downloads only videos not seen before, writes the files and
 metadata JSON to the media volume, registers each video with tastebud, and
-sends fresh metrics for videos it already has.
+sends fresh metrics for videos it already has (while they're younger than
+METRICS_REFRESH_DAYS).
+
+Watch jobs (kind "watch") check a watch: the first check takes the most recent
+INITIAL_IMPORT_LIMIT videos; later ones stop downloading once they reach a few
+videos in a row they already have, but still refresh metrics for the rest of
+the listing. When a watch job ends, the watch, its source's rate-limit cooldown
+and the day's schedule are updated.
 """
 
 from __future__ import annotations
@@ -13,7 +20,7 @@ import queue
 import shutil
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -25,12 +32,15 @@ from app.models import (
     DOWNLOAD_OK,
     JOB_DONE,
     JOB_FAILED,
+    JOB_KIND_IMPORT,
+    JOB_KIND_WATCH,
     JOB_QUEUED,
     JOB_RUNNING,
     Download,
     Job,
+    Watch,
 )
-from app.services import metadata
+from app.services import metadata, watches
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
 from app.services.tastebud_client import TastebudClient, TastebudError
 from app.services.transcode import ProbeResult, finalise_mp4
@@ -60,7 +70,9 @@ class _JobLog:
 
 
 def create_import_job(db: Session, url: str, max_items: int | None) -> Job:
-    job = Job(kind="import", url=url, max_items=max_items, status=JOB_QUEUED, created_at=utcnow())
+    job = Job(
+        kind=JOB_KIND_IMPORT, url=url, max_items=max_items, status=JOB_QUEUED, created_at=utcnow()
+    )
     db.add(job)
     db.commit()
     return job
@@ -138,6 +150,7 @@ class JobRunner:
                 job_log(line)
                 db.commit()
 
+            rate_limited = False
             try:
                 downloader = self.downloader_factory(self.settings, write_log)
                 self._retry_unregistered(db, write_log)
@@ -145,9 +158,18 @@ class JobRunner:
                 listing = downloader.list(job.url, limit)
                 job.found = len(listing.entries)
                 write_log(f"Found {job.found} video(s).")
+                stop_after = self._stop_after(db, job)
                 refresh: list[tuple[Download, dict[str, int | None]]] = []
+                seen_in_a_row = 0
+                looking = True
                 for entry in listing.entries:
-                    self._handle_entry(db, job, downloader, entry, refresh, write_log)
+                    seen = self._handle_entry(
+                        db, job, downloader, entry, refresh, write_log, download=looking
+                    )
+                    seen_in_a_row = seen_in_a_row + 1 if seen else 0
+                    if looking and stop_after and seen_in_a_row >= stop_after:
+                        looking = False
+                        write_log("Reached videos already imported; only refreshing metrics now.")
                 if refresh:
                     self._send_metrics(db, job, refresh, write_log)
                 job.status = JOB_DONE
@@ -155,7 +177,10 @@ class JobRunner:
             except DownloadError as exc:
                 job.status = JOB_FAILED
                 job.error = str(exc)[:2000]
+                rate_limited = exc.rate_limited
                 write_log(f"Failed: {exc}")
+                if rate_limited:
+                    write_log("The site is rate limiting us; its watches will pause for a while.")
                 if exc.maybe_outdated:
                     write_log(OUTDATED_HINT)
                     log.error(OUTDATED_HINT)
@@ -166,8 +191,26 @@ class JobRunner:
                 write_log(f"Failed: {job.error}")
             finally:
                 job.finished_at = utcnow()
+                if job.kind == JOB_KIND_WATCH:
+                    try:
+                        watches.record_result(db, job, self.settings, rate_limited=rate_limited)
+                    except Exception:
+                        log.exception("Could not record the result of job %s", job.id)
                 db.commit()
                 shutil.rmtree(self.settings.incoming_dir / f"job{job.id}", ignore_errors=True)
+
+    def _stop_after(self, db: Session, job: Job) -> int | None:
+        """Later watch checks stop downloading after this many already-imported videos in a row."""
+        if job.kind != JOB_KIND_WATCH or job.watch_id is None:
+            return None
+        watch = db.get(Watch, job.watch_id)
+        if watch is None or not watch.initial_done:
+            return None
+        return max(1, self.settings.stop_after_seen)
+
+    def _young(self, record: Download) -> bool:
+        born = record.published_at or record.created_at
+        return utcnow() - born <= timedelta(days=self.settings.metrics_refresh_days)
 
     def _handle_entry(
         self,
@@ -177,15 +220,24 @@ class JobRunner:
         entry: ListedEntry,
         refresh: list[tuple[Download, dict[str, int | None]]],
         write_log: LogFn,
-    ) -> None:
+        *,
+        download: bool = True,
+    ) -> bool:
+        """Import one listed video. True if it was already imported (seen before)."""
         if entry.platform and entry.external_id:
             existing = self._find_download(db, entry.platform, entry.external_id)
             if existing is not None:
                 job.skipped += 1
-                if existing.status == DOWNLOAD_OK and metadata.has_metrics(entry.metrics):
+                if (
+                    existing.status == DOWNLOAD_OK
+                    and metadata.has_metrics(entry.metrics)
+                    and self._young(existing)
+                ):
                     refresh.append((existing, entry.metrics))
                 db.commit()
-                return
+                return True
+        if not download:
+            return False
         try:
             created = self._import_one(db, job, downloader, entry.url, write_log)
         except DownloadError as exc:
@@ -196,18 +248,19 @@ class JobRunner:
                 raise  # stop the whole job; the source is rate limiting us
             if exc.maybe_outdated:
                 write_log(OUTDATED_HINT)
-            return
+            return False
         except Exception as exc:
             log.exception("Import of %s failed", entry.url)
             job.failed += 1
             write_log(f"Could not import {entry.url}: {type(exc).__name__}: {exc}")
             db.commit()
-            return
+            return False
         if created:
             job.new += 1
         else:
             job.skipped += 1
         db.commit()
+        return not created
 
     @staticmethod
     def _find_download(db: Session, platform: str, external_id: str) -> Download | None:
@@ -271,6 +324,7 @@ class JobRunner:
                 status=DOWNLOAD_OK,
                 registered=False,
                 created_at=imported_at,
+                published_at=metadata.published_at(info),
             )
             db.add(record)
             db.commit()

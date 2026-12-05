@@ -14,6 +14,7 @@ from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
 from app.routers import api, health
 from app.services.jobs import JobRunner
+from app.services.schedule import Scheduler
 from app.services.tastebud_client import TastebudClient
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     client = TastebudClient(settings.tastebud_url, settings.tastebud_token)
     runner = JobRunner(session_factory, settings, client)
+    scheduler = Scheduler(session_factory, settings, runner.submit)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -41,8 +43,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         run_migrations(settings.database_url)
         if settings.start_worker:
             app.state.runner.start()
+        if settings.start_scheduler:
+            app.state.scheduler.start()
         log.info("Tastebud importer %s started", settings.version)
         yield
+        app.state.scheduler.stop()
         app.state.runner.stop()
         engine.dispose()
 
@@ -59,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sessionmaker = session_factory
     app.state.tastebud = client
     app.state.runner = runner
+    app.state.scheduler = scheduler
 
     app.include_router(health.router)
     app.include_router(api.router)

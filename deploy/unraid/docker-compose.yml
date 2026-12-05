@@ -29,6 +29,8 @@ services:
       TZ: Australia/Sydney
       ADMIN_USERNAME: admin
       IMPORTER_URL: http://tastebud-importer:8000
+      WATCHED_SECONDS: ${WATCHED_SECONDS:-3}
+      PREFERENCE_WEIGHT: ${PREFERENCE_WEIGHT:-0.2}
       COOKIE_SECURE: "true"
       SESSION_DAYS: "365"
       # SWAG reaches us through Docker's bridge, so trust X-Forwarded-For from there.
@@ -57,6 +59,13 @@ services:
       PGID: "100"
       TZ: Australia/Sydney
       TASTEBUD_URL: http://tastebud:8000
+      INITIAL_IMPORT_LIMIT: ${INITIAL_IMPORT_LIMIT:-30}
+      WATCH_CHECK_LIMIT: ${WATCH_CHECK_LIMIT:-30}
+      METRICS_REFRESH_DAYS: ${METRICS_REFRESH_DAYS:-30}
+      RATE_LIMIT_COOLDOWN_HOURS: ${RATE_LIMIT_COOLDOWN_HOURS:-2}
+      SLEEP_REQUESTS: ${SLEEP_REQUESTS:-1}
+      SLEEP_INTERVAL: ${SLEEP_INTERVAL:-2}
+      MAX_SLEEP_INTERVAL: ${MAX_SLEEP_INTERVAL:-5}
     volumes:
       - /mnt/user/appdata/tastebud/importer:/data
       - /mnt/user/appdata/tastebud/secrets:/secrets

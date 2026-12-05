@@ -7,8 +7,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
+from app.db import create_db_engine, run_migrations
 from app.main import create_app
 
 API_TOKEN = "importer-api-test-token"
@@ -26,6 +28,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "sleep_interval": 0,
         "max_sleep_interval": 0,
         "start_worker": False,
+        "start_scheduler": False,
         "version": "0.0.0-test",
     }
     values.update(overrides)
@@ -35,6 +38,13 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return make_settings(tmp_path)
+
+
+@pytest.fixture
+def factory(settings: Settings) -> sessionmaker[Session]:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    run_migrations(settings.database_url)
+    return sessionmaker(create_db_engine(settings.database_url), expire_on_commit=False)
 
 
 @pytest.fixture

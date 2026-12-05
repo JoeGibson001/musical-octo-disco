@@ -13,7 +13,26 @@ ADMIN_ENDPOINTS = [
     ("GET", "/api/v1/admin/users", None),
     ("POST", "/api/v1/admin/users", {"username": "x1", "password": "x" * 12}),
     ("PATCH", "/api/v1/admin/users/1", {"is_active": True}),
+    ("GET", "/api/v1/admin/sources", None),
 ]
+
+# Admin endpoints that call the importer: role checks only (no importer in tests).
+IMPORTER_ENDPOINTS = [
+    ("GET", "/api/v1/admin/importer/status", None),
+    ("POST", "/api/v1/admin/import", {"url": "https://example.com/v"}),
+    ("GET", "/api/v1/admin/jobs", None),
+    ("GET", "/api/v1/admin/jobs/1", None),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), IMPORTER_ENDPOINTS)
+def test_importer_endpoints_need_admin(
+    client: TestClient, user_client: TestClient, method: str, path: str, body: dict | None
+) -> None:
+    guest = TestClient(client.app)
+    assert guest.request(method, path, json=body).status_code == 401
+    response = user_client.request(method, path, json=body, headers=csrf(user_client))
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ADMIN_ENDPOINTS)

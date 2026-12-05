@@ -1,0 +1,57 @@
+"""Calls tastebud's /internal API (bearer IMPORTER_TOKEN)."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import httpx
+
+
+class TastebudError(RuntimeError):
+    pass
+
+
+class TastebudClient:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        transport: httpx.BaseTransport | None = None,
+        retries: int = 3,
+        backoff: float = 1.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._token = token
+        self.transport = transport
+        self.retries = retries
+        self.backoff = backoff
+
+    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        last_error = ""
+        for attempt in range(self.retries):
+            try:
+                with httpx.Client(
+                    base_url=self.base_url,
+                    transport=self.transport,
+                    timeout=30,
+                    headers={"Authorization": f"Bearer {self._token}"},
+                ) as client:
+                    response = client.post(path, json=body)
+            except httpx.HTTPError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+            else:
+                if response.status_code < 400:
+                    return response.json()
+                last_error = f"HTTP {response.status_code}: {response.text[:300]}"
+                if response.status_code < 500:
+                    break  # a client error won't fix itself
+            if attempt + 1 < self.retries:
+                time.sleep(self.backoff * (attempt + 1))
+        raise TastebudError(f"tastebud {path} failed: {last_error}")
+
+    def register_video(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._post("/internal/videos", payload)
+
+    def update_metrics(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        return self._post("/internal/metrics", {"items": items})

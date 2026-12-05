@@ -14,6 +14,21 @@ def ytdlp_version() -> str | None:
     return __version__
 
 
+def deno_version() -> str | None:
+    path = shutil.which("deno")
+    if path is None:
+        return None
+    try:
+        result = subprocess.run(
+            [path, "--version"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # "deno 2.9.8 (stable, ...)" -> "2.9.8"
+    parts = result.stdout.split()
+    return parts[1] if len(parts) > 1 and parts[0] == "deno" else None
+
+
 def ffmpeg_version() -> str | None:
     path = shutil.which("ffmpeg")
     if path is None:

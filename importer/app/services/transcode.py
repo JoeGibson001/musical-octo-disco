@@ -1,0 +1,85 @@
+"""Make every video an H.264 + AAC MP4 with faststart, using ffprobe and ffmpeg."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_SHORT_SIDE = 1080
+
+
+class TranscodeError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    vcodec: str | None
+    acodec: str | None
+    width: int | None
+    height: int | None
+    duration: float | None
+
+
+def probe(path: Path) -> ProbeResult:
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,codec_name,width,height:format=duration",
+        "-of",
+        "json",
+        str(path),
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+    if result.returncode != 0:
+        raise TranscodeError(f"ffprobe failed: {result.stderr.strip()[:500]}")
+    data = json.loads(result.stdout or "{}")
+    video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
+    audio = next((s for s in data.get("streams", []) if s.get("codec_type") == "audio"), {})
+    duration = data.get("format", {}).get("duration")
+    return ProbeResult(
+        vcodec=video.get("codec_name"),
+        acodec=audio.get("codec_name"),
+        width=video.get("width"),
+        height=video.get("height"),
+        duration=float(duration) if duration else None,
+    )
+
+
+def needs_transcode(info: ProbeResult) -> bool:
+    too_big = min(info.width or 0, info.height or 0) > MAX_SHORT_SIDE
+    return info.vcodec != "h264" or info.acodec not in ("aac", None) or too_big
+
+
+def finalise_mp4(src: Path, dst: Path) -> ProbeResult:
+    """Write `dst` as a browser-friendly MP4. Remux if possible, transcode if not."""
+    info = probe(src)
+    if info.vcodec is None:
+        raise TranscodeError("The download has no video stream.")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if needs_transcode(info):
+        # Keep the shorter side at most 1080 px, whichever way round the video is.
+        scale = (
+            f"scale='if(lte(iw,ih),min({MAX_SHORT_SIDE},iw),-2)'"
+            f":'if(lte(iw,ih),-2,min({MAX_SHORT_SIDE},ih))'"
+        )
+        codec_args = [
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-vf", scale, "-c:a", "aac", "-b:a", "128k",
+        ]  # fmt: skip
+    else:
+        codec_args = ["-c", "copy"]
+    cmd = [
+        "ffmpeg", "-y", "-v", "error", "-i", str(src),
+        "-map", "0:v:0", "-map", "0:a:0?", *codec_args,
+        "-movflags", "+faststart", "-f", "mp4", str(dst),
+    ]  # fmt: skip
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, check=False)
+    if result.returncode != 0:
+        dst.unlink(missing_ok=True)
+        raise TranscodeError(f"ffmpeg failed: {result.stderr.strip()[:500]}")
+    return probe(dst)

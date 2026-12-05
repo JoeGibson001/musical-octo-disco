@@ -2,6 +2,18 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.2 - 5 Dec 2026
+
+Phase 2: Importer.
+
+- Sources with base URL and creator / tag URL suffixes; YouTube is seeded. Watch URLs are built from the suffixes.
+- One-off imports of a video, channel or playlist (`POST /api/import` on the importer, `POST /api/v1/admin/import` for admins), run one at a time by a background worker with a job history and log.
+- Downloads are H.264 + AAC MP4 (shorter side up to 1080, so vertical videos stay full HD), remuxed with faststart, or transcoded only when needed. Thumbnails are saved as JPEG.
+- Full yt-dlp metadata saved to `/media/metadata/<platform>/<id>.json` with a `tastebud` block (job, import time, metric refreshes). Expiring auto-caption URLs are reduced to their language codes.
+- New content only: a download archive plus the importer DB, so nothing is fetched twice and deleted videos are not fetched again. Later runs refresh metrics for videos already imported.
+- Videos, creators, tags and metric history are registered with tastebud through `/internal/videos` and `/internal/metrics`; failed registrations are retried on the next job.
+- A rate-limit error (HTTP 429) stops the job; an out-of-date yt-dlp is logged with a clear hint.
+- Deno added to the importer image for full YouTube format support.
 ## 0.1.1 - 5 Dec 2026
 
 - Unraid deployment: `deploy/unraid/docker-compose.yml` builds from GitHub, publishes on port 5001 to match SWAG's `tb.subdomain.conf`, and trusts SWAG's forwarded client IP.

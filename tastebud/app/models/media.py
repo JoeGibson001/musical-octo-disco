@@ -1,0 +1,133 @@
+"""Sources (websites), creators, videos, their metrics history and tags."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base, UTCDateTime, utcnow
+
+VIDEO_READY = "ready"
+VIDEO_MISSING = "missing"
+VIDEO_HIDDEN = "hidden"
+VIDEO_STATUSES = (VIDEO_READY, VIDEO_MISSING, VIDEO_HIDDEN)
+
+
+video_tags = Table(
+    "video_tags",
+    Base.metadata,
+    Column("video_id", ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
+class Source(Base):
+    """A website videos come from, e.g. YouTube. `platform` is the yt-dlp extractor key."""
+
+    __tablename__ = "sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    platform: Mapped[str] = mapped_column(String(64), unique=True)
+    base_url: Mapped[str] = mapped_column(String(255))
+    # Appended to base_url to build watch URLs; {name} is the handle or tag.
+    creator_url_suffix: Mapped[str] = mapped_column(String(255), default="")
+    tag_url_suffix: Mapped[str] = mapped_column(String(255), default="")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Creator(Base):
+    __tablename__ = "creators"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    handle: Mapped[str | None] = mapped_column(String(255), index=True)
+    external_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    url: Mapped[str | None] = mapped_column(String(1024))
+    avatar_path: Mapped[str | None] = mapped_column(String(1024))
+    follower_count: Mapped[int | None] = mapped_column(BigInteger)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    source: Mapped[Source] = relationship()
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Video(Base):
+    """One downloaded video. Paths are relative to the media root.
+
+    The latest metrics are copied onto the video (view_count etc.) so the feed can
+    rank without joining the history; `popularity` is computed by services/ranking.
+    """
+
+    __tablename__ = "videos"
+    __table_args__ = (
+        UniqueConstraint("platform", "external_id"),
+        CheckConstraint("status IN ('ready', 'missing', 'hidden')", name="status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    creator_id: Mapped[int | None] = mapped_column(
+        ForeignKey("creators.id", ondelete="SET NULL"), index=True
+    )
+    platform: Mapped[str] = mapped_column(String(64))
+    external_id: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(String(1024), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    original_url: Mapped[str] = mapped_column(String(2048))
+    file_path: Mapped[str] = mapped_column(String(1024))
+    thumb_path: Mapped[str | None] = mapped_column(String(1024))
+    metadata_path: Mapped[str | None] = mapped_column(String(1024))
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    imported_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    status: Mapped[str] = mapped_column(String(16), default=VIDEO_READY, index=True)
+    view_count: Mapped[int | None] = mapped_column(BigInteger)
+    like_count: Mapped[int | None] = mapped_column(BigInteger)
+    comment_count: Mapped[int | None] = mapped_column(BigInteger)
+    repost_count: Mapped[int | None] = mapped_column(BigInteger)
+    metrics_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    popularity: Mapped[float | None] = mapped_column(Float, index=True)
+
+    source: Mapped[Source] = relationship()
+    creator: Mapped[Creator | None] = relationship()
+    tags: Mapped[list[Tag]] = relationship(secondary=video_tags, lazy="selectin")
+
+
+class VideoMetrics(Base):
+    """One metrics reading from the source site. Kept as history for trends."""
+
+    __tablename__ = "video_metrics"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    video_id: Mapped[int] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), index=True)
+    view_count: Mapped[int | None] = mapped_column(BigInteger)
+    like_count: Mapped[int | None] = mapped_column(BigInteger)
+    comment_count: Mapped[int | None] = mapped_column(BigInteger)
+    repost_count: Mapped[int | None] = mapped_column(BigInteger)
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

@@ -9,6 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg tzdata \
     && rm -rf /var/lib/apt/lists/*
+# JavaScript runtime yt-dlp needs for full YouTube support (official image, pinned).
+COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
 WORKDIR /app
 COPY importer/requirements.txt ./
 RUN pip install -r requirements.txt

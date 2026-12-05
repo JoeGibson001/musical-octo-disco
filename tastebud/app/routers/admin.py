@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from collections.abc import Callable
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.deps import DbDep, SettingsDep, csrf_protect, require_admin
+from app.schemas.media import ImportIn, SourceOut
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
-from app.services import users
+from app.services import sources, users
+from app.services.importer_client import ImporterClient, ImporterError
 
 # require_admin runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -32,6 +37,47 @@ def create_user(body: UserCreateIn, db: DbDep, settings: SettingsDep) -> UserOut
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     return UserOut.model_validate(user)
+
+
+def _importer(request: Request) -> ImporterClient:
+    return request.app.state.importer
+
+
+ImporterDep = Annotated[ImporterClient, Depends(_importer)]
+
+
+def _importer_call(fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except ImporterError as exc:
+        code = exc.status_code if exc.status_code in (400, 404, 409, 422) else 502
+        raise HTTPException(code, f"Importer: {exc.detail}") from None
+
+
+@router.get("/sources", response_model=list[SourceOut])
+def list_sources(db: DbDep) -> list[SourceOut]:
+    return [SourceOut.model_validate(s) for s in sources.list_sources(db)]
+
+
+@router.get("/importer/status")
+def importer_status(importer: ImporterDep) -> Any:
+    return _importer_call(importer.status)
+
+
+@router.post("/import", status_code=status.HTTP_202_ACCEPTED)
+def start_import(body: ImportIn, importer: ImporterDep) -> Any:
+    """One-off download of a video, channel or playlist URL."""
+    return _importer_call(lambda: importer.start_import(body.url, body.limit))
+
+
+@router.get("/jobs")
+def list_jobs(importer: ImporterDep, limit: int = 50) -> Any:
+    return _importer_call(lambda: importer.list_jobs(min(max(limit, 1), 500)))
+
+
+@router.get("/jobs/{job_id}")
+def get_job(job_id: int, importer: ImporterDep) -> Any:
+    return _importer_call(lambda: importer.get_job(job_id))
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)

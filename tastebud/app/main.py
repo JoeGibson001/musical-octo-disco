@@ -15,6 +15,7 @@ from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
 from app.routers import admin, api_v1, health, internal, web
 from app.services import auth, users
+from app.services.importer_client import ImporterClient
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = session_factory
+    app.state.importer = ImporterClient(settings.importer_url, settings.importer_api_token)
 
     @app.middleware("http")
     async def security_headers(

@@ -1,0 +1,60 @@
+"""Calls the importer's API (bearer IMPORTER_API_TOKEN) for the admin menu."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+
+class ImporterError(Exception):
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+class ImporterClient:
+    def __init__(
+        self,
+        base_url: str,
+        token: str,
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self._token = token
+        self.transport = transport
+        self.timeout = timeout
+
+    def _request(self, method: str, path: str, **kwargs: Any) -> Any:
+        headers = {"Authorization": f"Bearer {self._token}"}
+        try:
+            with httpx.Client(
+                base_url=self.base_url,
+                transport=self.transport,
+                timeout=self.timeout,
+                headers=headers,
+            ) as client:
+                response = client.request(method, path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise ImporterError(502, f"Could not reach the importer: {type(exc).__name__}") from exc
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", response.text)
+            except ValueError:
+                detail = response.text
+            raise ImporterError(response.status_code, str(detail))
+        return response.json() if response.content else None
+
+    def status(self) -> dict[str, Any]:
+        return self._request("GET", "/api/status")
+
+    def start_import(self, url: str, limit: int | None = None) -> dict[str, Any]:
+        return self._request("POST", "/api/import", json={"url": url, "limit": limit})
+
+    def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/jobs", params={"limit": limit})
+
+    def get_job(self, job_id: int) -> dict[str, Any]:
+        return self._request("GET", f"/api/jobs/{job_id}")

@@ -79,7 +79,7 @@ They share a media volume. The importer writes files into it; `tastebud` only re
 | Front end | Plain HTML, CSS and JavaScript (ES modules), no build step and no SPA framework. Served as static files by FastAPI. Swipe and scroll gestures written with Pointer Events, not a gesture library. |
 | PWA | Web app manifest, service worker caching the app shell (not videos), installable on Android and iOS, standalone display, portrait. |
 | Database | SQLite (WAL mode) via SQLAlchemy 2.x, migrations with Alembic. Each service has its own database file. |
-| Downloader | `yt-dlp` with plugin support (section 11), and `ffmpeg`, in the importer image. |
+| Downloader | `yt-dlp` with plugin support (section 11), and `ffmpeg`, in the importer image. Plus **Deno** (copied from the official `denoland/deno:bin-<version>` image), the JavaScript runtime yt-dlp needs for full YouTube formats (approved by Joe 5 Dec 2026). |
 | Scheduler | APScheduler inside the importer. |
 | Auth | Local accounts, passwords hashed with argon2 (`argon2-cffi`), long-lived server-side session cookie (the phone should stay logged in). Service-to-service calls use shared bearer tokens from env. |
 | Server | `uvicorn`, started with `--factory` (`app.main:create_app`). |
@@ -102,7 +102,7 @@ Core tables (names indicative):
 - `users`: id, username, password_hash, role (`admin` / `user`), is_active, created_at, last_login_at.
 - `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
-- `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`).
+- `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
 - `video_metrics`: video_id, view_count, like_count, comment_count, repost_count, fetched_at, plus a computed `popularity` (section 6). Keep a small history (one row per refresh) so the trend can be used later; the feed uses the latest.
 - `tags`: id, name (lowercased, trimmed, unique), is_hidden. `video_tags`: video_id, tag_id.
 - `verdicts`: user_id, video_id, value (`like` / `dislike`), created_at, updated_at. One row per user and video; changing your mind updates it.
@@ -208,7 +208,7 @@ Files on the shared media volume:
 /media/metadata/<platform>/<external_id>.json
 ```
 
-- **Keep the full metadata for every imported video** in the JSON file: the yt-dlp info JSON, plus a small `tastebud` block with the watch that found it, import time and metric refresh times. Write it on import and update it whenever metrics are refreshed. The DB holds what the app queries; the JSON is the full record and must be enough to rebuild the DB.
+- **Keep the full metadata for every imported video** in the JSON file: the yt-dlp info JSON, plus a small `tastebud` block with the watch that found it, import time and metric refresh times. Write it on import and update it whenever metrics are refreshed. The DB holds what the app queries; the JSON is the full record and must be enough to rebuild the DB. The one exception: `automatic_captions` is reduced to its language codes, because on YouTube it is around 10 MB of signed URLs that expire within hours.
 - Download as **H.264 video + AAC audio in MP4**, max 1080p, so every browser plays it natively. Use yt-dlp format selection to prefer that, and ffmpeg to remux or transcode only when needed. Use `-movflags +faststart` so playback starts straight away.
 - `tastebud` serves video with **HTTP range requests** (FastAPI `FileResponse`; check seeking works on Android Chrome and iOS Safari). Video and thumbnail URLs check the viewer's visibility.
 - A nightly check marks videos whose file has gone as `missing` and hides them from the feed.
@@ -342,7 +342,7 @@ Business logic lives in `services/`. Routers stay thin.
 Work through these in order. Finish, test and commit each phase before starting the next. Tick them off here as they complete.
 
 - [x] **Phase 1: Foundation** (v0.1.0): (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
-- [ ] **Phase 2: Importer**: sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
+- [x] **Phase 2: Importer** (v0.1.2): sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
 - [ ] **Phase 3: Player**: PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
 - [ ] **Phase 4: Verdicts and feed**: swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [ ] **Phase 5: Library**: collections, moods with rules, filtered views, Taste screen.

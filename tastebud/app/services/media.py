@@ -1,0 +1,173 @@
+"""Registering videos from the importer, tags, creators and metrics."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from pathlib import PurePosixPath
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import utcnow
+from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
+from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, VideoIn
+from app.services.sources import ensure_source
+
+TAG_MAX_LENGTH = 100
+
+
+class MediaError(ValueError):
+    """Bad input from the importer. The message is safe to return."""
+
+
+def normalise_tag(raw: str) -> str | None:
+    """Lowercase, trim, drop a leading #, collapse spaces."""
+    tag = " ".join(raw.strip().lstrip("#").split()).lower()[:TAG_MAX_LENGTH].strip()
+    return tag or None
+
+
+def normalise_tags(raw_tags: Iterable[str]) -> list[str]:
+    seen: dict[str, None] = {}
+    for raw in raw_tags:
+        tag = normalise_tag(raw)
+        if tag:
+            seen.setdefault(tag, None)
+    return list(seen)
+
+
+def safe_media_path(path: str | None) -> str | None:
+    """Paths must stay inside the media root: relative, no '..'."""
+    if path is None:
+        return None
+    clean = path.strip()
+    pure = PurePosixPath(clean)
+    if not clean or pure.is_absolute() or ".." in pure.parts or "\\" in clean:
+        raise MediaError(f"Invalid media path: {path!r}")
+    return str(pure)
+
+
+def get_or_create_tags(db: Session, names: list[str]) -> list[Tag]:
+    if not names:
+        return []
+    existing = {t.name: t for t in db.scalars(select(Tag).where(Tag.name.in_(names)))}
+    tags = []
+    for name in names:
+        tag = existing.get(name)
+        if tag is None:
+            tag = Tag(name=name)
+            db.add(tag)
+            existing[name] = tag
+        tags.append(tag)
+    return tags
+
+
+def upsert_creator(db: Session, source: Source, data: CreatorIn) -> Creator:
+    """Match on external id, then handle, then name (within the source)."""
+    handle = data.handle.lstrip("@") if data.handle else None
+    creator = None
+    for column, value in (
+        (Creator.external_id, data.external_id),
+        (Creator.handle, handle),
+        (Creator.name, data.name),
+    ):
+        if value:
+            creator = db.scalar(
+                select(Creator).where(Creator.source_id == source.id, column == value).limit(1)
+            )
+            if creator is not None:
+                break
+    if creator is None:
+        creator = Creator(source_id=source.id, name=data.name)
+        db.add(creator)
+    creator.name = data.name or creator.name
+    creator.handle = handle or creator.handle
+    creator.external_id = data.external_id or creator.external_id
+    creator.url = data.url or creator.url
+    if data.follower_count is not None:
+        creator.follower_count = data.follower_count
+    db.flush()
+    return creator
+
+
+def apply_metrics(db: Session, video: Video, metrics: MetricsIn) -> bool:
+    """Store a metrics reading and, if it is the newest, copy it onto the video."""
+    if metrics.is_empty():
+        return False
+    fetched_at: datetime = metrics.fetched_at or utcnow()
+    db.add(
+        VideoMetrics(
+            video_id=video.id,
+            view_count=metrics.view_count,
+            like_count=metrics.like_count,
+            comment_count=metrics.comment_count,
+            repost_count=metrics.repost_count,
+            fetched_at=fetched_at,
+        )
+    )
+    if video.metrics_fetched_at is None or fetched_at >= video.metrics_fetched_at:
+        for field in ("view_count", "like_count", "comment_count", "repost_count"):
+            value = getattr(metrics, field)
+            if value is not None:
+                setattr(video, field, value)
+        video.metrics_fetched_at = fetched_at
+    return True
+
+
+def register_video(db: Session, data: VideoIn) -> tuple[Video, bool]:
+    """Create or update a video from the importer. Idempotent on platform + external_id."""
+    file_path = safe_media_path(data.file_path)
+    thumb_path = safe_media_path(data.thumb_path)
+    metadata_path = safe_media_path(data.metadata_path)
+
+    source = ensure_source(db, data.platform, data.original_url)
+    creator = upsert_creator(db, source, data.creator) if data.creator else None
+
+    video = db.scalar(
+        select(Video).where(Video.platform == data.platform, Video.external_id == data.external_id)
+    )
+    created = video is None
+    if video is None:
+        video = Video(platform=data.platform, external_id=data.external_id, imported_at=utcnow())
+        db.add(video)
+
+    video.source_id = source.id
+    video.creator_id = creator.id if creator else video.creator_id
+    video.title = data.title
+    video.description = data.description
+    video.original_url = data.original_url
+    video.file_path = file_path or ""
+    video.thumb_path = thumb_path
+    video.metadata_path = metadata_path
+    video.duration_s = data.duration_s
+    video.width = data.width
+    video.height = data.height
+    video.published_at = data.published_at
+    if created or video.status == VIDEO_MISSING:
+        video.status = VIDEO_READY
+    video.tags = get_or_create_tags(db, normalise_tags(data.tags))
+    db.flush()
+
+    if data.metrics is not None:
+        apply_metrics(db, video, data.metrics)
+    db.commit()
+    return video, created
+
+
+def update_metrics(db: Session, items: list[MetricsItemIn]) -> tuple[int, list[str]]:
+    """Bulk metrics refresh. Returns (updated count, 'platform:id' keys not found)."""
+    updated = 0
+    missing: list[str] = []
+    for item in items:
+        video = db.scalar(
+            select(Video).where(
+                Video.platform == item.platform, Video.external_id == item.external_id
+            )
+        )
+        if video is None:
+            missing.append(f"{item.platform}:{item.external_id}")
+            continue
+        if apply_metrics(db, video, item):
+            updated += 1
+    db.commit()
+    return updated, missing

@@ -13,6 +13,8 @@ from app.config import Settings
 from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
 from app.routers import api, health
+from app.services.jobs import JobRunner
+from app.services.tastebud_client import TastebudClient
 
 log = logging.getLogger(__name__)
 
@@ -29,13 +31,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = create_db_engine(settings.database_url)
     session_factory = sessionmaker(engine, expire_on_commit=False)
 
+    client = TastebudClient(settings.tastebud_url, settings.tastebud_token)
+    runner = JobRunner(session_factory, settings, client)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         for path in (settings.data_dir, settings.plugin_dir, *settings.media_subdirs):
             path.mkdir(parents=True, exist_ok=True)
         run_migrations(settings.database_url)
+        if settings.start_worker:
+            app.state.runner.start()
         log.info("Tastebud importer %s started", settings.version)
         yield
+        app.state.runner.stop()
         engine.dispose()
 
     app = FastAPI(
@@ -49,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.engine = engine
     app.state.sessionmaker = session_factory
+    app.state.tastebud = client
+    app.state.runner = runner
 
     app.include_router(health.router)
     app.include_router(api.router)

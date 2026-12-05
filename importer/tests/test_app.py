@@ -42,6 +42,35 @@ def test_api_status(client: TestClient, auth: dict[str, str]) -> None:
     assert body["version"] == "0.0.0-test"
     assert body["yt_dlp"]  # installed in the image
     assert body["ffmpeg"]  # installed in the image
+    assert body["deno"]  # installed in the image
+
+
+def test_import_creates_job(client: TestClient, auth: dict[str, str]) -> None:
+    response = client.post(
+        "/api/import", json={"url": "https://www.youtube.com/shorts/abc", "limit": 5}, headers=auth
+    )
+    assert response.status_code == 202
+    job = response.json()
+    assert job["status"] == "queued"
+    assert job["max_items"] == 5
+    jobs = client.get("/api/jobs", headers=auth).json()
+    assert [j["id"] for j in jobs] == [job["id"]]
+    detail = client.get(f"/api/jobs/{job['id']}", headers=auth).json()
+    assert "log" in detail
+    assert client.get("/api/jobs/999", headers=auth).status_code == 404
+
+
+@pytest.mark.parametrize("url", ["ftp://x.y/z", "notaurl", ""])
+def test_import_rejects_bad_urls(client: TestClient, auth: dict[str, str], url: str) -> None:
+    assert client.post("/api/import", json={"url": url}, headers=auth).status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/api/import"), ("GET", "/api/jobs"), ("GET", "/api/jobs/1")]
+)
+def test_job_endpoints_need_token(client: TestClient, method: str, path: str) -> None:
+    body = {"url": "https://example.com/v"} if method == "POST" else None
+    assert client.request(method, path, json=body).status_code == 401
 
 
 def test_token_generated_when_not_configured(tmp_path: Path) -> None:

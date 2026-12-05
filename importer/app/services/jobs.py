@@ -1,0 +1,358 @@
+"""Import jobs: a single worker thread runs them one at a time.
+
+A job lists a URL, downloads only videos not seen before, writes the files and
+metadata JSON to the media volume, registers each video with tastebud, and
+sends fresh metrics for videos it already has.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import shutil
+import threading
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import Settings
+from app.db import utcnow
+from app.models import (
+    DOWNLOAD_OK,
+    JOB_DONE,
+    JOB_FAILED,
+    JOB_QUEUED,
+    JOB_RUNNING,
+    Download,
+    Job,
+)
+from app.services import metadata
+from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
+from app.services.tastebud_client import TastebudClient, TastebudError
+from app.services.transcode import ProbeResult, finalise_mp4
+
+log = logging.getLogger(__name__)
+
+MAX_LOG_CHARS = 50_000
+OUTDATED_HINT = (
+    "yt-dlp may be out of date. Update it from the admin Importer screen "
+    "(or rebuild the importer image) and try again."
+)
+
+DownloaderFactory = Callable[[Settings, LogFn], Downloader]
+Finaliser = Callable[[Path, Path], ProbeResult]
+
+
+class _JobLog:
+    """Appends timestamped lines to job.log (trimmed from the start if huge)."""
+
+    def __init__(self, job: Job) -> None:
+        self.job = job
+
+    def __call__(self, line: str) -> None:
+        stamp = utcnow().strftime("%H:%M:%S")
+        text = (self.job.log or "") + f"{stamp} {line}\n"
+        self.job.log = text[-MAX_LOG_CHARS:]
+
+
+def create_import_job(db: Session, url: str, max_items: int | None) -> Job:
+    job = Job(kind="import", url=url, max_items=max_items, status=JOB_QUEUED, created_at=utcnow())
+    db.add(job)
+    db.commit()
+    return job
+
+
+def list_jobs(db: Session, limit: int = 50) -> list[Job]:
+    return list(db.scalars(select(Job).order_by(Job.id.desc()).limit(limit)))
+
+
+class JobRunner:
+    def __init__(
+        self,
+        session_factory: sessionmaker[Session],
+        settings: Settings,
+        client: TastebudClient,
+        downloader_factory: DownloaderFactory = YtDlpDownloader,
+        finaliser: Finaliser = finalise_mp4,
+    ) -> None:
+        self.session_factory = session_factory
+        self.settings = settings
+        self.client = client
+        self.downloader_factory = downloader_factory
+        self.finaliser = finaliser
+        self._queue: queue.Queue[int | None] = queue.Queue()
+        self._thread: threading.Thread | None = None
+
+    # --- worker -----------------------------------------------------------
+
+    def start(self) -> None:
+        with self.session_factory() as db:
+            for job in db.scalars(select(Job).where(Job.status == JOB_RUNNING)):
+                job.status = JOB_QUEUED
+                _JobLog(job)("Restarted after the importer stopped mid-job.")
+            db.commit()
+            pending = list(
+                db.scalars(select(Job.id).where(Job.status == JOB_QUEUED).order_by(Job.id))
+            )
+        for job_id in pending:
+            self._queue.put(job_id)
+        self._thread = threading.Thread(target=self._work, name="job-runner", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        if self._thread is not None:
+            self._queue.put(None)
+            self._thread.join(timeout)
+
+    def submit(self, job_id: int) -> None:
+        self._queue.put(job_id)
+
+    def _work(self) -> None:
+        while True:
+            job_id = self._queue.get()
+            if job_id is None:
+                return
+            try:
+                self.run_job(job_id)
+            except Exception:  # never let the worker die
+                log.exception("Job %s crashed", job_id)
+
+    # --- running a job ----------------------------------------------------
+
+    def run_job(self, job_id: int) -> None:
+        with self.session_factory() as db:
+            job = db.get(Job, job_id)
+            if job is None or job.status != JOB_QUEUED:
+                return
+            job.status = JOB_RUNNING
+            job.started_at = utcnow()
+            job_log = _JobLog(job)
+            job_log(f"Started: {job.url}")
+            db.commit()
+
+            def write_log(line: str) -> None:
+                job_log(line)
+                db.commit()
+
+            try:
+                downloader = self.downloader_factory(self.settings, write_log)
+                self._retry_unregistered(db, write_log)
+                limit = job.max_items or self.settings.default_import_limit
+                listing = downloader.list(job.url, limit)
+                job.found = len(listing.entries)
+                write_log(f"Found {job.found} video(s).")
+                refresh: list[tuple[Download, dict[str, int | None]]] = []
+                for entry in listing.entries:
+                    self._handle_entry(db, job, downloader, entry, refresh, write_log)
+                if refresh:
+                    self._send_metrics(db, job, refresh, write_log)
+                job.status = JOB_DONE
+                write_log(f"Done: {job.new} new, {job.skipped} already had, {job.failed} failed.")
+            except DownloadError as exc:
+                job.status = JOB_FAILED
+                job.error = str(exc)[:2000]
+                write_log(f"Failed: {exc}")
+                if exc.maybe_outdated:
+                    write_log(OUTDATED_HINT)
+                    log.error(OUTDATED_HINT)
+            except Exception as exc:
+                log.exception("Job %s failed", job_id)
+                job.status = JOB_FAILED
+                job.error = f"{type(exc).__name__}: {exc}"[:2000]
+                write_log(f"Failed: {job.error}")
+            finally:
+                job.finished_at = utcnow()
+                db.commit()
+                shutil.rmtree(self.settings.incoming_dir / f"job{job.id}", ignore_errors=True)
+
+    def _handle_entry(
+        self,
+        db: Session,
+        job: Job,
+        downloader: Downloader,
+        entry: ListedEntry,
+        refresh: list[tuple[Download, dict[str, int | None]]],
+        write_log: LogFn,
+    ) -> None:
+        if entry.platform and entry.external_id:
+            existing = self._find_download(db, entry.platform, entry.external_id)
+            if existing is not None:
+                job.skipped += 1
+                if existing.status == DOWNLOAD_OK and metadata.has_metrics(entry.metrics):
+                    refresh.append((existing, entry.metrics))
+                db.commit()
+                return
+        try:
+            created = self._import_one(db, job, downloader, entry.url, write_log)
+        except DownloadError as exc:
+            job.failed += 1
+            write_log(f"Could not download {entry.url}: {exc}")
+            db.commit()
+            if exc.rate_limited:
+                raise  # stop the whole job; the source is rate limiting us
+            if exc.maybe_outdated:
+                write_log(OUTDATED_HINT)
+            return
+        except Exception as exc:
+            log.exception("Import of %s failed", entry.url)
+            job.failed += 1
+            write_log(f"Could not import {entry.url}: {type(exc).__name__}: {exc}")
+            db.commit()
+            return
+        if created:
+            job.new += 1
+        else:
+            job.skipped += 1
+        db.commit()
+
+    @staticmethod
+    def _find_download(db: Session, platform: str, external_id: str) -> Download | None:
+        return db.scalar(
+            select(Download).where(
+                Download.platform == platform, Download.external_id == external_id
+            )
+        )
+
+    def _import_one(
+        self, db: Session, job: Job, downloader: Downloader, url: str, write_log: LogFn
+    ) -> bool:
+        """Download, finalise and register one video. False if we already had it."""
+        workdir = self.settings.incoming_dir / f"job{job.id}"
+        downloaded = downloader.download(url, workdir)
+        try:
+            if self._find_download(db, downloaded.platform, downloaded.external_id) is not None:
+                return False
+            root = self.settings.media_dir
+            paths = metadata.media_paths(downloaded.platform, downloaded.external_id)
+            video_path = root / paths.video
+            staging = workdir / f"{metadata.safe_id(downloaded.external_id)}.final.mp4"
+            probed = self.finaliser(downloaded.video_file, staging)
+            video_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging, video_path)
+
+            info = dict(downloaded.info)
+            if info.get("width") is None:
+                info["width"] = probed.width
+            if info.get("height") is None:
+                info["height"] = probed.height
+            if not info.get("duration"):
+                info["duration"] = probed.duration
+
+            has_thumb = downloaded.thumb_file is not None
+            if downloaded.thumb_file is not None:
+                thumb_path = root / paths.thumb
+                thumb_path.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(downloaded.thumb_file, thumb_path)
+
+            imported_at = utcnow()
+            metadata.write_metadata(
+                root,
+                paths.metadata,
+                info,
+                {
+                    "job_id": job.id,
+                    "watch_id": job.watch_id,
+                    "source_url": job.url,
+                    "imported_at": imported_at.isoformat(),
+                    "metrics_refreshed_at": [],
+                },
+            )
+            record = Download(
+                platform=downloaded.platform,
+                external_id=downloaded.external_id,
+                job_id=job.id,
+                title=(info.get("title") or "")[:1024],
+                file_path=paths.video,
+                metadata_path=paths.metadata,
+                status=DOWNLOAD_OK,
+                registered=False,
+                created_at=imported_at,
+            )
+            db.add(record)
+            db.commit()
+            self._append_archive(downloaded.platform, downloaded.external_id)
+
+            info["_tastebud_has_thumb"] = has_thumb
+            info["_tastebud_fetched_at"] = imported_at.isoformat()
+            payload = metadata.build_registration(
+                info, paths, downloaded.platform, downloaded.external_id
+            )
+            self._register(db, record, payload, write_log)
+            write_log(
+                f"Imported {downloaded.platform}:{downloaded.external_id} {record.title[:80]}"
+            )
+            return True
+        finally:
+            for leftover in (downloaded.video_file, downloaded.thumb_file):
+                if leftover is not None:
+                    Path(leftover).unlink(missing_ok=True)
+
+    def _register(
+        self, db: Session, record: Download, payload: dict[str, object], write_log: LogFn
+    ) -> None:
+        try:
+            self.client.register_video(payload)
+        except TastebudError as exc:
+            write_log(f"Saved, but tastebud did not accept it yet (will retry): {exc}")
+            return
+        record.registered = True
+        db.commit()
+
+    def _retry_unregistered(self, db: Session, write_log: LogFn) -> None:
+        pending = list(
+            db.scalars(
+                select(Download).where(
+                    Download.registered.is_(False), Download.status == DOWNLOAD_OK
+                )
+            )
+        )
+        for record in pending:
+            info = metadata.read_metadata(self.settings.media_dir, record.metadata_path)
+            if info is None:
+                continue
+            paths = metadata.media_paths(record.platform, record.external_id)
+            info["_tastebud_has_thumb"] = (self.settings.media_dir / paths.thumb).exists()
+            payload = metadata.build_registration(info, paths, record.platform, record.external_id)
+            self._register(db, record, payload, write_log)
+            if record.registered:
+                write_log(f"Registered earlier download {record.platform}:{record.external_id}")
+
+    def _send_metrics(
+        self,
+        db: Session,
+        job: Job,
+        refresh: list[tuple[Download, dict[str, int | None]]],
+        write_log: LogFn,
+    ) -> None:
+        fetched_at: datetime = utcnow()
+        items = [
+            {
+                "platform": record.platform,
+                "external_id": record.external_id,
+                **metrics,
+                "fetched_at": fetched_at.isoformat(),
+            }
+            for record, metrics in refresh
+        ]
+        try:
+            result = self.client.update_metrics(items)
+        except TastebudError as exc:
+            write_log(f"Could not send metrics to tastebud: {exc}")
+            return
+        job.metrics_updated = int(result.get("updated", 0))
+        for record, metrics in refresh:
+            metadata.update_metadata_metrics(
+                self.settings.media_dir, record.metadata_path, metrics, fetched_at
+            )
+        write_log(f"Refreshed metrics for {job.metrics_updated} video(s).")
+        db.commit()
+
+    def _append_archive(self, platform: str, external_id: str) -> None:
+        archive = self.settings.archive_file
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open("a", encoding="utf-8") as handle:
+            handle.write(f"{platform} {external_id}\n")

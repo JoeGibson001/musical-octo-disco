@@ -33,6 +33,14 @@ class Settings:
     tastebud_url: str = "http://tastebud:8000"
     tastebud_token: str = field(default="", repr=False)
     timezone: str = "Australia/Sydney"
+    # yt-dlp politeness: seconds between requests, and between downloads.
+    sleep_requests: float = 1.0
+    sleep_interval: float = 2.0
+    max_sleep_interval: float = 5.0
+    # How many videos a channel/playlist import takes when no limit is given.
+    default_import_limit: int = 30
+    # Run the background job worker (tests turn this off and run jobs directly).
+    start_worker: bool = True
     version: str = field(default_factory=read_version)
 
     def __post_init__(self) -> None:
@@ -59,4 +67,18 @@ class Settings:
             tastebud_url=_env("TASTEBUD_URL", "http://tastebud:8000"),
             tastebud_token=_env("IMPORTER_TOKEN"),
             timezone=_env("TZ", "Australia/Sydney"),
+            sleep_requests=float(_env("SLEEP_REQUESTS", "1") or 1),
+            sleep_interval=float(_env("SLEEP_INTERVAL", "2") or 2),
+            max_sleep_interval=float(_env("MAX_SLEEP_INTERVAL", "5") or 5),
+            default_import_limit=int(_env("INITIAL_IMPORT_LIMIT", "30") or 30),
         )
+
+    @property
+    def archive_file(self) -> Path:
+        """yt-dlp style download archive ("<platform> <id>" per line)."""
+        return self.data_dir / "download-archive.txt"
+
+    @property
+    def incoming_dir(self) -> Path:
+        """Work area on the media volume, so finished files can be moved, not copied."""
+        return self.media_dir / ".incoming"

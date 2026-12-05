@@ -199,11 +199,25 @@ export class Player {
     video.addEventListener("timeupdate", () => this.trackProgress(index, video));
 
     const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : "";
+    const avatar = item.creator?.avatar_url;
     const caption = el(
       "div",
       { className: "caption" },
-      el("div", { className: "caption-title" }, item.title || "Untitled"),
-      el("div", { className: "caption-meta" }, [creator, item.source.name].filter(Boolean).join(" · ")),
+      avatar
+        ? el("img", {
+            className: "caption-avatar",
+            src: avatar,
+            alt: "",
+            decoding: "async",
+            onError: (e) => e.target.remove(),
+          })
+        : null,
+      el(
+        "div",
+        { className: "caption-text" },
+        el("div", { className: "caption-title" }, item.title || "Untitled"),
+        el("div", { className: "caption-meta" }, [creator, item.source.name].filter(Boolean).join(" · ")),
+      ),
     );
     const failed = el("div", { className: "slide-message" }, "This video can't be played.");
     const slide = el(

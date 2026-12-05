@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.15 - 6 Dec 2026
+
+- The player's caption shows the creator's profile picture beside the title and creator line (hidden when the creator has none or it fails to load).
+
 ## 0.1.14 - 6 Dec 2026
 
 Files on Unraid can be changed over SMB.

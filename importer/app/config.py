@@ -57,6 +57,10 @@ class Settings:
     doh_urls: tuple[str, ...] = ("https://1.1.1.1/dns-query", "https://8.8.8.8/resolve")
     # Install the network guard (tests turn it off).
     network_guard: bool = True
+    # yt-dlp plugins from PyPI, installed when the container starts (EXTRA_PIP_PACKAGES).
+    extra_pip_packages: str = ""
+    # Load yt-dlp plugins from plugin_dir at start (tests load them by hand).
+    load_plugins: bool = True
     # Run the background job worker and scheduler (tests turn these off).
     start_worker: bool = True
     start_scheduler: bool = True
@@ -94,6 +98,7 @@ class Settings:
             metrics_refresh_days=int(_env("METRICS_REFRESH_DAYS", "30") or 30),
             cooldown_hours=float(_env("RATE_LIMIT_COOLDOWN_HOURS", "2") or 2),
             proxy_url=_env("PROXY_URL"),
+            extra_pip_packages=_env("EXTRA_PIP_PACKAGES"),
             doh_urls=tuple(
                 u.strip()
                 for u in (

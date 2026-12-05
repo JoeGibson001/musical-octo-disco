@@ -2,6 +2,15 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.10 - 5 Dec 2026
+
+yt-dlp plugins.
+
+- The importer loads yt-dlp plugins from `/data/yt-dlp-plugins` (Unraid: `/mnt/user/appdata/tastebud/importer/yt-dlp-plugins`), one folder or zip per plugin in yt-dlp's layout (`<plugin>/yt_dlp_plugins/extractor/*.py`, `.../postprocessor/*.py`), plus plugins installed from PyPI.
+- Admin > yt-dlp plugins: upload a plugin zip (yt_dlp_plugins at the top, or inside one top folder as in GitHub's Download ZIP), remove one, see what each plugin loaded and any load errors, and restart the importer to pick up plugins copied in by hand. Zips are checked: no unsafe paths, links or zip bombs; 20 MB limit.
+- After a change the importer restarts itself once the jobs already queued have run (yt-dlp loads plugins once per process), and Docker starts it again. Queued jobs carry over.
+- `EXTRA_PIP_PACKAGES`: plain PyPI package names, installed each time the importer starts, through the network guard (proxy, DNS over HTTPS). The result and pip's output show in Admin; a failure never stops the importer starting.
+
 ## 0.1.9 - 5 Dec 2026
 
 Reset the rate limiter.

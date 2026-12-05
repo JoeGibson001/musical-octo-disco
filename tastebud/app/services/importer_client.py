@@ -80,3 +80,21 @@ class ImporterClient:
 
     def reset_cooldown(self, source_key: str) -> None:
         self._request("DELETE", f"/api/cooldowns/{quote(source_key, safe='')}")
+
+    def list_plugins(self) -> dict[str, Any]:
+        return self._request("GET", "/api/plugins")
+
+    def upload_plugin(self, name: str, data: bytes) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/api/plugins",
+            params={"name": name},
+            content=data,
+            headers={"Content-Type": "application/zip"},
+        )
+
+    def delete_plugin(self, name: str) -> None:
+        self._request("DELETE", f"/api/plugins/{quote(name, safe='')}")
+
+    def reload_plugins(self) -> dict[str, Any]:
+        return self._request("POST", "/api/plugins/reload")

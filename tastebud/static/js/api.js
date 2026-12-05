@@ -15,9 +15,11 @@ function readCookie(name) {
   return "";
 }
 
+// body: a plain object (sent as JSON) or a File/Blob (sent as it is, e.g. a plugin zip).
 export async function api(method, path, body) {
   const headers = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const raw = body instanceof Blob;
+  if (body !== undefined) headers["Content-Type"] = raw ? body.type || "application/octet-stream" : "application/json";
   if (method !== "GET") {
     const csrf = readCookie("tastebud_csrf");
     if (csrf) headers["X-CSRF-Token"] = csrf;
@@ -26,7 +28,7 @@ export async function api(method, path, body) {
   const response = await fetch(`/api/v1${path}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     credentials: "same-origin",
   });
 

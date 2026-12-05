@@ -5,12 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import DbDep, SettingsDep, require_api_token
 from app.models import Job, ScheduleSlot, Watch
-from app.services import jobs, netguard, schedule, tools, watches
+from app.services import jobs, netguard, plugins, schedule, tools, watches
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_api_token)])
 
@@ -287,3 +288,104 @@ def get_schedule(db: DbDep, settings: SettingsDep) -> ScheduleOut:
             for c in watches.active_cooldowns(db)
         ],
     )
+
+
+# --- yt-dlp plugins ---------------------------------------------------------------------------
+
+
+class LoadedClassOut(BaseModel):
+    name: str
+    kind: str
+    plugin: str
+
+
+class PluginOut(BaseModel):
+    name: str
+    kind: str
+    valid: bool
+    files: list[str]
+    modified_at: datetime
+    loaded: list[LoadedClassOut]
+
+
+class PluginsOut(BaseModel):
+    folder: str
+    plugins: list[PluginOut]
+    # Classes that came from PyPI packages (EXTRA_PIP_PACKAGES) rather than the folder.
+    from_pypi: list[LoadedClassOut]
+    errors: list[str]
+    loaded_at: datetime | None
+    restart_pending: bool
+    pip: dict[str, object] | None
+    extra_pip_packages: str
+
+
+def _plugins_out(request: Request, settings: SettingsDep) -> PluginsOut:
+    report: plugins.LoadReport = request.app.state.plugin_report
+
+    def out(c: plugins.LoadedClass) -> LoadedClassOut:
+        return LoadedClassOut(name=c.name, kind=c.kind, plugin=c.plugin)
+
+    return PluginsOut(
+        folder=str(settings.plugin_dir),
+        plugins=[
+            PluginOut(
+                name=p.name,
+                kind=p.kind,
+                valid=p.valid,
+                files=p.files,
+                modified_at=p.modified_at,
+                loaded=[out(c) for c in p.classes],
+            )
+            for p in plugins.installed(settings, report)
+        ],
+        from_pypi=[out(c) for c in report.classes if c.plugin == "PyPI"],
+        errors=report.errors,
+        loaded_at=report.loaded_at,
+        restart_pending=request.app.state.runner.restart_pending,
+        pip=plugins.pip_status(settings) if settings.extra_pip_packages else None,
+        extra_pip_packages=settings.extra_pip_packages,
+    )
+
+
+@router.get("/plugins", response_model=PluginsOut)
+def list_plugins(request: Request, settings: SettingsDep) -> PluginsOut:
+    """Plugins in the folder, what loaded from each, load errors and the PyPI install."""
+    return _plugins_out(request, settings)
+
+
+@router.post("/plugins", response_model=PluginsOut, status_code=status.HTTP_201_CREATED)
+async def upload_plugin(
+    request: Request, settings: SettingsDep, name: str = Query(min_length=1, max_length=255)
+) -> PluginsOut:
+    """Upload a plugin zip (the request body). The importer restarts to load it."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > plugins.MAX_ZIP_BYTES:
+            raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "The zip is too big.")
+    try:
+        await run_in_threadpool(plugins.install_zip, settings, name, bytes(data))
+    except plugins.PluginError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    request.app.state.runner.request_restart()
+    return _plugins_out(request, settings)
+
+
+@router.delete("/plugins/{name}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_plugin(name: str, request: Request, settings: SettingsDep) -> Response:
+    """Remove a plugin folder or zip. The importer restarts so yt-dlp forgets it."""
+    try:
+        plugins.remove(settings, name)
+    except plugins.PluginNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such plugin.") from None
+    request.app.state.runner.request_restart()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/plugins/reload", status_code=status.HTTP_202_ACCEPTED)
+def reload_plugins(request: Request) -> dict[str, bool]:
+    """Restart the importer to load plugins (e.g. ones copied into the folder by hand),
+    once the jobs already queued have run."""
+    request.app.state.runner.request_restart()
+    return {"restart_pending": True}

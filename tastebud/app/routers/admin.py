@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 
 from app.deps import DbDep, SettingsDep, csrf_protect, require_admin
 from app.models import Source
@@ -52,7 +53,7 @@ def _importer_call(fn: Callable[[], Any]) -> Any:
     try:
         return fn()
     except ImporterError as exc:
-        code = exc.status_code if exc.status_code in (400, 404, 409, 422) else 502
+        code = exc.status_code if exc.status_code in (400, 404, 409, 413, 422) else 502
         raise HTTPException(code, f"Importer: {exc.detail}") from None
 
 
@@ -163,6 +164,43 @@ def reset_cooldown(source_key: str, importer: ImporterDep) -> Response:
     """Reset a source's rate limiter so its watches can be checked again now."""
     _importer_call(lambda: importer.reset_cooldown(source_key))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+MAX_PLUGIN_BYTES = 20 * 1024 * 1024
+
+
+@router.get("/plugins")
+def list_plugins(importer: ImporterDep) -> Any:
+    """yt-dlp plugins: the folder, what loaded, load errors and the PyPI install."""
+    return _importer_call(importer.list_plugins)
+
+
+@router.post("/plugins", status_code=status.HTTP_201_CREATED)
+async def upload_plugin(
+    request: Request, importer: ImporterDep, name: str = Query(min_length=1, max_length=255)
+) -> Any:
+    """Upload a plugin zip (the request body). The importer restarts to load it."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > MAX_PLUGIN_BYTES:
+            raise HTTPException(
+                status.HTTP_413_CONTENT_TOO_LARGE, "Plugin zips can be at most 20 MB."
+            )
+    body = bytes(data)
+    return await run_in_threadpool(_importer_call, lambda: importer.upload_plugin(name, body))
+
+
+@router.delete("/plugins/{name}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_plugin(name: str, importer: ImporterDep) -> Response:
+    _importer_call(lambda: importer.delete_plugin(name))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/plugins/reload", status_code=status.HTTP_202_ACCEPTED)
+def reload_plugins(importer: ImporterDep) -> Any:
+    """Restart the importer to load plugins (once it isn't busy)."""
+    return _importer_call(importer.reload_plugins)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)

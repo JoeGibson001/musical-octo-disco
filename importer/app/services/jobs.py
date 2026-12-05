@@ -55,6 +55,8 @@ OUTDATED_HINT = (
     "(or rebuild the importer image) and try again."
 )
 
+RESTART = -1  # queue marker: restart the importer (to load yt-dlp plugin changes)
+
 DownloaderFactory = Callable[[Settings, LogFn], Downloader]
 Finaliser = Callable[[Path, Path], ProbeResult]
 
@@ -92,6 +94,7 @@ class JobRunner:
         client: TastebudClient,
         downloader_factory: DownloaderFactory = YtDlpDownloader,
         finaliser: Finaliser = finalise_mp4,
+        on_restart: Callable[[], None] | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.settings = settings
@@ -100,6 +103,8 @@ class JobRunner:
         self.finaliser = finaliser
         self._queue: queue.Queue[int | None] = queue.Queue()
         self._thread: threading.Thread | None = None
+        self.on_restart = on_restart
+        self.restart_pending = False
 
     # --- worker -----------------------------------------------------------
 
@@ -125,11 +130,32 @@ class JobRunner:
     def submit(self, job_id: int) -> None:
         self._queue.put(job_id)
 
+    def request_restart(self) -> None:
+        """Restart the importer once the jobs already queued have run (yt-dlp loads
+        plugins once per process). Docker starts it again; queued jobs carry over."""
+        if self.restart_pending:
+            return
+        self.restart_pending = True
+        if self._thread is None or not self._thread.is_alive():
+            self._restart()
+        else:
+            self._queue.put(RESTART)
+
+    def _restart(self) -> None:
+        if self.on_restart is None:
+            log.warning("A restart was requested, but this importer can't restart itself.")
+            return
+        log.info("Restarting the importer to load yt-dlp plugin changes.")
+        self.on_restart()
+
     def _work(self) -> None:
         while True:
             job_id = self._queue.get()
             if job_id is None:
                 return
+            if job_id == RESTART:
+                self._restart()
+                continue
             try:
                 self.run_job(job_id)
             except Exception:  # never let the worker die

@@ -68,6 +68,7 @@ services:
       MAX_SLEEP_INTERVAL: ${MAX_SLEEP_INTERVAL:-5}
       PROXY_URL: ${PROXY_URL:-}
       DOH_URLS: ${DOH_URLS:-https://1.1.1.1/dns-query,https://8.8.8.8/resolve}
+      EXTRA_PIP_PACKAGES: ${EXTRA_PIP_PACKAGES:-}
     volumes:
       - /mnt/user/appdata/tastebud/importer:/data
       - /mnt/user/appdata/tastebud/secrets:/secrets

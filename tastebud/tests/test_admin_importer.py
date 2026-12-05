@@ -32,6 +32,10 @@ def importer_calls(app: FastAPI) -> list[httpx.Request]:
             return httpx.Response(201, json={"id": 3, **json.loads(request.content)})
         if request.url.path == "/api/watches/3" and request.method == "DELETE":
             return httpx.Response(204)
+        if request.url.path == "/api/plugins" and request.method == "POST":
+            if request.content == b"bad":
+                return httpx.Response(400, json={"detail": "That isn't a zip file."})
+            return httpx.Response(201, json={"plugins": [{"name": request.url.params["name"]}]})
         if request.url.path.startswith("/api/cooldowns/"):
             if request.url.path.endswith("/vimeo.com"):
                 return httpx.Response(404, json={"detail": "vimeo.com isn't cooling down."})
@@ -187,3 +191,47 @@ def test_reset_cooldown(admin_client: TestClient, importer_calls: list[httpx.Req
     missing = admin_client.delete("/api/v1/admin/cooldowns/vimeo.com", headers=h)
     assert missing.status_code == 404
     assert "isn't cooling down" in missing.json()["detail"]
+
+
+def test_plugin_upload_passthrough(
+    admin_client: TestClient, importer_calls: list[httpx.Request]
+) -> None:
+    h = {**csrf(admin_client), "Content-Type": "application/zip"}
+    response = admin_client.post(
+        "/api/v1/admin/plugins", params={"name": "foo.zip"}, content=b"PK-zip", headers=h
+    )
+    assert response.status_code == 201
+    sent = importer_calls[-1]
+    assert (sent.method, sent.url.path, sent.url.params["name"]) == (
+        "POST",
+        "/api/plugins",
+        "foo.zip",
+    )
+    assert sent.content == b"PK-zip"
+    assert sent.headers["Content-Type"] == "application/zip"
+
+    bad = admin_client.post(
+        "/api/v1/admin/plugins", params={"name": "foo.zip"}, content=b"bad", headers=h
+    )
+    assert bad.status_code == 400
+    assert bad.json()["detail"] == "Importer: That isn't a zip file."
+
+    assert admin_client.delete("/api/v1/admin/plugins/foo", headers=h).status_code == 204
+    assert importer_calls[-1].url.path == "/api/plugins/foo"
+    assert admin_client.post("/api/v1/admin/plugins/reload", headers=h).status_code == 202
+
+
+def test_plugin_upload_size_limit(
+    admin_client: TestClient, importer_calls: list[httpx.Request], monkeypatch
+) -> None:
+    from app.routers import admin
+
+    monkeypatch.setattr(admin, "MAX_PLUGIN_BYTES", 10)
+    response = admin_client.post(
+        "/api/v1/admin/plugins",
+        params={"name": "foo.zip"},
+        content=b"x" * 100,
+        headers=csrf(admin_client),
+    )
+    assert response.status_code == 413
+    assert importer_calls == []

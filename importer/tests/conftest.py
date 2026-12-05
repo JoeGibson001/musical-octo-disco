@@ -30,6 +30,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "start_worker": False,
         "start_scheduler": False,
         "network_guard": False,
+        "load_plugins": False,
         "version": "0.0.0-test",
     }
     values.update(overrides)

@@ -1,5 +1,6 @@
 // A first, small admin screen: import videos, manage watches and today's
-// schedule, see the job history, and choose which sources guests can see.
+// schedule, see the job history, choose proxy or direct per source, manage
+// yt-dlp plugins, and choose which sources guests can see.
 // The full admin menu comes in Phase 7.
 
 import { api, ApiError } from "./api.js";
@@ -360,6 +361,143 @@ export function openAdmin({ onLibraryChanged }) {
     return el("label", { className: "check" }, box, el("span", {}, `${s.name}: use the proxy`));
   }
 
+  // --- yt-dlp plugins ---
+  const pluginBox = el("div", {}, el("p", { className: "muted" }, "Loading..."));
+  let pluginTimer = null;
+  async function loadPlugins() {
+    clearTimeout(pluginTimer);
+    try {
+      pluginBox.replaceChildren(...pluginRows(await api("GET", "/admin/plugins")));
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "Could not load plugins.";
+      pluginBox.replaceChildren(
+        el("p", { className: "error small" }, message),
+        el("p", { className: "muted small" }, "If the importer is restarting, this clears in a few seconds."),
+      );
+      if (overlay.box.isConnected) pluginTimer = setTimeout(loadPlugins, 5000);
+    }
+  }
+
+  function pluginRows(info) {
+    const rows = [
+      el("p", { className: "muted small" }, `Folder: ${info.folder} (on Unraid: appdata/tastebud/importer/yt-dlp-plugins). Each plugin is a folder or zip holding yt_dlp_plugins/extractor/*.py.`),
+    ];
+    if (info.restart_pending) {
+      rows.push(el("p", { className: "small" }, "The importer restarts to load the change once it isn't busy."));
+      if (overlay.box.isConnected) pluginTimer = setTimeout(loadPlugins, 5000);
+    }
+    for (const error of info.errors) rows.push(el("p", { className: "error small" }, error));
+    if (!info.plugins.length) rows.push(el("p", { className: "muted small" }, "No plugins yet."));
+    for (const p of info.plugins) rows.push(pluginRow(p, info.loaded_at));
+    if (info.from_pypi.length) {
+      rows.push(el("p", { className: "small" }, `From PyPI: ${info.from_pypi.map((c) => c.name).join(", ")}`));
+    }
+    if (info.extra_pip_packages || info.pip) {
+      const pip = info.pip;
+      const state = !pip
+        ? "not installed yet (restart the importer)"
+        : pip.ok
+          ? `installed ${pip.finished_at ? formatDateTime(pip.finished_at) : ""}`
+          : "install failed";
+      rows.push(el("p", { className: pip && !pip.ok ? "error small" : "muted small" }, `EXTRA_PIP_PACKAGES: ${info.extra_pip_packages || "(none)"}: ${state}`));
+      if (pip && pip.output) {
+        rows.push(el("details", { className: "job" }, el("summary", {}, "pip output"), el("pre", { className: "log" }, pip.output)));
+      }
+    }
+    return rows;
+  }
+
+  function pluginRow(p, loadedAt) {
+    const loaded = p.loaded.map((c) => c.name).join(", ");
+    const state = !p.valid
+      ? "No yt_dlp_plugins folder, so yt-dlp ignores it."
+      : loaded
+        ? `Loaded: ${loaded}`
+        : loadedAt && new Date(p.modified_at) < new Date(loadedAt)
+          ? "Loaded, but it adds no extractors or post-processors."
+          : "Not loaded yet (waiting for the importer to restart).";
+    const remove = el(
+      "button",
+      {
+        type: "button",
+        className: "button small danger",
+        onClick: async () => {
+          if (remove.dataset.armed !== "1") {
+            remove.dataset.armed = "1";
+            remove.textContent = "Remove plugin?";
+            setTimeout(() => {
+              remove.dataset.armed = "";
+              remove.textContent = "Remove";
+            }, 4000);
+            return;
+          }
+          try {
+            await api("DELETE", `/admin/plugins/${encodeURIComponent(p.name)}`);
+            toast(`Removed ${p.name}. The importer restarts to unload it.`);
+          } catch (err) {
+            toast(err instanceof ApiError ? err.message : "Could not remove it.");
+          }
+          loadPlugins();
+        },
+      },
+      "Remove",
+    );
+    return el(
+      "div",
+      { className: "job watch" },
+      el("div", { className: "watch-head" }, el("span", { className: "badge" }, p.kind), el("span", { className: "job-url" }, p.name)),
+      el("p", { className: p.valid ? "muted small" : "error small" }, state),
+      el("div", { className: "row-links" }, remove),
+    );
+  }
+
+  function pluginForm() {
+    const file = el("input", { type: "file", accept: ".zip,application/zip", required: true });
+    const error = el("p", { className: "error", role: "alert" });
+    const restart = el(
+      "button",
+      {
+        type: "button",
+        className: "button small",
+        onClick: async () => {
+          try {
+            await api("POST", "/admin/plugins/reload");
+            toast("The importer restarts once it isn't busy.");
+          } catch (err) {
+            toast(err instanceof ApiError ? err.message : "Could not restart it.");
+          }
+          loadPlugins();
+        },
+      },
+      "Restart importer",
+    );
+    const form = el(
+      "form",
+      { className: "form" },
+      el("label", {}, "Upload a plugin zip", file),
+      el("div", { className: "row-links" }, el("button", { type: "submit", className: "button primary" }, "Upload"), restart),
+      el("p", { className: "muted small" }, "Copied a plugin into the folder yourself? Press Restart importer to load it."),
+      error,
+    );
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      error.textContent = "";
+      const chosen = file.files[0];
+      if (!chosen) return;
+      const button = form.querySelector("button[type=submit]");
+      button.disabled = true;
+      try {
+        await api("POST", `/admin/plugins?name=${encodeURIComponent(chosen.name)}`, chosen);
+        toast(`Uploaded ${chosen.name}. The importer restarts to load it.`);
+        loadPlugins();
+      } catch (err) {
+        error.textContent = err instanceof ApiError ? err.message : "Could not upload it.";
+        button.disabled = false;
+      }
+    });
+    return form;
+  }
+
   // --- guest visibility ---
   const visibility = el("div", {}, el("p", { className: "muted" }, "Loading..."));
   async function loadVisibility() {
@@ -441,6 +579,9 @@ export function openAdmin({ onLibraryChanged }) {
     jobs,
     el("h3", {}, "Sources"),
     sourceBox,
+    el("h3", {}, "yt-dlp plugins"),
+    pluginBox,
+    pluginForm(),
     el("h3", {}, "Guest access"),
     visibility,
     el("p", { className: "muted small" }, "The media library, users and the rest of the admin tools arrive in a later update."),
@@ -449,6 +590,7 @@ export function openAdmin({ onLibraryChanged }) {
   refreshJobs();
   loadVisibility();
   loadSources();
+  loadPlugins();
   loadWatches();
   syncWatchForm();
   return overlay;

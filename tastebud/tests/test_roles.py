@@ -33,6 +33,10 @@ IMPORTER_ENDPOINTS = [
     ("POST", "/api/v1/admin/watches/1/check", None),
     ("GET", "/api/v1/admin/schedule", None),
     ("DELETE", "/api/v1/admin/cooldowns/youtube", None),
+    ("GET", "/api/v1/admin/plugins", None),
+    ("POST", "/api/v1/admin/plugins?name=x.zip", None),
+    ("DELETE", "/api/v1/admin/plugins/x", None),
+    ("POST", "/api/v1/admin/plugins/reload", None),
 ]
 
 

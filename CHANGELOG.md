@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.14 - 6 Dec 2026
+
+Files on Unraid can be changed over SMB.
+
+- Both containers now use `UMASK` (default `002`): new folders are 775 and files 664, so Unraid users (group `users`) can change them from Windows. Before, everything was 755/644 and only the containers' `nobody` user could change it.
+- On start, existing files in each service's `/data` folder are made group-writable, and the importer does the same once for the media folder. The first admin password file and the secrets folder stay owner-only. Set `UMASK=022` to keep files owner-only.
+
 ## 0.1.13 - 6 Dec 2026
 
 Creator profile pictures, and full details for videos from API-based listings.

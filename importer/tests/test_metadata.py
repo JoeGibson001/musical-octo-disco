@@ -89,7 +89,8 @@ def test_metadata_json_roundtrip(tmp_path: Path) -> None:
     assert data["tastebud"] == {"job_id": 1}
     assert "_tastebud_has_thumb" not in data
     assert data["automatic_captions"] == ["en", "fr"]
-    assert (tmp_path / rel).stat().st_mode & 0o777 == 0o644
+    # Like any other new file under the process umask (022 in the test image: 644).
+    assert (tmp_path / rel).stat().st_mode & 0o777 == 0o666 & ~metadata._UMASK
 
     when = datetime(2026, 12, 6, tzinfo=UTC)
     assert metadata.update_metadata_metrics(
@@ -99,3 +100,9 @@ def test_metadata_json_roundtrip(tmp_path: Path) -> None:
     assert data["view_count"] == 99
     assert data["tastebud"]["metrics_refreshed_at"] == [when.isoformat()]
     assert not metadata.update_metadata_metrics(tmp_path, "missing.json", {}, when)
+
+
+def test_metadata_follows_a_group_writable_umask(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(metadata, "_UMASK", 0o002)  # Unraid default (UMASK=002)
+    metadata.write_metadata(tmp_path, "metadata/x/a.json", {"id": "a"}, {})
+    assert (tmp_path / "metadata/x/a.json").stat().st_mode & 0o777 == 0o664

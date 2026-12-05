@@ -324,7 +324,6 @@ class JobRunner:
             avatars.to_jpeg(raw, staging)
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging, target)
-            os.chmod(target, 0o644)
         except Exception as exc:
             write_log(f"Could not save the profile picture for {creator['name']}: {exc}")
             return None

@@ -16,6 +16,7 @@ services:
     environment:
       PUID: ${PUID:-99}
       PGID: ${PGID:-100}
+      UMASK: ${UMASK:-002}
       TZ: ${TZ:-Australia/Sydney}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
@@ -45,6 +46,7 @@ services:
     environment:
       PUID: ${PUID:-99}
       PGID: ${PGID:-100}
+      UMASK: ${UMASK:-002}
       TZ: ${TZ:-Australia/Sydney}
       IMPORTER_TOKEN: ${IMPORTER_TOKEN:-}
       IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:-}

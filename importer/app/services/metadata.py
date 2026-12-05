@@ -150,13 +150,28 @@ def build_registration(
     }
 
 
+def _read_umask() -> int:
+    current = os.umask(0)
+    os.umask(current)
+    return current
+
+
+# Read once at import (before any threads start): os.umask can only be read by setting it.
+_UMASK = _read_umask()
+
+
+def _file_mode() -> int:
+    """What a normally created file gets under the umask (Unraid: UMASK, default 002)."""
+    return 0o666 & ~_UMASK
+
+
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False, indent=1, default=str)
-        os.chmod(tmp, 0o644)  # mkstemp makes it 600; match the video and thumb files
+        os.chmod(tmp, _file_mode())  # mkstemp makes it 600; match the video and thumb files
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

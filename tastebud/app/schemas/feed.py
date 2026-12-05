@@ -154,3 +154,4 @@ class ScoreOut(BaseModel):
     likes: int
     dislikes: int
     score: float
+    hidden: bool = False

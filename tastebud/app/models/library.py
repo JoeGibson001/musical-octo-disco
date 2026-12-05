@@ -1,4 +1,4 @@
-"""Per-user data: verdicts, views, taste scores and collections."""
+"""Per-user data: verdicts, views, taste scores, collections, moods and hidden items."""
 
 from __future__ import annotations
 
@@ -111,3 +111,48 @@ class CollectionItem(Base):
         ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     added_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class Mood(Base):
+    """A smart group: videos whose creator or any tag matches one of its rules."""
+
+    __tablename__ = "moods"
+    __table_args__ = (UniqueConstraint("user_id", "name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    icon: Mapped[str] = mapped_column(String(16), default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    rules: Mapped[list[MoodRule]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, lazy="selectin"
+    )
+
+
+class MoodRule(Base):
+    """One creator or tag that puts a video in a mood."""
+
+    __tablename__ = "mood_rules"
+    __table_args__ = (CheckConstraint("entity_type IN ('creator', 'tag')", name="entity_type"),)
+
+    mood_id: Mapped[int] = mapped_column(
+        ForeignKey("moods.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity_type: Mapped[str] = mapped_column(String(8), primary_key=True)
+    entity_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class HiddenEntity(Base):
+    """A creator or tag a user has hidden for themselves (Taste screen)."""
+
+    __tablename__ = "user_hidden"
+    __table_args__ = (CheckConstraint("entity_type IN ('creator', 'tag')", name="entity_type"),)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    entity_type: Mapped[str] = mapped_column(String(8), primary_key=True)
+    entity_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -141,7 +141,8 @@ Each user gets two built-in collections on creation:
   - Videos with missing metrics get the source's median.
   - Keep this in `services/ranking.py`, with the weights in config.
 - **Guests** get the popularity order only (`w = 0`). Their watched list is kept in the browser's localStorage so they don't see repeats.
-- Feed filters: mood, collection, creator, tag, source, plus liked and disliked history. Filtered views use the same player but show watched videos too.
+- Feed filters: mood, collection, creator, tag, source, plus liked and disliked history. Filtered views use the same player but show watched videos too. Filter strings: `creator:<id>`, `tag:<id>`, `source:<id>`, `collection:<id>`, `mood:<id>`, `history` (watched) and `disliked`; Liked is a collection.
+- Taste screen hiding (`user_hidden` table) is per user: it removes the creator or tag from that user's main feed and moods only, not from collections, history or a feed opened on purpose.
 - The API returns the feed in pages (e.g. 10 at a time) and the front end requests the next page before running out.
 
 ## 7. Front end
@@ -346,7 +347,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [x] **Phase 2: Importer** (v0.1.2): sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
 - [ ] **Phase 3: Player** (code complete in v0.1.3; waiting on Joe's real-phone test before ticking): PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
 - [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
-- [ ] **Phase 5: Library**: collections, moods with rules, filtered views, Taste screen.
+- [x] **Phase 5: Library** (v0.1.5): collections, moods with rules, filtered views, Taste screen.
 - [ ] **Phase 6: Watches**: creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
 - [ ] **Phase 7: Admin**: media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.

@@ -2,12 +2,14 @@
 //
 // Routes live in the URL hash so the back button works:
 //   #/                 the main feed
-//   #/feed/tag:3       a feed filtered by creator, tag or source
+//   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
+//   #/feed/history     your watched videos (also: disliked)
 
 import { openAdmin } from "./admin.js";
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
+import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
 import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
@@ -63,6 +65,12 @@ const player = new Player($("feed"), {
       visible: () => Boolean(state.user),
       active: () => player.current?.verdict === "dislike",
       onClick: () => player.judge("dislike"),
+    },
+    {
+      icon: "bookmark",
+      label: "Save to collection",
+      visible: () => Boolean(state.user),
+      onClick: (item) => openSave(item),
     },
     { icon: "info", label: "Info", onClick: (item) => openInfo(item) },
     {
@@ -176,6 +184,15 @@ $("menu-button").addEventListener("click", () => {
     version: state.version,
     items: [
       { label: "Feed", current: !state.filter, onSelect: () => go(null) },
+      state.user ? { label: "Moods", current: state.filter?.startsWith("mood:"), onSelect: () => openMoods(library) } : null,
+      state.user
+        ? {
+            label: "Collections",
+            current: /^(collection:|history|disliked)/.test(state.filter || ""),
+            onSelect: () => openCollections(library),
+          }
+        : null,
+      state.user ? { label: "Taste", onSelect: () => openTaste(library) } : null,
       { label: "Settings", onSelect: openSettings },
       isAdmin() ? { label: "Admin", onSelect: () => openAdminSheet() } : null,
       state.user ? { label: "Log out", onSelect: logout } : { label: "Log in", onSelect: openLogin },
@@ -186,7 +203,7 @@ $("menu-button").addEventListener("click", () => {
 // --- routing -------------------------------------------------------------------------
 
 function filterFromHash() {
-  const match = location.hash.match(/^#\/feed\/((?:creator|tag|source):\d+)$/);
+  const match = location.hash.match(/^#\/feed\/((?:creator|tag|source|collection|mood):\d+|history|disliked)$/);
   return match ? match[1] : null;
 }
 
@@ -222,6 +239,13 @@ $("filter-chip").addEventListener("click", () => {
 function openFiltered(filter) {
   state.cameFromMain = !state.filter;
   go(filter);
+}
+
+const library = { openFeed: openFiltered };
+
+function openSave(item) {
+  player.hideControls();
+  openAddToCollection(item);
 }
 
 // --- info sheet --------------------------------------------------------------------
@@ -424,6 +448,7 @@ document.addEventListener("keydown", (event) => {
     ArrowRight: () => state.user && player.judge("like"),
     ArrowLeft: () => state.user && player.judge("dislike"),
     u: () => undoVerdict(),
+    s: () => state.user && player.current && openSave(player.current),
   };
   const action = actions[event.key];
   if (action) {

@@ -1,0 +1,289 @@
+"""Collections, moods and the Taste screen: /api/v1 (logged-in users)."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+
+from app.deps import DbDep, UserDep, csrf_protect
+from app.models import COLLECTION_CUSTOM, COLLECTION_LIKED, Collection, Mood, User, Video
+from app.schemas.library import (
+    CollectionIn,
+    CollectionItemOut,
+    CollectionOut,
+    CollectionPatch,
+    EntityOut,
+    HiddenOut,
+    MoodIn,
+    MoodOut,
+    MoodPatch,
+    RuleOut,
+)
+from app.services import collections, feed, moods, taste, visibility
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
+
+
+def _bad(exc: Exception) -> HTTPException:
+    return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+def _not_found(what: str) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found.")
+
+
+# --- collections -----------------------------------------------------------------------
+
+
+def _collection_out(summary: collections.CollectionSummary) -> CollectionOut:
+    c = summary.collection
+    return CollectionOut(
+        id=c.id,
+        name=c.name,
+        kind=c.kind,  # type: ignore[arg-type]
+        sort_order=c.sort_order,
+        count=summary.count,
+        cover_url=f"/media/thumbs/{summary.cover_video_id}" if summary.cover_video_id else None,
+        can_add=c.kind != COLLECTION_LIKED,
+        editable=c.kind == COLLECTION_CUSTOM,
+        contains=summary.contains,
+    )
+
+
+def _owned_collection(db: DbDep, user: User, collection_id: int) -> Collection:
+    try:
+        return collections.get_owned(db, user.id, collection_id)
+    except collections.CollectionNotFoundError:
+        raise _not_found("Collection") from None
+
+
+def _summary(db: DbDep, user: User, collection_id: int) -> CollectionOut:
+    rule = visibility.rule_for(db, user)
+    for summary in collections.list_collections(db, user.id, rule):
+        if summary.collection.id == collection_id:
+            return _collection_out(summary)
+    raise _not_found("Collection")
+
+
+@router.get("/collections", response_model=list[CollectionOut], tags=["collections"])
+def list_collections(user: UserDep, db: DbDep, video_id: int | None = None) -> list[CollectionOut]:
+    """Your collections. With video_id, each one says whether it holds that video."""
+    rule = visibility.rule_for(db, user)
+    return [_collection_out(s) for s in collections.list_collections(db, user.id, rule, video_id)]
+
+
+@router.post(
+    "/collections",
+    response_model=CollectionOut,
+    status_code=status.HTTP_201_CREATED,
+    tags=["collections"],
+)
+def create_collection(body: CollectionIn, user: UserDep, db: DbDep) -> CollectionOut:
+    try:
+        collection = collections.create_collection(db, user.id, body.name)
+    except collections.CollectionError as exc:
+        raise _bad(exc) from None
+    return _summary(db, user, collection.id)
+
+
+@router.patch("/collections/{collection_id}", response_model=CollectionOut, tags=["collections"])
+def update_collection(
+    collection_id: int, body: CollectionPatch, user: UserDep, db: DbDep
+) -> CollectionOut:
+    """Rename (custom collections only) or move it in the list."""
+    collection = _owned_collection(db, user, collection_id)
+    try:
+        collections.update_collection(db, collection, name=body.name, sort_order=body.sort_order)
+    except collections.CollectionError as exc:
+        raise _bad(exc) from None
+    return _summary(db, user, collection.id)
+
+
+@router.delete(
+    "/collections/{collection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["collections"],
+)
+def delete_collection(collection_id: int, user: UserDep, db: DbDep) -> Response:
+    collection = _owned_collection(db, user, collection_id)
+    try:
+        collections.delete_collection(db, collection)
+    except collections.CollectionError as exc:
+        raise _bad(exc) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _viewable(db: DbDep, user: User, video_id: int) -> Video:
+    video = feed.viewable_video(db, user, video_id)
+    if video is None:
+        raise _not_found("Video")
+    return video
+
+
+@router.put(
+    "/collections/{collection_id}/items/{video_id}",
+    response_model=CollectionItemOut,
+    tags=["collections"],
+)
+def add_collection_item(
+    collection_id: int, video_id: int, user: UserDep, db: DbDep
+) -> CollectionItemOut:
+    collection = _owned_collection(db, user, collection_id)
+    video = _viewable(db, user, video_id)
+    try:
+        collections.add_by_hand(db, collection, video.id)
+    except collections.CollectionError as exc:
+        raise _bad(exc) from None
+    return CollectionItemOut(collection_id=collection.id, video_id=video.id, contains=True)
+
+
+@router.delete(
+    "/collections/{collection_id}/items/{video_id}",
+    response_model=CollectionItemOut,
+    tags=["collections"],
+)
+def remove_collection_item(
+    collection_id: int, video_id: int, user: UserDep, db: DbDep
+) -> CollectionItemOut:
+    collection = _owned_collection(db, user, collection_id)
+    try:
+        collections.remove_by_hand(db, collection, video_id)
+    except collections.CollectionError as exc:
+        raise _bad(exc) from None
+    return CollectionItemOut(collection_id=collection.id, video_id=video_id, contains=False)
+
+
+# --- moods -------------------------------------------------------------------------------
+
+
+def _moods_out(db: DbDep, items: list[Mood]) -> list[MoodOut]:
+    names = moods.rule_names(db, items)
+    result = []
+    for mood in items:
+        rules = [
+            RuleOut(
+                entity_type=r.entity_type,  # type: ignore[arg-type]
+                entity_id=r.entity_id,
+                name=names.get((r.entity_type, r.entity_id), "?"),
+            )
+            for r in mood.rules
+        ]
+        rules.sort(key=lambda r: (r.entity_type, r.name.lower()))
+        result.append(
+            MoodOut(
+                id=mood.id, name=mood.name, icon=mood.icon, sort_order=mood.sort_order, rules=rules
+            )
+        )
+    return result
+
+
+def _owned_mood(db: DbDep, user: User, mood_id: int) -> Mood:
+    try:
+        return moods.get_owned(db, user.id, mood_id)
+    except moods.MoodNotFoundError:
+        raise _not_found("Mood") from None
+
+
+@router.get("/moods", response_model=list[MoodOut], tags=["moods"])
+def list_moods(user: UserDep, db: DbDep) -> list[MoodOut]:
+    return _moods_out(db, moods.list_moods(db, user.id))
+
+
+@router.post("/moods", response_model=MoodOut, status_code=status.HTTP_201_CREATED, tags=["moods"])
+def create_mood(body: MoodIn, user: UserDep, db: DbDep) -> MoodOut:
+    try:
+        mood = moods.create_mood(
+            db,
+            user.id,
+            body.name,
+            body.icon,
+            [(r.entity_type, r.entity_id) for r in body.rules],
+        )
+    except moods.MoodError as exc:
+        raise _bad(exc) from None
+    return _moods_out(db, [mood])[0]
+
+
+@router.patch("/moods/{mood_id}", response_model=MoodOut, tags=["moods"])
+def update_mood(mood_id: int, body: MoodPatch, user: UserDep, db: DbDep) -> MoodOut:
+    mood = _owned_mood(db, user, mood_id)
+    try:
+        moods.update_mood(
+            db,
+            mood,
+            name=body.name,
+            icon=body.icon,
+            sort_order=body.sort_order,
+            rules=None
+            if body.rules is None
+            else [(r.entity_type, r.entity_id) for r in body.rules],
+        )
+    except moods.MoodError as exc:
+        raise _bad(exc) from None
+    return _moods_out(db, [mood])[0]
+
+
+@router.delete("/moods/{mood_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["moods"])
+def delete_mood(mood_id: int, user: UserDep, db: DbDep) -> Response:
+    moods.delete_mood(db, _owned_mood(db, user, mood_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- taste: hidden creators and tags, search ---------------------------------------------
+
+
+@router.get("/hidden", response_model=list[HiddenOut], tags=["taste"])
+def list_hidden(user: UserDep, db: DbDep) -> list[HiddenOut]:
+    """Creators and tags you've hidden from your feed and moods."""
+    return [
+        HiddenOut(entity_type=kind, entity_id=id_, name=name)  # type: ignore[arg-type]
+        for kind, id_, name in taste.list_hidden(db, user.id)
+    ]
+
+
+@router.put(
+    "/hidden/{entity_type}/{entity_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["taste"],
+)
+def hide(
+    entity_type: Literal["creator", "tag"], entity_id: int, user: UserDep, db: DbDep
+) -> Response:
+    try:
+        taste.hide(db, user.id, entity_type, entity_id)
+    except taste.TasteError:
+        raise _not_found(entity_type.capitalize()) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/hidden/{entity_type}/{entity_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["taste"],
+)
+def unhide(
+    entity_type: Literal["creator", "tag"], entity_id: int, user: UserDep, db: DbDep
+) -> Response:
+    taste.unhide(db, user.id, entity_type, entity_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/creators", response_model=list[EntityOut], tags=["taste"])
+def search_creators(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
+    """Creators with videos you can see, most videos first (for building moods)."""
+    return _search(db, user, "creator", q, limit)
+
+
+@router.get("/tags", response_model=list[EntityOut], tags=["taste"])
+def search_tags(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
+    """Tags on videos you can see, most videos first (for building moods)."""
+    return _search(db, user, "tag", q, limit)
+
+
+def _search(db: DbDep, user: User, kind: str, q: str, limit: int) -> list[EntityOut]:
+    rule = visibility.rule_for(db, user)
+    return [
+        EntityOut(entity_type=kind, id=id_, name=name, handle=handle, video_count=n)  # type: ignore[arg-type]
+        for id_, name, handle, n in taste.search(db, rule, kind, q[:100], limit)
+    ]

@@ -1,0 +1,173 @@
+"""Moods: smart groups built from rules (CLAUDE.md section 4).
+
+A video is in a mood when its creator, or any of its tags, is one of the mood's
+rules. "Comfort food" might be the tags curry, pie and stew plus the creator
+andy_cooks. Moods are per user. Collections are lists; moods are rules.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from sqlalchemy import ColumnElement, false, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.models import ENTITY_CREATOR, ENTITY_TAG, Creator, Mood, MoodRule, Tag, Video
+
+MAX_NAME = 60
+MAX_ICON = 16
+MAX_RULES = 100
+MAX_MOODS = 100
+ENTITY_TYPES = (ENTITY_CREATOR, ENTITY_TAG)
+
+
+class MoodError(ValueError):
+    pass
+
+
+class MoodNotFoundError(LookupError):
+    pass
+
+
+def get_owned(db: Session, user_id: int, mood_id: int) -> Mood:
+    mood = db.get(Mood, mood_id)
+    if mood is None or mood.user_id != user_id:
+        raise MoodNotFoundError
+    return mood
+
+
+def list_moods(db: Session, user_id: int) -> list[Mood]:
+    return list(
+        db.scalars(select(Mood).where(Mood.user_id == user_id).order_by(Mood.sort_order, Mood.id))
+    )
+
+
+def rule_names(db: Session, moods: Iterable[Mood]) -> dict[tuple[str, int], str]:
+    """Display names for every rule in these moods."""
+    wanted: dict[str, set[int]] = {ENTITY_CREATOR: set(), ENTITY_TAG: set()}
+    for mood in moods:
+        for rule in mood.rules:
+            wanted[rule.entity_type].add(rule.entity_id)
+    names: dict[tuple[str, int], str] = {}
+    if wanted[ENTITY_CREATOR]:
+        for id_, name in db.execute(
+            select(Creator.id, Creator.name).where(Creator.id.in_(wanted[ENTITY_CREATOR]))
+        ):
+            names[(ENTITY_CREATOR, id_)] = name
+    if wanted[ENTITY_TAG]:
+        for id_, name in db.execute(select(Tag.id, Tag.name).where(Tag.id.in_(wanted[ENTITY_TAG]))):
+            names[(ENTITY_TAG, id_)] = name
+    return names
+
+
+def _clean(name: str | None, icon: str | None) -> tuple[str | None, str | None]:
+    if name is not None:
+        name = " ".join(name.split())
+        if not name:
+            raise MoodError("Give the mood a name.")
+        if len(name) > MAX_NAME:
+            raise MoodError(f"Names can be at most {MAX_NAME} characters.")
+    if icon is not None:
+        icon = icon.strip()
+        if len(icon) > MAX_ICON:
+            raise MoodError("Use a single emoji for the icon.")
+    return name, icon
+
+
+def _check_rules(db: Session, rules: Iterable[tuple[str, int]]) -> set[tuple[str, int]]:
+    wanted = set(rules)
+    if len(wanted) > MAX_RULES:
+        raise MoodError(f"A mood can have at most {MAX_RULES} creators and tags.")
+    for entity_type in ENTITY_TYPES:
+        ids = {entity_id for kind, entity_id in wanted if kind == entity_type}
+        if not ids:
+            continue
+        model = Creator if entity_type == ENTITY_CREATOR else Tag
+        found = set(db.scalars(select(model.id).where(model.id.in_(ids))))
+        if found != ids:
+            raise MoodError(f"Unknown {entity_type}: {sorted(ids - found)}.")
+    return wanted
+
+
+def _name_taken(db: Session, user_id: int, name: str, except_id: int | None = None) -> bool:
+    query = select(Mood.id).where(Mood.user_id == user_id, func.lower(Mood.name) == name.lower())
+    if except_id is not None:
+        query = query.where(Mood.id != except_id)
+    return db.scalar(query) is not None
+
+
+def create_mood(
+    db: Session, user_id: int, name: str, icon: str = "", rules: Iterable[tuple[str, int]] = ()
+) -> Mood:
+    clean_name, clean_icon = _clean(name, icon)
+    assert clean_name is not None
+    if _name_taken(db, user_id, clean_name):
+        raise MoodError("You already have a mood with that name.")
+    if (db.scalar(select(func.count()).where(Mood.user_id == user_id)) or 0) >= MAX_MOODS:
+        raise MoodError("That's too many moods.")
+    wanted = _check_rules(db, rules)
+    last = db.scalar(select(func.max(Mood.sort_order)).where(Mood.user_id == user_id))
+    mood = Mood(
+        user_id=user_id,
+        name=clean_name,
+        icon=clean_icon or "",
+        sort_order=(last if last is not None else -1) + 1,
+        rules=[MoodRule(entity_type=kind, entity_id=entity_id) for kind, entity_id in wanted],
+    )
+    db.add(mood)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise MoodError("You already have a mood with that name.") from None
+    return mood
+
+
+def update_mood(
+    db: Session,
+    mood: Mood,
+    *,
+    name: str | None = None,
+    icon: str | None = None,
+    sort_order: int | None = None,
+    rules: Iterable[tuple[str, int]] | None = None,
+) -> Mood:
+    clean_name, clean_icon = _clean(name, icon)
+    if clean_name is not None and clean_name != mood.name:
+        if _name_taken(db, mood.user_id, clean_name, except_id=mood.id):
+            raise MoodError("You already have a mood with that name.")
+        mood.name = clean_name
+    if clean_icon is not None:
+        mood.icon = clean_icon
+    if sort_order is not None:
+        mood.sort_order = sort_order
+    if rules is not None:
+        wanted = _check_rules(db, rules)
+        current = {(r.entity_type, r.entity_id): r for r in mood.rules}
+        for key, rule in current.items():
+            if key not in wanted:
+                mood.rules.remove(rule)
+        for kind, entity_id in wanted - set(current):
+            mood.rules.append(MoodRule(entity_type=kind, entity_id=entity_id))
+    db.commit()
+    return mood
+
+
+def delete_mood(db: Session, mood: Mood) -> None:
+    db.delete(mood)
+    db.commit()
+
+
+def clause(mood: Mood) -> ColumnElement[bool]:
+    """SQL condition: the video is in this mood."""
+    creators = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_CREATOR]
+    tags = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_TAG]
+    parts: list[ColumnElement[bool]] = []
+    if creators:
+        parts.append(Video.creator_id.in_(creators))
+    if tags:
+        parts.append(Video.tags.any(Tag.id.in_(tags)))
+    if not parts:
+        return false()  # a mood without rules is empty
+    return or_(*parts)

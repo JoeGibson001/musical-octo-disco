@@ -2,6 +2,17 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.5 - 5 Dec 2026
+
+Phase 5: Library.
+
+- Collections screen (menu > Collections): Liked, Favourites and your own collections as tiles with a cover and count. Create, rename and delete your own; Liked and Favourites can't be renamed or deleted, and Liked fills itself from likes.
+- Save to collection: a new bookmark control (and the s key) opens a sheet with a tick for each collection, plus making a new one on the spot.
+- Moods (menu > Moods): smart groups from creators and tags, with an icon. The editor searches the tags and creators you can see, most videos first.
+- History and Disliked feeds, from the Collections screen.
+- Filtered feeds for collections (newest first), moods (most popular first), history and dislikes. They include watched videos and follow source visibility.
+- Taste screen (menu > Taste): your creators and tags by score with like and dislike counts. Hide one to keep it out of your main feed and moods (only for you); show it again from the same screen.
+- API: `/api/v1/collections` (+ items), `/api/v1/moods`, `/api/v1/hidden`, `/api/v1/creators` and `/api/v1/tags` search; feed filters `collection:<id>`, `mood:<id>`, `history`, `disliked`.
 ## 0.1.4 - 5 Dec 2026
 
 Phase 4: Verdicts and feed (code complete; still needs a test on a real phone).

@@ -21,6 +21,7 @@ export const icons = {
   nope: svg('<path d="M7 7l10 10M17 7L7 17"/>'),
   undo: svg('<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  bookmark: svg('<path d="M6 4h12v16l-6-4-6 4z"/>'),
   play: svg('<path d="M8 5l11 7-11 7z"/>', ' class="filled"'),
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
   back: svg('<path d="M15 5l-7 7 7 7"/>'),

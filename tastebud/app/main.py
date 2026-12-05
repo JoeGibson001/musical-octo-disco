@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.config import Settings
 from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
-from app.routers import admin, api_v1, health, internal, media, web
+from app.routers import admin, api_v1, health, internal, library, media, web
 from app.services import auth, ranking, users
 from app.services.importer_client import ImporterClient
 
@@ -114,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(api_v1.router)
+    app.include_router(library.router)
     app.include_router(admin.router)
     app.include_router(internal.router, include_in_schema=False)
     app.include_router(media.router)

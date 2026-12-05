@@ -912,3 +912,255 @@ select:focus {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* --- library: collections, moods, taste --------------------------------------------- */
+
+.library h3 {
+  margin: 1.2rem 0 0.5rem;
+}
+
+.list-loading {
+  display: flex;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.inline-form {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.inline-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 0.75rem;
+}
+
+.tile {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.tile-open {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0 0 0.6rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tile-open > span {
+  padding: 0 0.7rem;
+}
+
+.tile-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  background: #0d0e11;
+  margin-bottom: 0.4rem;
+}
+
+.tile-cover.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.2rem;
+  color: var(--muted);
+}
+
+.tile-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-edit {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 2rem;
+  height: 2rem;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 55%);
+  color: var(--text);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.tile-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem;
+}
+
+.tile-editor .inline-form {
+  flex-direction: column;
+  margin: 0;
+}
+
+.row-links {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.button.danger {
+  border-color: #6b2228;
+  color: #ff8a93;
+}
+
+.mood-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.mood {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.5rem 0.4rem 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.mood-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.3rem 0.6rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mood-icon {
+  font-size: 1.8rem;
+  line-height: 1;
+}
+
+.mood-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.mood-text .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mood-name {
+  font-weight: 600;
+}
+
+.form-row {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.form-row .grow {
+  flex: 1;
+}
+
+.icon-input {
+  width: 4.5rem;
+  text-align: center;
+  font-size: 1.3rem;
+}
+
+.chip-remove {
+  border-color: var(--accent);
+}
+
+.chip-count {
+  margin-left: 0.4rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.results {
+  min-height: 2rem;
+}
+
+.taste-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.taste-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.taste-row.is-hidden .taste-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.taste-row > .taste-name {
+  flex: 1;
+}
+
+.taste-open {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  flex: 1;
+  min-width: 0;
+  gap: 0.2rem 0.6rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.taste-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.score-bar {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.score-fill {
+  display: block;
+  height: 100%;
+  background: var(--like);
+}

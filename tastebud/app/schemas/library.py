@@ -1,0 +1,84 @@
+"""Collections, moods and the Taste screen."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+EntityType = Literal["creator", "tag"]
+CollectionKind = Literal["liked", "favourites", "custom"]
+
+
+class CollectionOut(BaseModel):
+    id: int
+    name: str
+    kind: CollectionKind
+    sort_order: int
+    count: int
+    cover_url: str | None
+    # Can videos be added and removed by hand? (Not Liked: likes fill it.)
+    can_add: bool
+    # Can it be renamed and deleted? (Custom ones only.)
+    editable: bool
+    # Whether it holds the video asked about (GET /collections?video_id=...).
+    contains: bool | None = None
+
+
+class CollectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class CollectionPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    sort_order: int | None = Field(default=None, ge=0, le=100_000)
+
+
+class CollectionItemOut(BaseModel):
+    collection_id: int
+    video_id: int
+    contains: bool
+
+
+class RuleIn(BaseModel):
+    entity_type: EntityType
+    entity_id: int
+
+
+class RuleOut(RuleIn):
+    name: str
+
+
+class MoodIn(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    icon: str = Field(default="", max_length=16)
+    rules: list[RuleIn] = Field(default_factory=list, max_length=100)
+
+
+class MoodPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    icon: str | None = Field(default=None, max_length=16)
+    sort_order: int | None = Field(default=None, ge=0, le=100_000)
+    rules: list[RuleIn] | None = Field(default=None, max_length=100)
+
+
+class MoodOut(BaseModel):
+    id: int
+    name: str
+    icon: str
+    sort_order: int
+    rules: list[RuleOut]
+
+
+class EntityOut(BaseModel):
+    entity_type: EntityType
+    id: int
+    name: str
+    handle: str | None
+    video_count: int
+
+
+class HiddenOut(BaseModel):
+    entity_type: EntityType
+    entity_id: int
+    name: str

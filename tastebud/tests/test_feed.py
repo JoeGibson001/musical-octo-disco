@@ -152,7 +152,9 @@ def test_hidden_creators_tags_and_videos_are_left_out(
     assert ids(admin_client.get("/api/v1/feed")) == [keep]
 
 
-@pytest.mark.parametrize("raw", ["bogus", "tag:", "tag:x", "mood:1", "creator:-1"])
+@pytest.mark.parametrize(
+    "raw", ["bogus", "tag:", "tag:x", "playlist:1", "creator:-1", "history:1", "mood:1234567890"]
+)
 def test_bad_filters(raw: str) -> None:
     with pytest.raises(FeedError):
         parse_filter(raw)

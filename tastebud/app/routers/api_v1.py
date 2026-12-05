@@ -15,7 +15,7 @@ from app.deps import (
     client_ip,
     csrf_protect,
 )
-from app.models import ENTITY_CREATOR, Creator, Score, Source, Tag, User, Video
+from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
     FeedOut,
     ScoreOut,
@@ -26,7 +26,7 @@ from app.schemas.feed import (
     ViewOut,
 )
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, feed, users, verdicts, visibility
+from app.services import auth, feed, taste, users, verdicts, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -112,7 +112,14 @@ def change_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-_FILTER_MODELS = {"creator": Creator, "tag": Tag, "source": Source}
+_FILTER_MODELS = {
+    "creator": Creator,
+    "tag": Tag,
+    "source": Source,
+    "collection": Collection,
+    "mood": Mood,
+}
+_HISTORY_TITLES = {"disliked": "Disliked", "history": "History"}
 
 
 @router.get("/feed", response_model=FeedOut, tags=["feed"])
@@ -129,8 +136,9 @@ def get_feed(
 
     Main feed (no filter): unwatched videos, ranked. For the next page, call again
     with exclude = the ids you already have (comma separated).
-    Filtered feeds (filter = 'creator:<id>', 'tag:<id>' or 'source:<id>') include
-    watched videos; pass next_cursor back for the next page.
+    Filtered feeds include watched videos; pass next_cursor back for the next page.
+    filter = 'creator:<id>', 'tag:<id>', 'source:<id>', or for logged-in users
+    'collection:<id>', 'mood:<id>', 'disliked' or 'history'.
     """
     try:
         flt = feed.parse_filter(filter)
@@ -140,15 +148,23 @@ def get_feed(
                 db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit
             )
         else:
-            videos, next_cursor = feed.filtered_feed(db, rule, flt, cursor, limit)
+            videos, next_cursor = feed.filtered_feed(
+                db, viewer.user, rule, flt, settings, cursor, limit
+            )
     except feed.FeedError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    except feed.FeedNotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None
     title = None
-    if flt is not None:
+    if flt is not None and flt.kind in _HISTORY_TITLES:
+        title = _HISTORY_TITLES[flt.kind]
+    elif flt is not None:
         entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
         title = getattr(entity, "name", None)
         if flt.kind == "tag" and title:
             title = f"#{title}"
+        if isinstance(entity, Mood) and entity.icon:
+            title = f"{entity.icon} {title}"
     mine = verdicts.verdicts_for(db, viewer.user.id, [v.id for v in videos]) if viewer.user else {}
     return FeedOut(
         items=[VideoOut.from_video(v, mine.get(v.id)) for v in videos],
@@ -203,6 +219,7 @@ def get_scores(
 ) -> list[ScoreOut]:
     """Your taste scores, best first."""
     model = Creator if type == ENTITY_CREATOR else Tag
+    hidden = taste.hidden_ids(db, user.id, type)
     rows = db.execute(
         select(Score, model.name)
         .join(model, model.id == Score.entity_id)
@@ -218,6 +235,7 @@ def get_scores(
             likes=score.likes,
             dislikes=score.dislikes,
             score=round(score.score, 4),
+            hidden=score.entity_id in hidden,
         )
         for score, name in rows
     ]

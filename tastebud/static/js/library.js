@@ -1,0 +1,511 @@
+// The library: Collections, Moods, Taste and "add to collection".
+//
+// Every screen is a bottom sheet. Opening a collection or mood starts a filtered
+// feed through the openFeed callback ("collection:4", "mood:2", "history"...).
+
+import { api, ApiError } from "./api.js";
+import { el, formatCount } from "./format.js";
+import { openOverlay, toast } from "./sheets.js";
+
+const errorText = (err, fallback) => (err instanceof ApiError ? err.message : fallback);
+
+function plural(n, one, many = `${one}s`) {
+  return `${formatCount(n)} ${n === 1 ? one : many}`;
+}
+
+function loading() {
+  return el("div", { className: "list-loading" }, el("span", { className: "spinner" }));
+}
+
+/** A one-field form: name input plus a button. Calls onSubmit(value). */
+function nameForm({ placeholder, button, value = "", maxLength = 100, onSubmit }) {
+  const input = el("input", { placeholder, value, maxLength, required: true, autocomplete: "off" });
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "inline-form" },
+    input,
+    el("button", { type: "submit", className: "button primary small" }, button),
+  );
+  const wrap = el("div", {}, form, error);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    const name = input.value.trim();
+    if (!name) return;
+    const submit = form.querySelector("button");
+    submit.disabled = true;
+    try {
+      await onSubmit(name);
+      input.value = "";
+    } catch (err) {
+      error.textContent = errorText(err, "Could not save that.");
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  wrap.input = input;
+  return wrap;
+}
+
+// --- collections ------------------------------------------------------------------------
+
+function cover(url, fallback) {
+  if (!url) return el("div", { className: "tile-cover empty" }, fallback);
+  const img = el("img", { className: "tile-cover", src: url, alt: "", loading: "lazy" });
+  img.addEventListener("error", () => img.replaceWith(el("div", { className: "tile-cover empty" }, fallback)));
+  return img;
+}
+
+export function openCollections({ openFeed }) {
+  const grid = el("div", { className: "tiles" }, loading());
+  const history = el(
+    "div",
+    { className: "row-links" },
+    el("button", { type: "button", className: "button small", onClick: () => go("history") }, "History"),
+    el("button", { type: "button", className: "button small", onClick: () => go("disliked") }, "Disliked"),
+  );
+  const create = nameForm({
+    placeholder: "New collection",
+    button: "Create",
+    onSubmit: async (name) => {
+      await api("POST", "/collections", { name });
+      toast(`Created ${name}.`);
+      await load();
+    },
+  });
+  const body = el("div", { className: "library" }, grid, create, el("h3", {}, "History"), history);
+  const overlay = openOverlay({ title: "Collections", body });
+
+  function go(filter) {
+    overlay.close();
+    openFeed(filter);
+  }
+
+  async function load() {
+    try {
+      const list = await api("GET", "/collections");
+      grid.replaceChildren(...list.map(tile));
+    } catch (err) {
+      grid.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your collections.")));
+    }
+  }
+
+  function tile(c) {
+    const open = el(
+      "button",
+      { type: "button", className: "tile-open", onClick: () => go(`collection:${c.id}`) },
+      cover(c.cover_url, c.kind === "liked" ? "♥" : c.kind === "favourites" ? "★" : "□"),
+      el("span", { className: "tile-name" }, c.name),
+      el("span", { className: "muted small" }, plural(c.count, "video")),
+    );
+    const node = el("div", { className: "tile" }, open);
+    if (c.editable) {
+      node.append(
+        el(
+          "button",
+          { type: "button", className: "tile-edit", "aria-label": `Edit ${c.name}`, onClick: () => edit(c, node) },
+          "⋯",
+        ),
+      );
+    }
+    return node;
+  }
+
+  function edit(c, node) {
+    const rename = nameForm({
+      placeholder: "Name",
+      button: "Rename",
+      value: c.name,
+      onSubmit: async (name) => {
+        await api("PATCH", `/collections/${c.id}`, { name });
+        await load();
+      },
+    });
+    const remove = el(
+      "button",
+      {
+        type: "button",
+        className: "button small danger",
+        onClick: async () => {
+          if (!confirmTwice(remove, `Delete ${c.name}?`)) return;
+          try {
+            await api("DELETE", `/collections/${c.id}`);
+            toast(`Deleted ${c.name}.`);
+            await load();
+          } catch (err) {
+            toast(errorText(err, "Could not delete it."));
+          }
+        },
+      },
+      "Delete",
+    );
+    node.replaceChildren(el("div", { className: "tile-editor" }, rename, remove));
+    rename.input.focus();
+  }
+
+  load();
+  return overlay;
+}
+
+/** First click arms the button (shows the question), the second within 4s confirms. */
+function confirmTwice(button, question) {
+  if (button.dataset.armed === "1") return true;
+  const label = button.textContent;
+  button.dataset.armed = "1";
+  button.textContent = question;
+  setTimeout(() => {
+    button.dataset.armed = "";
+    button.textContent = label;
+  }, 4000);
+  return false;
+}
+
+export function openAddToCollection(item) {
+  const list = el("div", { className: "checks" }, loading());
+  const create = nameForm({
+    placeholder: "New collection",
+    button: "Create",
+    onSubmit: async (name) => {
+      const made = await api("POST", "/collections", { name });
+      await api("PUT", `/collections/${made.id}/items/${item.id}`);
+      toast(`Saved to ${made.name}.`);
+      await load();
+    },
+  });
+  const body = el(
+    "div",
+    { className: "library" },
+    el("p", { className: "muted small" }, item.title || "Untitled"),
+    list,
+    create,
+  );
+  openOverlay({ title: "Save to collection", body });
+
+  async function load() {
+    try {
+      const collections = await api("GET", `/collections?video_id=${item.id}`);
+      list.replaceChildren(...collections.map(row));
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your collections.")));
+    }
+  }
+
+  function row(c) {
+    const box = el("input", { type: "checkbox", checked: Boolean(c.contains), disabled: !c.can_add });
+    box.addEventListener("change", async () => {
+      const on = box.checked;
+      box.disabled = true;
+      try {
+        await api(on ? "PUT" : "DELETE", `/collections/${c.id}/items/${item.id}`);
+        toast(on ? `Saved to ${c.name}.` : `Removed from ${c.name}.`);
+      } catch (err) {
+        box.checked = !on;
+        toast(errorText(err, "Could not change that."));
+      } finally {
+        box.disabled = false;
+      }
+    });
+    return el(
+      "label",
+      { className: "check" },
+      box,
+      el("span", {}, c.name),
+      el("span", { className: "muted small" }, c.can_add ? plural(c.count, "video") : "Like a video to add it"),
+    );
+  }
+
+  load();
+}
+
+// --- moods ------------------------------------------------------------------------------
+
+const DEFAULT_ICON = "\u{1F37D}️";
+
+function ruleLabel(rule) {
+  return rule.entity_type === "tag" ? `#${rule.name}` : rule.name;
+}
+
+export function openMoods({ openFeed }) {
+  const list = el("div", { className: "mood-list" }, loading());
+  const body = el(
+    "div",
+    { className: "library" },
+    el("p", { className: "muted small" }, "A mood gathers videos by creator and tag."),
+    list,
+    el("button", { type: "button", className: "button primary", onClick: () => openMoodEditor(null, reopen) }, "New mood"),
+  );
+  const overlay = openOverlay({ title: "Moods", body });
+
+  function reopen() {
+    openMoods({ openFeed });
+  }
+
+  (async () => {
+    try {
+      const moods = await api("GET", "/moods");
+      if (!moods.length) {
+        list.replaceChildren(el("p", { className: "muted" }, "No moods yet. Make one, e.g. Comfort food with #curry and #pie."));
+        return;
+      }
+      list.replaceChildren(
+        ...moods.map((mood) =>
+          el(
+            "div",
+            { className: "mood" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "mood-open",
+                onClick: () => {
+                  overlay.close();
+                  openFeed(`mood:${mood.id}`);
+                },
+              },
+              el("span", { className: "mood-icon" }, mood.icon || DEFAULT_ICON),
+              el(
+                "span",
+                { className: "mood-text" },
+                el("span", { className: "mood-name" }, mood.name),
+                el(
+                  "span",
+                  { className: "muted small" },
+                  mood.rules.length ? mood.rules.map(ruleLabel).join(", ") : "No creators or tags yet",
+                ),
+              ),
+            ),
+            el(
+              "button",
+              { type: "button", className: "button small", onClick: () => openMoodEditor(mood, reopen) },
+              "Edit",
+            ),
+          ),
+        ),
+      );
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your moods.")));
+    }
+  })();
+}
+
+function openMoodEditor(mood, done) {
+  const rules = new Map((mood?.rules || []).map((r) => [`${r.entity_type}:${r.entity_id}`, r]));
+  const name = el("input", { value: mood?.name || "", maxLength: 60, required: true, placeholder: "Comfort food" });
+  const icon = el("input", { value: mood?.icon || "", maxLength: 16, placeholder: DEFAULT_ICON, className: "icon-input" });
+  const chosen = el("div", { className: "chips" });
+  const search = el("input", { type: "search", placeholder: "Find a tag or creator", autocomplete: "off" });
+  const results = el("div", { className: "chips results" });
+  const error = el("p", { className: "error", role: "alert" });
+
+  function renderChosen() {
+    if (!rules.size) {
+      chosen.replaceChildren(el("span", { className: "muted small" }, "Add tags and creators below."));
+      return;
+    }
+    chosen.replaceChildren(
+      ...[...rules.values()].map((rule) =>
+        el(
+          "button",
+          {
+            type: "button",
+            className: `chip chip-${rule.entity_type} chip-remove`,
+            "aria-label": `Remove ${ruleLabel(rule)}`,
+            onClick: () => {
+              rules.delete(`${rule.entity_type}:${rule.entity_id}`);
+              renderChosen();
+              find();
+            },
+          },
+          `${ruleLabel(rule)} ×`,
+        ),
+      ),
+    );
+  }
+
+  let timer = null;
+  let seq = 0;
+  async function find() {
+    const q = search.value.trim();
+    const mine = ++seq;
+    try {
+      const [tags, creators] = await Promise.all([
+        api("GET", `/tags?limit=15&q=${encodeURIComponent(q)}`),
+        api("GET", `/creators?limit=8&q=${encodeURIComponent(q)}`),
+      ]);
+      if (mine !== seq) return;
+      const found = [...creators, ...tags].filter((e) => !rules.has(`${e.entity_type}:${e.id}`));
+      results.replaceChildren(
+        ...(found.length ? found : []).map((e) =>
+          el(
+            "button",
+            {
+              type: "button",
+              className: `chip chip-${e.entity_type}`,
+              onClick: () => {
+                rules.set(`${e.entity_type}:${e.id}`, { entity_type: e.entity_type, entity_id: e.id, name: e.name });
+                renderChosen();
+                find();
+              },
+            },
+            `${e.entity_type === "tag" ? "#" : "@"}${e.entity_type === "tag" ? e.name : e.handle || e.name}`,
+            el("span", { className: "chip-count" }, formatCount(e.video_count)),
+          ),
+        ),
+      );
+      if (!found.length) results.append(el("span", { className: "muted small" }, q ? "Nothing matches." : "Nothing to add."));
+    } catch {
+      results.replaceChildren(el("span", { className: "error" }, "Search failed."));
+    }
+  }
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(find, 200);
+  });
+
+  const save = el("button", { type: "submit", className: "button primary" }, mood ? "Save" : "Create mood");
+  const form = el(
+    "form",
+    { className: "form mood-editor" },
+    el("div", { className: "form-row" }, el("label", { className: "grow" }, "Name", name), el("label", {}, "Icon", icon)),
+    el("h3", {}, "In this mood"),
+    chosen,
+    el("label", {}, "Add", search),
+    results,
+    save,
+    error,
+  );
+  if (mood) {
+    const remove = el(
+      "button",
+      {
+        type: "button",
+        className: "button danger",
+        onClick: async () => {
+          if (!confirmTwice(remove, `Delete ${mood.name}?`)) return;
+          try {
+            await api("DELETE", `/moods/${mood.id}`);
+            toast(`Deleted ${mood.name}.`);
+            done();
+          } catch (err) {
+            error.textContent = errorText(err, "Could not delete it.");
+          }
+        },
+      },
+      "Delete mood",
+    );
+    form.append(remove);
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    const body = {
+      name: name.value.trim(),
+      icon: icon.value.trim(),
+      rules: [...rules.values()].map((r) => ({ entity_type: r.entity_type, entity_id: r.entity_id })),
+    };
+    save.disabled = true;
+    try {
+      if (mood) await api("PATCH", `/moods/${mood.id}`, body);
+      else await api("POST", "/moods", body);
+      toast(mood ? "Saved." : `Created ${body.name}.`);
+      done();
+    } catch (err) {
+      error.textContent = errorText(err, "Could not save the mood.");
+    } finally {
+      save.disabled = false;
+    }
+  });
+
+  openOverlay({ title: mood ? `Edit ${mood.name}` : "New mood", body: form });
+  renderChosen();
+  find();
+}
+
+// --- taste ------------------------------------------------------------------------------
+
+export function openTaste({ openFeed }) {
+  const creators = el("div", { className: "taste-list" }, loading());
+  const tags = el("div", { className: "taste-list" }, loading());
+  const hidden = el("div", { className: "taste-list" });
+  const hiddenHead = el("h3", {}, "Hidden");
+  const body = el(
+    "div",
+    { className: "library" },
+    el("p", { className: "muted small" }, "Likes raise a creator and every tag; dislikes only count against the creator. Hide one to keep it out of your feed and moods."),
+    el("h3", {}, "Creators"),
+    creators,
+    el("h3", {}, "Tags"),
+    tags,
+    hiddenHead,
+    hidden,
+  );
+  const overlay = openOverlay({ title: "Taste", body });
+
+  function go(filter) {
+    overlay.close();
+    openFeed(filter);
+  }
+
+  async function setHidden(type, id, hide) {
+    try {
+      await api(hide ? "PUT" : "DELETE", `/hidden/${type}/${id}`);
+      toast(hide ? "Hidden from your feed." : "Showing again.");
+      load();
+    } catch (err) {
+      toast(errorText(err, "Could not change that."));
+    }
+  }
+
+  function row(type, s) {
+    const label = type === "tag" ? `#${s.name}` : s.name;
+    const counts = type === "tag" ? plural(s.likes, "like") : `${plural(s.likes, "like")}, ${plural(s.dislikes, "dislike")}`;
+    const bar = el("span", { className: "score-bar" }, el("span", { className: "score-fill" }));
+    bar.firstChild.style.width = `${Math.round(s.score * 100)}%`;
+    return el(
+      "div",
+      { className: `taste-row${s.hidden ? " is-hidden" : ""}` },
+      el(
+        "button",
+        { type: "button", className: "taste-open", onClick: () => go(`${type}:${s.entity_id}`) },
+        el("span", { className: "taste-name" }, label),
+        el("span", { className: "muted small" }, counts),
+        bar,
+      ),
+      el(
+        "button",
+        { type: "button", className: "button small", onClick: () => setHidden(type, s.entity_id, !s.hidden) },
+        s.hidden ? "Show" : "Hide",
+      ),
+    );
+  }
+
+  async function load() {
+    try {
+      const [c, t, h] = await Promise.all([
+        api("GET", "/scores?type=creator&limit=50"),
+        api("GET", "/scores?type=tag&limit=50"),
+        api("GET", "/hidden"),
+      ]);
+      creators.replaceChildren(...(c.length ? c.map((s) => row("creator", s)) : [el("p", { className: "muted" }, "Like or dislike some videos to see your creators.")]));
+      tags.replaceChildren(...(t.length ? t.map((s) => row("tag", s)) : [el("p", { className: "muted" }, "Like some videos to see your tags.")]));
+      hiddenHead.hidden = !h.length;
+      hidden.replaceChildren(
+        ...h.map((x) =>
+          el(
+            "div",
+            { className: "taste-row is-hidden" },
+            el("span", { className: "taste-name" }, x.entity_type === "tag" ? `#${x.name}` : x.name),
+            el("button", { type: "button", className: "button small", onClick: () => setHidden(x.entity_type, x.entity_id, false) }, "Show"),
+          ),
+        ),
+      );
+    } catch (err) {
+      creators.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your taste.")));
+      tags.replaceChildren();
+    }
+  }
+
+  load();
+}

@@ -6,22 +6,42 @@ ids it already has, so videos watched in the meantime never shift the pages.
 Guests get popularity order only (their watched list lives in the browser,
 which adds recent ones to the exclusions).
 
-Filtered feeds (creator, tag, source) show watched videos too, most popular
-first, paged with an offset cursor.
+Filtered feeds show watched videos too, paged with an offset cursor:
+
+- creator, tag, source, mood: most popular first
+- collection: most recently added first
+- disliked, history: most recent first (history = watched videos)
+
+Collections, moods, disliked and history belong to a user, so guests can't open
+them. A creator or tag the user hid on the Taste screen leaves the main feed and
+moods, but not their lists or a feed they opened on purpose.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import VIDEO_READY, Creator, Tag, User, Video, video_tags
-from app.services import ranking, scoring, verdicts, visibility
+from app.models import (
+    DISLIKE,
+    VIDEO_READY,
+    CollectionItem,
+    Creator,
+    Tag,
+    User,
+    Verdict,
+    Video,
+    View,
+    video_tags,
+)
+from app.services import collections, moods, ranking, scoring, taste, verdicts, visibility
 
-FILTER_KINDS = ("creator", "tag", "source")
+ID_KINDS = ("creator", "tag", "source", "collection", "mood")
+HISTORY_KINDS = ("disliked", "history")
+PERSONAL_KINDS = ("collection", "mood", *HISTORY_KINDS)
 PAGE_SIZE = 10
 MAX_PAGE_SIZE = 50
 MAX_EXCLUDE = 500
@@ -35,21 +55,28 @@ class FeedError(ValueError):
     pass
 
 
+class FeedNotFoundError(LookupError):
+    """The filter names something this viewer doesn't have (or a guest asked for a list)."""
+
+
 @dataclass(frozen=True)
 class FeedFilter:
     kind: str
     id: int
 
     def __str__(self) -> str:
-        return f"{self.kind}:{self.id}"
+        return self.kind if self.kind in HISTORY_KINDS else f"{self.kind}:{self.id}"
 
 
 def parse_filter(raw: str | None) -> FeedFilter | None:
-    """'creator:12', 'tag:3' or 'source:1'. Empty means the main feed."""
+    """'creator:12', 'tag:3', 'source:1', 'collection:4', 'mood:2', 'disliked' or
+    'history'. Empty means the main feed."""
     if not raw:
         return None
+    if raw in HISTORY_KINDS:
+        return FeedFilter(raw, 0)
     kind, _, value = raw.partition(":")
-    if kind not in FILTER_KINDS or not value.isdigit():
+    if kind not in ID_KINDS or not value.isdigit() or len(value) > 9:
         raise FeedError(f"Unknown filter {raw!r}.")
     return FeedFilter(kind, int(value))
 
@@ -106,11 +133,14 @@ def main_feed(
         rows = list(db.scalars(query.order_by(*_POPULAR_FIRST).limit(limit + 1)))
         return rows[:limit], MORE if len(rows) > limit else None
 
-    query = query.where(Video.id.not_in(verdicts.watched_video_ids(user.id, settings)))
+    query = query.where(
+        Video.id.not_in(verdicts.watched_video_ids(user.id, settings)),
+        taste.not_hidden_by(user.id),
+    )
     candidates = list(db.scalars(query.order_by(*_POPULAR_FIRST).limit(CANDIDATES)))
     if not candidates:
         return [], None
-    taste = scoring.load_taste(db, user.id)
+    likes = scoring.load_taste(db, user.id)
     tag_ids: dict[int, list[int]] = {v.id: [] for v in candidates}
     for video_id, tag_id in db.execute(
         select(video_tags.c.video_id, video_tags.c.tag_id).where(video_tags.c.video_id.in_(tag_ids))
@@ -118,7 +148,7 @@ def main_feed(
         tag_ids[video_id].append(tag_id)
 
     def score(video: Video) -> float:
-        pref = taste.video_preference(video.creator_id, tag_ids[video.id])
+        pref = likes.video_preference(video.creator_id, tag_ids[video.id])
         return ranking.rank(video.popularity, pref, settings.preference_weight)
 
     ranked = sorted(candidates, key=lambda v: (-score(v), v.id))
@@ -128,21 +158,61 @@ def main_feed(
 
 def filtered_feed(
     db: Session,
+    user: User | None,
     rule: visibility.Rule,
     flt: FeedFilter,
+    settings: Settings,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
 ) -> tuple[list[Video], str | None]:
     offset = decode_cursor(cursor)
     limit = max(1, min(limit, MAX_PAGE_SIZE))
+    if flt.kind in PERSONAL_KINDS and user is None:
+        raise FeedNotFoundError
     query = visible_videos(rule)
+    order = _POPULAR_FIRST
     if flt.kind == "creator":
         query = query.where(Video.creator_id == flt.id)
     elif flt.kind == "tag":
         query = query.where(Video.tags.any(Tag.id == flt.id))
-    else:
+    elif flt.kind == "source":
         query = query.where(Video.source_id == flt.id)
-    rows = list(db.scalars(query.order_by(*_POPULAR_FIRST).offset(offset).limit(limit + 1)))
+    elif flt.kind == "collection":
+        assert user is not None
+        try:
+            collection = collections.get_owned(db, user.id, flt.id)
+        except collections.CollectionNotFoundError:
+            raise FeedNotFoundError from None
+        query = query.join(CollectionItem, CollectionItem.video_id == Video.id).where(
+            CollectionItem.collection_id == collection.id
+        )
+        order = (CollectionItem.added_at.desc(), Video.id.desc())
+    elif flt.kind == "mood":
+        assert user is not None
+        try:
+            mood = moods.get_owned(db, user.id, flt.id)
+        except moods.MoodNotFoundError:
+            raise FeedNotFoundError from None
+        query = query.where(moods.clause(mood), taste.not_hidden_by(user.id))
+    elif flt.kind == "disliked":
+        assert user is not None
+        query = query.join(Verdict, Verdict.video_id == Video.id).where(
+            Verdict.user_id == user.id, Verdict.value == DISLIKE
+        )
+        order = (Verdict.updated_at.desc(), Video.id.desc())
+    else:  # history
+        assert user is not None
+        query = (
+            query.where(Video.id.in_(verdicts.watched_video_ids(user.id, settings)))
+            .outerjoin(View, (View.video_id == Video.id) & (View.user_id == user.id))
+            .outerjoin(Verdict, (Verdict.video_id == Video.id) & (Verdict.user_id == user.id))
+        )
+        seen = func.max(
+            func.coalesce(View.last_viewed_at, Verdict.updated_at),
+            func.coalesce(Verdict.updated_at, View.last_viewed_at),
+        )
+        order = (seen.desc(), Video.id.desc())
+    rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit + 1)))
     next_cursor = str(offset + limit) if len(rows) > limit else None
     return rows[:limit], next_cursor
 

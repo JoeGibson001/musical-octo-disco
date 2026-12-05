@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db import utcnow
 from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
 from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, VideoIn
+from app.services import ranking
 from app.services.sources import ensure_source
 
 TAG_MAX_LENGTH = 100
@@ -151,6 +152,7 @@ def register_video(db: Session, data: VideoIn) -> tuple[Video, bool]:
     if data.metrics is not None:
         apply_metrics(db, video, data.metrics)
     db.commit()
+    ranking.recompute_popularity(db, [video.source_id])
     return video, created
 
 
@@ -158,6 +160,7 @@ def update_metrics(db: Session, items: list[MetricsItemIn]) -> tuple[int, list[s
     """Bulk metrics refresh. Returns (updated count, 'platform:id' keys not found)."""
     updated = 0
     missing: list[str] = []
+    sources: set[int] = set()
     for item in items:
         video = db.scalar(
             select(Video).where(
@@ -169,5 +172,7 @@ def update_metrics(db: Session, items: list[MetricsItemIn]) -> tuple[int, list[s
             continue
         if apply_metrics(db, video, item):
             updated += 1
+            sources.add(video.source_id)
     db.commit()
+    ranking.recompute_popularity(db, sources)
     return updated, missing

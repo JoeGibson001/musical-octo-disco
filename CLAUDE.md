@@ -345,7 +345,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [x] **Phase 1: Foundation** (v0.1.0): (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
 - [x] **Phase 2: Importer** (v0.1.2): sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
 - [ ] **Phase 3: Player** (code complete in v0.1.3; waiting on Joe's real-phone test before ticking): PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
-- [ ] **Phase 4: Verdicts and feed**: swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
+- [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [ ] **Phase 5: Library**: collections, moods with rules, filtered views, Taste screen.
 - [ ] **Phase 6: Watches**: creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
 - [ ] **Phase 7: Admin**: media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.

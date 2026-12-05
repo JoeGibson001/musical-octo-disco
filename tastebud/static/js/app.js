@@ -26,7 +26,25 @@ const prefs = {
 
 // --- state -----------------------------------------------------------------------
 
-const state = { user: null, version: "", filter: null, filterTitle: null };
+const state = { user: null, version: "", filter: null, filterTitle: null, lastVerdict: null };
+
+// Guests' watched videos live on this device only.
+const GUEST_WATCHED_KEY = "tastebud.watched";
+const guestWatched = {
+  list() {
+    try {
+      const list = JSON.parse(localStorage.getItem(GUEST_WATCHED_KEY) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  },
+  add(id) {
+    const list = this.list().filter((x) => x !== id);
+    list.push(id);
+    localStorage.setItem(GUEST_WATCHED_KEY, JSON.stringify(list.slice(-2000)));
+  },
+};
 
 const isAdmin = () => state.user?.role === "admin";
 
@@ -34,7 +52,33 @@ const isAdmin = () => state.user?.role === "admin";
 
 const player = new Player($("feed"), {
   prefs,
-  controls: [{ icon: "info", label: "Info", onClick: (item) => openInfo(item) }],
+  watchedSeconds: 3,
+  canSwipe: () => Boolean(state.user),
+  extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
+  onVerdict: (item, value, index) => sendVerdict(item, value, index),
+  controls: [
+    {
+      icon: "nope",
+      label: "Dislike",
+      visible: () => Boolean(state.user),
+      active: () => player.current?.verdict === "dislike",
+      onClick: () => player.judge("dislike"),
+    },
+    { icon: "info", label: "Info", onClick: (item) => openInfo(item) },
+    {
+      icon: "undo",
+      label: "Undo last verdict",
+      visible: () => Boolean(state.user && state.lastVerdict),
+      onClick: () => undoVerdict(),
+    },
+    {
+      icon: "heart",
+      label: "Like",
+      visible: () => Boolean(state.user),
+      active: () => player.current?.verdict === "like",
+      onClick: () => player.judge("like"),
+    },
+  ],
   onPage: (data) => {
     if (data.filter) setFilterChip(data.title || "Filtered");
   },
@@ -61,7 +105,54 @@ const player = new Player($("feed"), {
 
 player.on((type, detail) => {
   if (type === "muted") renderMute(detail);
+  if (type === "watched") {
+    if (state.user) postView(detail.item, detail.seconds, false);
+    else guestWatched.add(detail.item.id);
+  }
+  if (type === "left" && state.user && detail.seconds >= 1) {
+    postView(detail.item, detail.seconds, detail.completed);
+  }
 });
+
+function postView(item, seconds, completed) {
+  api("POST", `/videos/${item.id}/view`, {
+    watched_s: Math.round(seconds * 10) / 10,
+    completed: Boolean(completed),
+  }).catch(() => {});
+}
+
+// --- verdicts --------------------------------------------------------------------
+
+async function sendVerdict(item, value, index) {
+  const before = item.verdict ?? null;
+  item.verdict = value;
+  try {
+    const result = await api("PUT", `/videos/${item.id}/verdict`, { value });
+    state.lastVerdict = { item, index, previous: result.previous };
+  } catch (err) {
+    item.verdict = before;
+    toast(err instanceof ApiError ? err.message : "Could not save that.");
+  }
+}
+
+async function undoVerdict() {
+  const last = state.lastVerdict;
+  if (!last) return;
+  state.lastVerdict = null;
+  try {
+    if (last.previous) {
+      await api("PUT", `/videos/${last.item.id}/verdict`, { value: last.previous });
+    } else {
+      await api("DELETE", `/videos/${last.item.id}/verdict`);
+    }
+    last.item.verdict = last.previous;
+    player.goTo(last.index);
+    toast("Undone.");
+  } catch (err) {
+    state.lastVerdict = last;
+    toast(err instanceof ApiError ? err.message : "Could not undo.");
+  }
+}
 
 function renderMute(muted) {
   const button = $("mute");
@@ -330,6 +421,9 @@ document.addEventListener("keydown", (event) => {
     " ": () => player.togglePlay(),
     m: () => $("mute").click(),
     i: () => player.current && openInfo(player.current),
+    ArrowRight: () => state.user && player.judge("like"),
+    ArrowLeft: () => state.user && player.judge("dislike"),
+    u: () => undoVerdict(),
   };
   const action = actions[event.key];
   if (action) {
@@ -341,8 +435,10 @@ document.addEventListener("keydown", (event) => {
 // --- start -----------------------------------------------------------------------------
 
 function setMe(me) {
+  if (state.user?.id !== me.user?.id) state.lastVerdict = null;
   state.user = me.user;
   state.version = me.version;
+  if (me.watched_seconds) player.options.watchedSeconds = me.watched_seconds;
   document.body.classList.toggle("guest", !me.user);
 }
 

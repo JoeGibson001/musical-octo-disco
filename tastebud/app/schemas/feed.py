@@ -51,9 +51,11 @@ class VideoOut(BaseModel):
     metrics: MetricsOut
     video_url: str
     thumb_url: str | None
+    # The viewer's own verdict (null for guests or no verdict).
+    verdict: Literal["like", "dislike"] | None = None
 
     @classmethod
-    def from_video(cls, video: Video) -> VideoOut:
+    def from_video(cls, video: Video, verdict: str | None = None) -> VideoOut:
         creator = video.creator
         return cls(
             id=video.id,
@@ -83,6 +85,7 @@ class VideoOut(BaseModel):
             ),
             video_url=f"/media/videos/{video.id}",
             thumb_url=f"/media/thumbs/{video.id}" if video.thumb_path else None,
+            verdict=verdict,  # type: ignore[arg-type]
         )
 
 
@@ -118,3 +121,36 @@ class VisibilityOut(BaseModel):
             mode=rule.mode,  # type: ignore[arg-type]
             source_ids=sorted(rule.source_ids),
         )
+
+
+VerdictValue = Literal["like", "dislike"]
+
+
+class VerdictIn(BaseModel):
+    value: VerdictValue
+
+
+class VerdictOut(BaseModel):
+    video_id: int
+    verdict: VerdictValue | None
+    # What it was before this change, so the client can undo it.
+    previous: VerdictValue | None
+
+
+class ViewIn(BaseModel):
+    watched_s: float = Field(ge=0, le=86400)
+    completed: bool = False
+
+
+class ViewOut(BaseModel):
+    video_id: int
+    watched: bool
+
+
+class ScoreOut(BaseModel):
+    entity_type: Literal["creator", "tag"]
+    entity_id: int
+    name: str
+    likes: int
+    dislikes: int
+    score: float

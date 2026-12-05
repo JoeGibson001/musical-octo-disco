@@ -27,7 +27,7 @@ from tests.conftest import (
 def test_guest_me_is_null(client: TestClient) -> None:
     response = client.get("/api/v1/auth/me")
     assert response.status_code == 200
-    assert response.json() == {"user": None, "version": "0.0.0-test"}
+    assert response.json() == {"user": None, "version": "0.0.0-test", "watched_seconds": 3.0}
 
 
 def test_login_sets_cookies_and_me(client: TestClient) -> None:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import select
 
 from app.deps import (
     DbDep,
@@ -12,10 +15,18 @@ from app.deps import (
     client_ip,
     csrf_protect,
 )
-from app.models import Creator, Source, Tag
-from app.schemas.feed import FeedOut, VideoOut
+from app.models import ENTITY_CREATOR, Creator, Score, Source, Tag, User, Video
+from app.schemas.feed import (
+    FeedOut,
+    ScoreOut,
+    VerdictIn,
+    VerdictOut,
+    VideoOut,
+    ViewIn,
+    ViewOut,
+)
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, feed, users, visibility
+from app.services import auth, feed, users, verdicts, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -27,7 +38,7 @@ def me(request: Request, response: Response, viewer: ViewerDep, settings: Settin
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         auth.set_session_cookies(response, token, viewer.session.csrf_token, settings)
     user = UserOut.model_validate(viewer.user) if viewer.user else None
-    return MeOut(user=user, version=settings.version)
+    return MeOut(user=user, version=settings.version, watched_seconds=settings.watched_seconds)
 
 
 @router.post("/auth/login", response_model=MeOut, tags=["auth"])
@@ -66,7 +77,11 @@ def login(
         user_agent=request.headers.get("User-Agent"),
     )
     auth.set_session_cookies(response, token, session.csrf_token, settings)
-    return MeOut(user=UserOut.model_validate(user), version=settings.version)
+    return MeOut(
+        user=UserOut.model_validate(user),
+        version=settings.version,
+        watched_seconds=settings.watched_seconds,
+    )
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT, tags=["auth"])
@@ -104,18 +119,28 @@ _FILTER_MODELS = {"creator": Creator, "tag": Tag, "source": Source}
 def get_feed(
     viewer: ViewerDep,
     db: DbDep,
+    settings: SettingsDep,
     filter: str | None = None,
     cursor: str | None = None,
+    exclude: str | None = None,
     limit: int = feed.PAGE_SIZE,
 ) -> FeedOut:
-    """A page of the feed. Pass next_cursor back to get the following page.
+    """A page of the feed.
 
-    filter: 'creator:<id>', 'tag:<id>' or 'source:<id>'.
+    Main feed (no filter): unwatched videos, ranked. For the next page, call again
+    with exclude = the ids you already have (comma separated).
+    Filtered feeds (filter = 'creator:<id>', 'tag:<id>' or 'source:<id>') include
+    watched videos; pass next_cursor back for the next page.
     """
     try:
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
-        videos, next_cursor = feed.feed_page(db, rule, flt, cursor, limit)
+        if flt is None:
+            videos, next_cursor = feed.main_feed(
+                db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit
+            )
+        else:
+            videos, next_cursor = feed.filtered_feed(db, rule, flt, cursor, limit)
     except feed.FeedError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     title = None
@@ -124,17 +149,75 @@ def get_feed(
         title = getattr(entity, "name", None)
         if flt.kind == "tag" and title:
             title = f"#{title}"
+    mine = verdicts.verdicts_for(db, viewer.user.id, [v.id for v in videos]) if viewer.user else {}
     return FeedOut(
-        items=[VideoOut.from_video(v) for v in videos],
+        items=[VideoOut.from_video(v, mine.get(v.id)) for v in videos],
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
     )
 
 
-@router.get("/videos/{video_id}", response_model=VideoOut, tags=["feed"])
-def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
-    video = feed.viewable_video(db, viewer.user, video_id)
+def _video_or_404(db: DbDep, user: User | None, video_id: int) -> Video:
+    video = feed.viewable_video(db, user, video_id)
     if video is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Video not found.")
-    return VideoOut.from_video(video)
+    return video
+
+
+@router.get("/videos/{video_id}", response_model=VideoOut, tags=["feed"])
+def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
+    video = _video_or_404(db, viewer.user, video_id)
+    mine = verdicts.get_verdict(db, viewer.user.id, video.id) if viewer.user else None
+    return VideoOut.from_video(video, mine.value if mine else None)
+
+
+@router.put("/videos/{video_id}/verdict", response_model=VerdictOut, tags=["verdicts"])
+def put_verdict(video_id: int, body: VerdictIn, user: UserDep, db: DbDep) -> VerdictOut:
+    """Like or dislike. Liking adds the video to your Liked collection."""
+    video = _video_or_404(db, user, video_id)
+    previous = verdicts.set_verdict(db, user, video, body.value)
+    return VerdictOut(video_id=video.id, verdict=body.value, previous=previous)  # type: ignore[arg-type]
+
+
+@router.delete("/videos/{video_id}/verdict", response_model=VerdictOut, tags=["verdicts"])
+def delete_verdict(video_id: int, user: UserDep, db: DbDep) -> VerdictOut:
+    video = _video_or_404(db, user, video_id)
+    previous = verdicts.clear_verdict(db, user, video)
+    return VerdictOut(video_id=video.id, verdict=None, previous=previous)  # type: ignore[arg-type]
+
+
+@router.post("/videos/{video_id}/view", response_model=ViewOut, tags=["verdicts"])
+def post_view(
+    video_id: int, body: ViewIn, user: UserDep, db: DbDep, settings: SettingsDep
+) -> ViewOut:
+    """Record how long you watched. After WATCHED_SECONDS it leaves your main feed."""
+    video = _video_or_404(db, user, video_id)
+    watched = verdicts.record_view(db, user, video, body.watched_s, body.completed, settings)
+    return ViewOut(video_id=video.id, watched=watched)
+
+
+@router.get("/scores", response_model=list[ScoreOut], tags=["taste"])
+def get_scores(
+    user: UserDep, db: DbDep, type: Literal["creator", "tag"] = "creator", limit: int = 100
+) -> list[ScoreOut]:
+    """Your taste scores, best first."""
+    model = Creator if type == ENTITY_CREATOR else Tag
+    rows = db.execute(
+        select(Score, model.name)
+        .join(model, model.id == Score.entity_id)
+        .where(Score.user_id == user.id, Score.entity_type == type)
+        .order_by(Score.score.desc(), (Score.likes + Score.dislikes).desc())
+        .limit(max(1, min(limit, 500)))
+    )
+    return [
+        ScoreOut(
+            entity_type=type,
+            entity_id=score.entity_id,
+            name=name,
+            likes=score.likes,
+            dislikes=score.dislikes,
+            score=round(score.score, 4),
+        )
+        for score, name in rows
+    ]

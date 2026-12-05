@@ -2,6 +2,18 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.4 - 5 Dec 2026
+
+Phase 4: Verdicts and feed (code complete; still needs a test on a real phone).
+
+- Swipe right to like, left to dislike: the video follows the finger and tilts, a LIKE or NOPE stamp fades in, and releasing past the threshold (or flicking) commits the verdict and moves on. Releasing early snaps back. The gesture axis is locked in the first few pixels so swiping never fights scrolling. Guests can scroll but not swipe.
+- Tap controls: dislike, info, undo and like. Keyboard on desktop: arrows, u (undo), i (info), m (mute), space.
+- Verdict API (`PUT`/`DELETE /api/v1/videos/{id}/verdict`) with undo, plus view tracking (`POST /api/v1/videos/{id}/view`).
+- Each user gets built-in Liked and Favourites collections; likes go into Liked automatically and leave it when the like is removed.
+- Scoring: a like counts for the creator and every tag, a dislike only against the creator; changing a verdict reverses the old effect. `GET /api/v1/scores`.
+- Popularity per source from view count, views per day (2 day floor) and engagement, as percentiles; missing metrics get the source median. Recomputed on import, on metric refreshes and hourly.
+- Main feed shows unwatched videos only (a verdict, or 3 seconds of play), ranked by popularity with a 20% lean towards your taste. Guests get popularity order and keep their watched list in the browser.
+- Source visibility per guest and user (all, all except, only), applied to the feed, video pages and media files. Admin > Guest access sets which sources guests see.
 ## 0.1.3 - 5 Dec 2026
 
 Phase 3: Player (code complete; still needs a test on a real phone).

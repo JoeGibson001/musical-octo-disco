@@ -21,6 +21,10 @@ const CAPTION_MS = 4000;
 const CONTROLS_MS = 3500;
 const TAP_SLOP_PX = 10;
 const TAP_MAX_MS = 400;
+const AXIS_LOCK_PX = 8; // decide swipe vs scroll after this much movement
+const SWIPE_COMMIT = 0.28; // share of the width that commits a verdict
+const SWIPE_VELOCITY = 0.6; // px per ms: a quick flick also commits
+const FLY_OUT_MS = 260;
 
 export class Player {
   /**
@@ -44,6 +48,7 @@ export class Player {
     this.unlocked = false; // becomes true on the first tap
     this.userPaused = false;
     this.listeners = new Set();
+    this.resetProgress();
 
     this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
       root,
@@ -102,8 +107,15 @@ export class Player {
     if (!first && !this.nextCursor) return null;
     const generation = this.generation;
     const params = new URLSearchParams();
-    if (this.filter) params.set("filter", this.filter);
-    if (this.nextCursor) params.set("cursor", this.nextCursor);
+    if (this.filter) {
+      params.set("filter", this.filter);
+      if (this.nextCursor) params.set("cursor", this.nextCursor);
+    } else {
+      // Main feed pages by exclusion: the ids we already have (plus, for
+      // guests, what they've watched recently on this device).
+      const exclude = [...this.items.map((i) => i.id), ...(this.options.extraExclude?.() || [])];
+      if (exclude.length) params.set("exclude", exclude.slice(-450).join(","));
+    }
     const query = params.toString();
     this.loading = api("GET", `/feed${query ? `?${query}` : ""}`)
       .then((data) => {
@@ -184,6 +196,7 @@ export class Player {
     });
     video.addEventListener("playing", () => slide.classList.remove("failed", "waiting"));
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
+    video.addEventListener("timeupdate", () => this.trackProgress(index, video));
 
     const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : "";
     const caption = el(
@@ -200,8 +213,33 @@ export class Player {
       el("div", { className: "slide-spinner spinner", "aria-hidden": "true" }),
       failed,
       caption,
+      el("div", { className: "stamp stamp-like", "aria-hidden": "true" }, "LIKE"),
+      el("div", { className: "stamp stamp-nope", "aria-hidden": "true" }, "NOPE"),
     );
     return slide;
+  }
+
+  // --- watch time ------------------------------------------------------------
+
+  /** Adds up real play time for the active video (loops and seeks included). */
+  trackProgress(index, video) {
+    if (index !== this.active) return;
+    const now = video.currentTime;
+    const p = this.progress;
+    if (p.last !== null) {
+      const delta = now - p.last;
+      if (delta > 0 && delta < 1.5) p.seconds += delta;
+      else if (delta < 0 && p.last > (video.duration || 0) - 1.5) p.completed = true;
+    }
+    p.last = now;
+    if (!p.reported && p.seconds >= this.options.watchedSeconds) {
+      p.reported = true;
+      this.emit("watched", { item: this.items[index], seconds: p.seconds });
+    }
+  }
+
+  resetProgress() {
+    this.progress = { seconds: 0, last: null, completed: false, reported: false };
   }
 
   load(slide, preload) {
@@ -250,7 +288,9 @@ export class Player {
       const old = previous.querySelector("video");
       old.pause();
       previous.classList.remove("active");
+      this.emit("left", { item: this.items[this.active], ...this.progress });
     }
+    this.resetProgress();
     this.active = index;
     this.userPaused = false;
     this.pauseBadge.classList.remove("show");
@@ -320,12 +360,23 @@ export class Player {
   }
 
   next() {
-    const target = this.slides[this.active + 1] || (this.statusSlide.isConnected ? this.statusSlide : null);
-    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+    this.scrollToSlide(this.slides[this.active + 1] || (this.statusSlide.isConnected ? this.statusSlide : null));
   }
 
   previous() {
-    this.slides[this.active - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    this.scrollToSlide(this.slides[this.active - 1]);
+  }
+
+  /** Smooth scroll, with a jump if the browser didn't animate (e.g. a background tab). */
+  scrollToSlide(target) {
+    if (!target) return;
+    const before = this.root.scrollTop;
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+    setTimeout(() => {
+      if (Math.abs(this.root.scrollTop - before) < 2 && Math.abs(target.offsetTop - before) >= 2) {
+        this.root.scrollTop = target.offsetTop;
+      }
+    }, 700);
   }
 
   // --- caption and tap controls -----------------------------------------------
@@ -364,6 +415,7 @@ export class Player {
   showControls() {
     for (const control of this.options.controls || []) {
       if (control.visible) control.button.hidden = !control.visible();
+      if (control.active) control.button.classList.toggle("on", Boolean(control.active()));
     }
     this.controls.classList.add("show");
     clearTimeout(this.controlsTimer);
@@ -379,26 +431,111 @@ export class Player {
     return this.controls.classList.contains("show");
   }
 
+  // --- gestures: tap, and the like / nope swipe ---------------------------------
+  //
+  // Vertical drags are left to the browser (touch-action: pan-y), which cancels
+  // our pointer when it starts scrolling. The axis is decided in the first few
+  // pixels, so a swipe never fights a scroll.
+
   bindTaps() {
-    let down = null;
+    let g = null;
+    const width = () => this.root.clientWidth || window.innerWidth;
+
     this.root.addEventListener("pointerdown", (event) => {
-      if (!event.isPrimary) return;
-      down = { x: event.clientX, y: event.clientY, t: performance.now() };
-    });
-    this.root.addEventListener("pointercancel", () => {
-      down = null;
-    });
-    this.root.addEventListener("pointerup", (event) => {
-      if (!down || !event.isPrimary) return;
-      const moved = Math.hypot(event.clientX - down.x, event.clientY - down.y);
-      const quick = performance.now() - down.t < TAP_MAX_MS;
-      down = null;
-      if (moved > TAP_SLOP_PX || !quick) return;
+      if (!event.isPrimary || this.judging) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
       if (event.target.closest("button, a, input, select, textarea")) return;
-      this.onTap();
+      g = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now(), axis: null, dx: 0 };
     });
+
+    this.root.addEventListener("pointermove", (event) => {
+      if (!g || event.pointerId !== g.id) return;
+      const dx = event.clientX - g.x;
+      const dy = event.clientY - g.y;
+      if (g.axis === null && Math.hypot(dx, dy) > AXIS_LOCK_PX) {
+        const horizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
+        g.axis = horizontal && this.options.canSwipe?.() && this.current ? "x" : "y";
+        if (g.axis === "x") {
+          this.root.setPointerCapture(event.pointerId);
+          this.slides[this.active]?.classList.add("swiping");
+          this.hideControls();
+        }
+      }
+      if (g.axis === "x") {
+        g.dx = dx;
+        this.dragSlide(dx, width());
+      }
+    });
+
+    const finish = (event, cancelled) => {
+      if (!g || event.pointerId !== g.id) return;
+      const gesture = g;
+      g = null;
+      if (gesture.axis === "x") {
+        const elapsed = Math.max(performance.now() - gesture.t, 1);
+        const fast = Math.abs(gesture.dx) / elapsed > SWIPE_VELOCITY && Math.abs(gesture.dx) > 40;
+        const far = Math.abs(gesture.dx) > width() * SWIPE_COMMIT;
+        if (!cancelled && (far || fast)) this.judge(gesture.dx > 0 ? "like" : "dislike");
+        else this.snapBack();
+        return;
+      }
+      if (cancelled || gesture.axis === "y") return;
+      const moved = Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y);
+      if (moved <= TAP_SLOP_PX && performance.now() - gesture.t < TAP_MAX_MS) this.onTap();
+    };
+    this.root.addEventListener("pointerup", (event) => finish(event, false));
+    this.root.addEventListener("pointercancel", (event) => finish(event, true));
   }
 
+  dragSlide(dx, width) {
+    const slide = this.slides[this.active];
+    if (!slide) return;
+    const progress = Math.max(-1, Math.min(1, dx / (width * SWIPE_COMMIT)));
+    slide.style.transform = `translateX(${dx}px) rotate(${(dx / width) * 12}deg)`;
+    slide.querySelector(".stamp-like").style.opacity = String(Math.max(0, progress));
+    slide.querySelector(".stamp-nope").style.opacity = String(Math.max(0, -progress));
+  }
+
+  snapBack() {
+    const slide = this.slides[this.active];
+    if (!slide) return;
+    slide.classList.remove("swiping");
+    slide.style.transform = "";
+    for (const stamp of slide.querySelectorAll(".stamp")) stamp.style.opacity = "";
+  }
+
+  /**
+   * Commit a verdict on the current video: it flies off to the side, the
+   * verdict is sent (options.onVerdict), and the feed moves to the next video.
+   */
+  judge(value) {
+    const slide = this.slides[this.active];
+    const item = this.current;
+    if (!slide || !item || this.judging) return;
+    this.judging = true;
+    const width = this.root.clientWidth || window.innerWidth;
+    const direction = value === "like" ? 1 : -1;
+    slide.classList.remove("swiping");
+    slide.classList.add("judged");
+    slide.querySelector(`.stamp-${value === "like" ? "like" : "nope"}`).style.opacity = "1";
+    slide.style.transform = `translateX(${direction * width * 1.3}px) rotate(${direction * 18}deg)`;
+    this.options.onVerdict?.(item, value, Number(slide.dataset.index));
+    setTimeout(() => {
+      this.judging = false;
+      this.next();
+      // Put it back once it's out of view, so scrolling back up shows it normally.
+      setTimeout(() => {
+        slide.classList.remove("judged");
+        slide.style.transform = "";
+        for (const stamp of slide.querySelectorAll(".stamp")) stamp.style.opacity = "";
+      }, 700);
+    }, FLY_OUT_MS);
+  }
+
+  /** Scroll to a slide by index (used by undo). */
+  goTo(index) {
+    this.scrollToSlide(this.slides[index]);
+  }
   onTap() {
     if (!this.current) return;
     if (!this.unlocked) {

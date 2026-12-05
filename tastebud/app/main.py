@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -14,7 +16,7 @@ from app.config import Settings
 from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
 from app.routers import admin, api_v1, health, internal, media, web
-from app.services import auth, users
+from app.services import auth, ranking, users
 from app.services.importer_client import ImporterClient
 
 log = logging.getLogger(__name__)
@@ -36,6 +38,9 @@ CONTENT_SECURITY_POLICY = "; ".join(
 # FastAPI's docs page loads Swagger UI from a CDN, so it gets no CSP.
 _NO_CSP_PATHS = ("/api/docs",)
 
+# Popularity depends on age, so it's recomputed regularly as well as on change.
+POPULARITY_REFRESH_SECONDS = 3600
+
 
 def _configure_logging() -> None:
     if not logging.getLogger().handlers:
@@ -56,8 +61,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session_factory() as db:
             users.ensure_initial_admin(db, settings)
             auth.prune(db, settings)
+
+        def refresh() -> None:
+            with session_factory() as db:
+                ranking.recompute_popularity(db)
+                auth.prune(db, settings)
+
+        async def refresher() -> None:
+            while True:
+                try:
+                    await asyncio.to_thread(refresh)
+                except Exception:
+                    log.exception("Popularity refresh failed")
+                await asyncio.sleep(POPULARITY_REFRESH_SECONDS)
+
+        task = asyncio.create_task(refresher())
         log.info("Tastebud %s started", settings.version)
         yield
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
         engine.dispose()
 
     app = FastAPI(

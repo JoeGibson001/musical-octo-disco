@@ -24,6 +24,8 @@ class UserOut(BaseModel):
 class MeOut(BaseModel):
     user: UserOut | None
     version: str
+    # Play time after which a video counts as watched (the player reports it).
+    watched_seconds: float = 3.0
 
 
 class LoginIn(BaseModel):

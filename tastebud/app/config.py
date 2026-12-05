@@ -16,6 +16,11 @@ def _env_int(name: str, default: int) -> int:
     return int(raw) if raw else default
 
 
+def _env_float(name: str, default: float) -> float:
+    raw = _env(name)
+    return float(raw) if raw else default
+
+
 def _env_bool(name: str, default: bool) -> bool:
     raw = _env(name).lower()
     if not raw:
@@ -52,6 +57,10 @@ class Settings:
     login_window_minutes: int = 15
     min_password_length: int = 12
     timezone: str = "Australia/Sydney"
+    # A video counts as watched after a verdict or this many seconds of play.
+    watched_seconds: float = 3.0
+    # Feed rank = (1 - w) * popularity + w * preference.
+    preference_weight: float = 0.2
     version: str = field(default_factory=read_version)
 
     def __post_init__(self) -> None:
@@ -77,4 +86,6 @@ class Settings:
             login_window_minutes=_env_int("LOGIN_WINDOW_MINUTES", 15),
             min_password_length=_env_int("MIN_PASSWORD_LENGTH", 12),
             timezone=_env("TZ", "Australia/Sydney"),
+            watched_seconds=_env_float("WATCHED_SECONDS", 3.0),
+            preference_weight=min(max(_env_float("PREFERENCE_WEIGHT", 0.2), 0.0), 1.0),
         )

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import ROLE_ADMIN, ROLES, User, UserSession
+from app.services import collections
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,8 @@ def create_user(
         raise UserExistsError("That username is already taken.")
     user = User(username=name, password_hash=hash_password(password), role=role, is_active=True)
     db.add(user)
+    db.flush()
+    collections.ensure_builtin(db, user.id)
     db.commit()
     log.info("Created %s account %r", role, name)
     return user

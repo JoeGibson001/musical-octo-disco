@@ -80,23 +80,28 @@ def test_feed_orders_by_popularity_then_views(
     assert ids(admin_client.get("/api/v1/feed")) == [high, mid, low]
 
     with app.state.sessionmaker() as db:
-        db.get(Video, low).popularity = 0.9
+        db.get(Video, low).popularity = 1.0
+        db.get(Video, high).popularity = 0.0
         db.commit()
-    assert ids(admin_client.get("/api/v1/feed")) == [low, high, mid]
+    assert ids(admin_client.get("/api/v1/feed")) == [low, mid, high]
 
 
 def test_feed_pages(admin_client: TestClient, settings: Settings) -> None:
     created = [add_video(admin_client, settings, f"v{i}", 100 - i) for i in range(5)]
-    first = admin_client.get("/api/v1/feed", params={"limit": 2}).json()
-    assert [v["id"] for v in first["items"]] == created[:2]
-    second = admin_client.get(
-        "/api/v1/feed", params={"limit": 2, "cursor": first["next_cursor"]}
-    ).json()
-    third = admin_client.get(
-        "/api/v1/feed", params={"limit": 2, "cursor": second["next_cursor"]}
-    ).json()
-    assert [v["id"] for v in second["items"] + third["items"]] == created[2:]
-    assert third["next_cursor"] is None
+    seen: list[int] = []
+    pages = []
+    while True:
+        params: dict[str, Any] = {"limit": 2, "exclude": ",".join(map(str, seen))}
+        page = admin_client.get("/api/v1/feed", params=params).json()
+        pages.append([v["id"] for v in page["items"]])
+        seen += pages[-1]
+        if page["next_cursor"] is None:
+            break
+    assert pages == [created[:2], created[2:4], created[4:]]
+
+
+def test_bad_exclude_is_400(admin_client: TestClient) -> None:
+    assert admin_client.get("/api/v1/feed", params={"exclude": "1,x"}).status_code == 400
 
 
 def test_feed_item_shape(admin_client: TestClient, settings: Settings) -> None:
@@ -121,7 +126,8 @@ def test_feed_filters(app: FastAPI, admin_client: TestClient, settings: Settings
         other = db.scalar(select(Creator.id).where(Creator.handle == "other_cook"))
 
     tag_feed = admin_client.get("/api/v1/feed", params={"filter": f"tag:{curry}"})
-    assert ids(tag_feed) == [b, c]
+    # c is the only (so most popular) video on its source; popularity is per source.
+    assert ids(tag_feed) == [c, b]
     assert tag_feed.json()["title"] == "#curry"
     assert tag_feed.json()["filter"] == f"tag:{curry}"
     creator_feed = admin_client.get("/api/v1/feed", params={"filter": f"creator:{other}"})
@@ -154,7 +160,8 @@ def test_bad_filters(raw: str) -> None:
 
 def test_bad_filter_and_cursor_are_400(admin_client: TestClient) -> None:
     assert admin_client.get("/api/v1/feed", params={"filter": "nope"}).status_code == 400
-    assert admin_client.get("/api/v1/feed", params={"cursor": "-5"}).status_code == 400
+    bad_cursor = {"filter": "source:1", "cursor": "-5"}
+    assert admin_client.get("/api/v1/feed", params=bad_cursor).status_code == 400
 
 
 # --- visibility -----------------------------------------------------------------

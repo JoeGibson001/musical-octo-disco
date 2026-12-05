@@ -29,6 +29,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "max_sleep_interval": 0,
         "start_worker": False,
         "start_scheduler": False,
+        "network_guard": False,
         "version": "0.0.0-test",
     }
     values.update(overrides)

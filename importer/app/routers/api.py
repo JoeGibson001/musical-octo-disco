@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import DbDep, SettingsDep, require_api_token
 from app.models import Job, ScheduleSlot, Watch
-from app.services import jobs, schedule, tools, watches
+from app.services import jobs, netguard, schedule, tools, watches
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_api_token)])
 
@@ -45,13 +45,18 @@ class JobDetailOut(JobOut):
 
 
 @router.get("/status")
-def get_status(settings: SettingsDep) -> dict[str, str | None]:
-    """Versions of the importer and the tools it uses."""
+def get_status(settings: SettingsDep) -> dict[str, object]:
+    """Versions of the importer and the tools it uses, and its network settings."""
+    guard = netguard.active()
     return {
         "version": settings.version,
         "yt_dlp": tools.ytdlp_version(),
         "ffmpeg": tools.ffmpeg_version(),
         "deno": tools.deno_version(),
+        "proxy": netguard.redact(settings.proxy_url) or None,
+        "dns": "DNS over HTTPS" if guard else "system",
+        "doh_urls": list(guard.resolver.urls) if guard else [],
+        "blocked_connections": guard.blocked if guard else 0,
     }
 
 

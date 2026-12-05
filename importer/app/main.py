@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
@@ -13,6 +14,7 @@ from app.config import Settings
 from app.db import create_db_engine, run_migrations
 from app.generated_secrets import with_generated_secrets
 from app.routers import api, health
+from app.services import netguard
 from app.services.jobs import JobRunner
 from app.services.schedule import Scheduler
 from app.services.tastebud_client import TastebudClient
@@ -28,6 +30,18 @@ def _configure_logging() -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = with_generated_secrets(settings or Settings.from_env())
     _configure_logging()
+
+    if settings.network_guard:
+        # Before anything opens a connection. Bad PROXY_URL / DOH_URLS stop the start.
+        netguard.install(
+            settings.proxy_url,
+            settings.doh_urls,
+            no_proxy=[
+                "tastebud",
+                "tastebud-importer",
+                urlsplit(settings.tastebud_url).hostname or "",
+            ],
+        )
 
     engine = create_db_engine(settings.database_url)
     session_factory = sessionmaker(engine, expire_on_commit=False)

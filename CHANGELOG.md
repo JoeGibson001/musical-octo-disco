@@ -2,6 +2,15 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.7 - 5 Dec 2026
+
+Importer network: proxy only, and no plaintext DNS.
+
+- `PROXY_URL` (e.g. privoxy at `http://10.38.1.2:8119`): every yt-dlp request goes through it, and yt-dlp's own downloader is forced so ffmpeg never fetches anything itself.
+- No leaks: while a proxy is set, the importer refuses any direct connection to a public address (only the proxy and private addresses such as the tastebud container are allowed). If the proxy is down, checks fail; they never fall back to a direct connection. Child processes get the proxy too (`HTTP(S)_PROXY`), and tastebud is always reached directly over the compose network.
+- DNS over HTTPS: outside names are never looked up with plaintext DNS. They are resolved over HTTPS (`DOH_URLS`, default Cloudflare `1.1.1.1` then Google `8.8.8.8`, by IP so no lookup is needed to reach them), through the proxy when one is set. No fallback to plaintext. Container names and localhost still use Docker's built-in resolver, which answers them on the host.
+- The importer status (Admin) shows the proxy, the DNS mode and a count of blocked connections.
+- A bot check ("confirm you're not a bot") is now reported as the site refusing us, and only watch jobs mention the pause.
 ## 0.1.6 - 5 Dec 2026
 
 Phase 6: Watches.

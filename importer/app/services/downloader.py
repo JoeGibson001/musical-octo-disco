@@ -99,7 +99,7 @@ class YtDlpDownloader:
         self.log = log
 
     def _base_opts(self) -> dict[str, Any]:
-        return {
+        opts: dict[str, Any] = {
             "quiet": True,
             "no_warnings": False,
             "noprogress": True,
@@ -108,7 +108,13 @@ class YtDlpDownloader:
             "sleep_interval_requests": self.settings.sleep_requests,
             "retries": 3,
             "socket_timeout": 30,
+            # Always yt-dlp's own downloader, so ffmpeg never fetches from the network
+            # itself (it would bypass the network guard). ffmpeg only remuxes local files.
+            "external_downloader": {"default": "native"},
         }
+        if self.settings.proxy_url:
+            opts["proxy"] = self.settings.proxy_url
+        return opts
 
     def list(self, url: str, limit: int) -> Listing:
         import yt_dlp

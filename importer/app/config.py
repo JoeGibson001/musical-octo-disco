@@ -50,6 +50,13 @@ class Settings:
     cooldown_hours: float = 2.0
     # How often the scheduler looks for due checks.
     schedule_tick_seconds: float = 30.0
+    # Outbound network (services/netguard.py). With a proxy, every request to a
+    # source goes through it and direct connections to public addresses are refused.
+    proxy_url: str = field(default="", repr=False)
+    # DNS over HTTPS endpoints (https:// with an IP address). No plaintext DNS.
+    doh_urls: tuple[str, ...] = ("https://1.1.1.1/dns-query", "https://8.8.8.8/resolve")
+    # Install the network guard (tests turn it off).
+    network_guard: bool = True
     # Run the background job worker and scheduler (tests turn these off).
     start_worker: bool = True
     start_scheduler: bool = True
@@ -86,6 +93,14 @@ class Settings:
             watch_check_limit=int(_env("WATCH_CHECK_LIMIT", "30") or 30),
             metrics_refresh_days=int(_env("METRICS_REFRESH_DAYS", "30") or 30),
             cooldown_hours=float(_env("RATE_LIMIT_COOLDOWN_HOURS", "2") or 2),
+            proxy_url=_env("PROXY_URL"),
+            doh_urls=tuple(
+                u.strip()
+                for u in (
+                    _env("DOH_URLS") or "https://1.1.1.1/dns-query,https://8.8.8.8/resolve"
+                ).split(",")
+                if u.strip()
+            ),
         )
 
     @property

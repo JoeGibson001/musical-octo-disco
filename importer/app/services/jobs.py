@@ -179,8 +179,12 @@ class JobRunner:
                 job.error = str(exc)[:2000]
                 rate_limited = exc.rate_limited
                 write_log(f"Failed: {exc}")
-                if rate_limited:
-                    write_log("The site is rate limiting us; its watches will pause for a while.")
+                if rate_limited and job.kind == JOB_KIND_WATCH:
+                    write_log(
+                        "The site is refusing us (rate limit or bot check); its watches pause."
+                    )
+                elif rate_limited:
+                    write_log("The site is refusing us (rate limit or bot check). Try again later.")
                 if exc.maybe_outdated:
                     write_log(OUTDATED_HINT)
                     log.error(OUTDATED_HINT)

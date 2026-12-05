@@ -287,6 +287,12 @@ A watch is something the importer checks for new videos:
 - Optional `EXTRA_PIP_PACKAGES` env var, installed when the container starts, for plugins distributed on PyPI.
 - Reload yt-dlp after a plugin change (restart the worker), and show load errors rather than failing silently.
 
+### Network
+
+- `PROXY_URL` (Joe's privoxy, `http://10.38.1.2:8119`, unauthenticated): all HTTP/S traffic to sources must go through it when it is set, with no leakage. yt-dlp gets `proxy` and `external_downloader: native`; `services/netguard.py` also refuses direct connections to public addresses from the importer process while a proxy is set.
+- No plaintext DNS: outside names are resolved over DNS over HTTPS (`DOH_URLS`, IP-literal endpoints), via the proxy when set, with no fallback. Only dotless container names and localhost use Docker's resolver.
+- Anything new in the importer that talks to the network (yt-dlp updates, pip for `EXTRA_PIP_PACKAGES`, plugin downloads) must go through the proxy too; child processes inherit `HTTP(S)_PROXY`.
+
 ### Other
 
 - Optional cookies file per source (path in env or uploaded in admin) for sites that need a login. Never commit it or log its contents.

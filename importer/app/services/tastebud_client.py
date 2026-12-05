@@ -32,6 +32,7 @@ class TastebudClient:
         for attempt in range(self.retries):
             try:
                 with httpx.Client(
+                    trust_env=False,  # tastebud is on the compose network, never via the proxy
                     base_url=self.base_url,
                     transport=self.transport,
                     timeout=30,

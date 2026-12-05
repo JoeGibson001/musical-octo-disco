@@ -24,6 +24,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -42,7 +43,7 @@ from app.models import (
     Job,
     Watch,
 )
-from app.services import metadata, netguard, watches
+from app.services import avatars, metadata, netguard, watches
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
 from app.services.tastebud_client import TastebudClient, TastebudError
 from app.services.transcode import ProbeResult, finalise_mp4
@@ -105,6 +106,8 @@ class JobRunner:
         self._thread: threading.Thread | None = None
         self.on_restart = on_restart
         self.restart_pending = False
+        # Profile pictures already tried since the importer started (one try per creator).
+        self._avatars_tried: set[str] = set()
 
     # --- worker -----------------------------------------------------------
 
@@ -195,14 +198,23 @@ class JobRunner:
                 refresh: list[tuple[Download, dict[str, int | None]]] = []
                 seen_in_a_row = 0
                 looking = True
+                already_had: list[Download] = []
                 for entry in listing.entries:
                     seen = self._handle_entry(
-                        db, job, downloader, entry, refresh, write_log, download=looking
+                        db,
+                        job,
+                        downloader,
+                        entry,
+                        refresh,
+                        write_log,
+                        download=looking,
+                        already_had=already_had,
                     )
                     seen_in_a_row = seen_in_a_row + 1 if seen else 0
                     if looking and stop_after and seen_in_a_row >= stop_after:
                         looking = False
                         write_log("Reached videos already imported; only refreshing metrics now.")
+                self._backfill_avatars(db, job, downloader, already_had, write_log)
                 if refresh:
                     self._send_metrics(db, job, refresh, write_log)
                 job.status = JOB_DONE
@@ -276,6 +288,81 @@ class JobRunner:
             return None
         return max(1, self.settings.stop_after_seen)
 
+    # --- profile pictures -------------------------------------------------------------
+
+    def _saved_avatar(self, platform: str, info: dict[str, Any]) -> str | None:
+        """The creator's picture if it is already on disk."""
+        creator = metadata.creator_from_info(info)
+        rel = avatars.relative_path(platform, creator) if creator else None
+        return rel if rel and (self.settings.media_dir / rel).is_file() else None
+
+    def _ensure_avatar(
+        self,
+        downloader: Downloader,
+        platform: str,
+        info: dict[str, Any],
+        workdir: Path,
+        write_log: LogFn,
+    ) -> str | None:
+        """The creator's picture, fetching it the first time. Never fails the import."""
+        creator = metadata.creator_from_info(info)
+        rel = avatars.relative_path(platform, creator) if creator else None
+        if creator is None or rel is None:
+            return None
+        target = self.settings.media_dir / rel
+        if target.is_file():
+            return rel
+        fetch = getattr(downloader, "fetch_avatar", None)
+        if fetch is None or rel in self._avatars_tried:
+            return None
+        self._avatars_tried.add(rel)
+        raw = workdir / f"avatar-{metadata.safe_id(target.stem)}.img"
+        staging = workdir / f"avatar-{metadata.safe_id(target.stem)}.jpg"
+        try:
+            if not fetch(info, raw):
+                return None
+            avatars.to_jpeg(raw, staging)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging, target)
+            os.chmod(target, 0o644)
+        except Exception as exc:
+            write_log(f"Could not save the profile picture for {creator['name']}: {exc}")
+            return None
+        finally:
+            raw.unlink(missing_ok=True)
+            staging.unlink(missing_ok=True)
+        write_log(f"Saved the profile picture for {creator['name']}")
+        return rel
+
+    def _backfill_avatars(
+        self,
+        db: Session,
+        job: Job,
+        downloader: Downloader,
+        records: list[Download],
+        write_log: LogFn,
+    ) -> None:
+        """Pictures for creators whose videos were imported before pictures were saved."""
+        workdir = self.settings.incoming_dir / f"job{job.id}"
+        done: set[str] = set()
+        for record in records:
+            if record.status != DOWNLOAD_OK:
+                continue
+            info = metadata.read_metadata(self.settings.media_dir, record.metadata_path)
+            creator = metadata.creator_from_info(info) if info else None
+            rel = avatars.relative_path(record.platform, creator) if creator else None
+            if info is None or creator is None or rel is None or rel in done:
+                continue
+            done.add(rel)
+            if (self.settings.media_dir / rel).is_file() or rel in self._avatars_tried:
+                continue
+            if self._ensure_avatar(downloader, record.platform, info, workdir, write_log) is None:
+                continue
+            try:
+                self.client.set_creator_avatar(record.platform, {**creator, "avatar_path": rel})
+            except TastebudError as exc:
+                write_log(f"Saved, but tastebud did not take the profile picture: {exc}")
+
     def _young(self, record: Download) -> bool:
         born = record.published_at or record.created_at
         return utcnow() - born <= timedelta(days=self.settings.metrics_refresh_days)
@@ -290,12 +377,15 @@ class JobRunner:
         write_log: LogFn,
         *,
         download: bool = True,
+        already_had: list[Download] | None = None,
     ) -> bool:
         """Import one listed video. True if it was already imported (seen before)."""
         if entry.platform and entry.external_id:
             existing = self._find_download(db, entry.platform, entry.external_id)
             if existing is not None:
                 job.skipped += 1
+                if already_had is not None:
+                    already_had.append(existing)
                 if (
                     existing.status == DOWNLOAD_OK
                     and metadata.has_metrics(entry.metrics)
@@ -368,6 +458,7 @@ class JobRunner:
                 thumb_path = root / paths.thumb
                 thumb_path.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(downloaded.thumb_file, thumb_path)
+            avatar = self._ensure_avatar(downloader, downloaded.platform, info, workdir, write_log)
 
             imported_at = utcnow()
             metadata.write_metadata(
@@ -380,6 +471,7 @@ class JobRunner:
                     "source_url": job.url,
                     "imported_at": imported_at.isoformat(),
                     "metrics_refreshed_at": [],
+                    "creator_avatar": avatar,
                 },
             )
             record = Download(
@@ -399,6 +491,7 @@ class JobRunner:
             self._append_archive(downloaded.platform, downloaded.external_id)
 
             info["_tastebud_has_thumb"] = has_thumb
+            info["_tastebud_avatar"] = avatar
             info["_tastebud_fetched_at"] = imported_at.isoformat()
             payload = metadata.build_registration(
                 info, paths, downloaded.platform, downloaded.external_id
@@ -438,6 +531,7 @@ class JobRunner:
                 continue
             paths = metadata.media_paths(record.platform, record.external_id)
             info["_tastebud_has_thumb"] = (self.settings.media_dir / paths.thumb).exists()
+            info["_tastebud_avatar"] = self._saved_avatar(record.platform, info)
             payload = metadata.build_registration(info, paths, record.platform, record.external_id)
             self._register(db, record, payload, write_log)
             if record.registered:

@@ -116,6 +116,13 @@ def published_at(info: dict[str, Any]) -> datetime | None:
     return None
 
 
+def _creator_with_avatar(info: dict[str, Any]) -> dict[str, Any] | None:
+    creator = creator_from_info(info)
+    if creator is not None and info.get("_tastebud_avatar"):
+        creator["avatar_path"] = info["_tastebud_avatar"]
+    return creator
+
+
 def build_registration(
     info: dict[str, Any], paths: MediaPaths, platform: str, external_id: str
 ) -> dict[str, Any]:
@@ -127,7 +134,7 @@ def build_registration(
         "title": (info.get("title") or "")[:1024],
         "description": info.get("description") or "",
         "original_url": info.get("webpage_url") or info.get("original_url") or "",
-        "creator": creator_from_info(info),
+        "creator": _creator_with_avatar(info),
         "tags": extract_tags(info),
         "duration_s": info.get("duration"),
         "width": _int(info.get("width")),

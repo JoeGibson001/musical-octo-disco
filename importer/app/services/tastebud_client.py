@@ -75,3 +75,7 @@ class TastebudClient:
 
     def update_metrics(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         return self._post("/internal/metrics", {"items": items})
+
+    def set_creator_avatar(self, platform: str, creator: dict[str, Any]) -> dict[str, Any]:
+        """A profile picture for a creator registered earlier (creator includes avatar_path)."""
+        return self._post("/internal/creators/avatar", {"platform": platform, "creator": creator})

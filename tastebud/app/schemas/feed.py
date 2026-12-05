@@ -7,8 +7,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.models import Video
+from app.models import Creator, Video
 from app.services.visibility import Rule
+
+
+def avatar_url(creator: Creator) -> str | None:
+    """Where the front end loads a creator's profile picture, if there is one."""
+    return f"/media/avatars/{creator.id}" if creator.avatar_path else None
 
 
 class CreatorRef(BaseModel):
@@ -16,6 +21,7 @@ class CreatorRef(BaseModel):
     name: str
     handle: str | None
     url: str | None
+    avatar_url: str | None = None
 
 
 class SourceRef(BaseModel):
@@ -63,7 +69,13 @@ class VideoOut(BaseModel):
             description=video.description,
             original_url=video.original_url,
             creator=(
-                CreatorRef(id=creator.id, name=creator.name, handle=creator.handle, url=creator.url)
+                CreatorRef(
+                    id=creator.id,
+                    name=creator.name,
+                    handle=creator.handle,
+                    url=creator.url,
+                    avatar_url=avatar_url(creator),
+                )
                 if creator
                 else None
             ),

@@ -210,6 +210,7 @@ Files on the shared media volume:
 /media/videos/<platform>/<external_id>.mp4
 /media/thumbs/<platform>/<external_id>.jpg
 /media/metadata/<platform>/<external_id>.json
+/media/avatars/<platform>/<creator id, handle or name>.jpg
 ```
 
 - **Keep the full metadata for every imported video** in the JSON file: the yt-dlp info JSON, plus a small `tastebud` block with the watch that found it, import time and metric refresh times. Write it on import and update it whenever metrics are refreshed. The DB holds what the app queries; the JSON is the full record and must be enough to rebuild the DB. The one exception: `automatic_captions` is reduced to its language codes, because on YouTube it is around 10 MB of signed URLs that expire within hours.
@@ -280,6 +281,7 @@ A watch is something the importer checks for new videos:
 ### Metadata and tags
 
 - Write the info JSON to `/media/metadata/<platform>/<external_id>.json` for every video (section 9).
+- Creator profile pictures go to `/media/avatars/<platform>/<creator>.jpg`, fetched once per creator: from `uploader_avatar` or `channel_avatar` in the info (plugins can set these; yt-dlp has no standard field), or from the YouTube channel page (`avatar_uncropped`). Converted to a JPEG of at most 512 px. Creators imported earlier are backfilled when a check lists one of their videos. Listings that return full video entries are downloaded from each entry's `webpage_url` with its `extractor_key`, never from the media file `url`.
 - Tags come from yt-dlp `tags`, `categories` and hashtags in the title and description, lowercased and de-duplicated. Creator = uploader / channel handle.
 
 ### yt-dlp plugins

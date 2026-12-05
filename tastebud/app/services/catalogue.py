@@ -548,6 +548,12 @@ def merge_creators(db: Session, target: Creator, source_ids: Iterable[int]) -> C
         raise CatalogueNotFoundError
     if any(s != target.source_id for s in sources.values()):
         raise CatalogueError("Only creators on the same source can be merged.")
+    if not target.avatar_path:
+        target.avatar_path = db.scalar(
+            select(Creator.avatar_path)
+            .where(Creator.id.in_(ids), Creator.avatar_path.is_not(None))
+            .limit(1)
+        )
     db.execute(update(Video).where(Video.creator_id.in_(ids)).values(creator_id=target.id))
     _move_user_rows(db, ENTITY_CREATOR, target.id, ids)
     _forget(db, ENTITY_CREATOR, ids)

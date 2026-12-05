@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.feed import avatar_url
 from app.services.catalogue import CreatorRow, TagRow, VideoRow
 
 
@@ -122,6 +123,7 @@ class CreatorAdminOut(BaseModel):
     url: str | None
     source_id: int
     source_name: str
+    avatar_url: str | None
     follower_count: int | None
     is_hidden: bool
     videos: int
@@ -136,6 +138,7 @@ class CreatorAdminOut(BaseModel):
             name=c.name,
             handle=c.handle,
             url=c.url,
+            avatar_url=avatar_url(c),
             source_id=c.source_id,
             source_name=c.source.name,
             follower_count=c.follower_count,

@@ -13,7 +13,7 @@ from app.db import utcnow
 from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
 from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, VideoIn
 from app.services import ranking
-from app.services.sources import ensure_source
+from app.services.sources import ensure_source, get_source_by_platform
 
 TAG_MAX_LENGTH = 100
 
@@ -63,10 +63,9 @@ def get_or_create_tags(db: Session, names: list[str]) -> list[Tag]:
     return tags
 
 
-def upsert_creator(db: Session, source: Source, data: CreatorIn) -> Creator:
+def find_creator(db: Session, source: Source, data: CreatorIn) -> Creator | None:
     """Match on external id, then handle, then name (within the source)."""
     handle = data.handle.lstrip("@") if data.handle else None
-    creator = None
     for column, value in (
         (Creator.external_id, data.external_id),
         (Creator.handle, handle),
@@ -77,7 +76,15 @@ def upsert_creator(db: Session, source: Source, data: CreatorIn) -> Creator:
                 select(Creator).where(Creator.source_id == source.id, column == value).limit(1)
             )
             if creator is not None:
-                break
+                return creator
+    return None
+
+
+def upsert_creator(db: Session, source: Source, data: CreatorIn) -> Creator:
+    """Match on external id, then handle, then name (within the source)."""
+    handle = data.handle.lstrip("@") if data.handle else None
+    avatar_path = safe_media_path(data.avatar_path)
+    creator = find_creator(db, source, data)
     if creator is None:
         creator = Creator(source_id=source.id, name=data.name)
         db.add(creator)
@@ -87,8 +94,23 @@ def upsert_creator(db: Session, source: Source, data: CreatorIn) -> Creator:
     creator.url = data.url or creator.url
     if data.follower_count is not None:
         creator.follower_count = data.follower_count
+    creator.avatar_path = avatar_path or creator.avatar_path
     db.flush()
     return creator
+
+
+def set_creator_avatar(db: Session, platform: str, data: CreatorIn) -> bool:
+    """Record a profile picture for an existing creator. False if there is no such creator."""
+    avatar_path = safe_media_path(data.avatar_path)
+    if not avatar_path:
+        raise MediaError("avatar_path is required.")
+    source = get_source_by_platform(db, platform)
+    creator = find_creator(db, source, data) if source is not None else None
+    if creator is None:
+        return False
+    creator.avatar_path = avatar_path
+    db.commit()
+    return True
 
 
 def apply_metrics(db: Session, video: Video, metrics: MetricsIn) -> bool:

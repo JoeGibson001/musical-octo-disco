@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.config import Settings
+from app.services import avatars
 from app.services.metadata import metrics_from_info, platform_of
 
 LogFn = Callable[[str], None]
@@ -93,6 +94,23 @@ def _flatten(entries: Any, out: list[dict[str, Any]], limit: int) -> None:
             out.append(entry)
 
 
+def _entry_target(entry: dict[str, Any]) -> tuple[str | None, str | None]:
+    """The link to download a listed video from, and its extractor key.
+
+    Most listings give link entries ("url" is the video's page, "ie_key" its
+    extractor). Some (e.g. API-based search extractors) give full video entries
+    instead: there "url" is the raw media file, which yt-dlp would download with
+    the Generic extractor and no metadata, so use the video's page and the
+    extractor that made the entry.
+    """
+    if entry.get("_type") in ("url", "url_transparent"):
+        return entry.get("url") or entry.get("webpage_url"), entry.get("ie_key")
+    return (
+        entry.get("webpage_url") or entry.get("url"),
+        entry.get("extractor_key") or entry.get("ie_key"),
+    )
+
+
 class YtDlpDownloader:
     def __init__(self, settings: Settings, log: LogFn) -> None:
         self.settings = settings
@@ -133,10 +151,9 @@ class YtDlpDownloader:
             _flatten(info.get("entries"), raw, limit)
             entries = []
             for e in raw:
-                entry_url = e.get("url") or e.get("webpage_url")
+                entry_url, key = _entry_target(e)
                 if not entry_url:
                     continue
-                key = e.get("ie_key")
                 entries.append(
                     ListedEntry(
                         url=entry_url,
@@ -203,3 +220,37 @@ class YtDlpDownloader:
             video_file=video_file,
             thumb_file=thumb if thumb.exists() else None,
         )
+
+    def fetch_avatar(self, info: dict[str, Any], dest: Path) -> bool:
+        """Save the creator's profile picture (any image format) at dest. False if none.
+
+        Goes through the same yt-dlp settings (proxy) as everything else.
+        """
+        import yt_dlp
+        from yt_dlp.networking.exceptions import RequestError
+
+        url = avatars.url_from_info(info)
+        channel = None if url else avatars.channel_page(info)
+        if not url and not channel:
+            return False
+        try:
+            with yt_dlp.YoutubeDL(self._base_opts()) as ydl:
+                if channel:
+                    # process=False: just the channel page, not its video list.
+                    page = ydl.extract_info(channel, download=False, process=False) or {}
+                    url = avatars.url_from_channel(page)
+                    if not url:
+                        return False
+                with ydl.urlopen(url) as response:
+                    data = response.read(avatars.MAX_BYTES + 1)
+        except yt_dlp.utils.DownloadError as exc:
+            raise DownloadError(str(exc)) from exc
+        except RequestError as exc:
+            raise DownloadError(f"Could not fetch the profile picture: {exc}") from exc
+        if not data:
+            return False
+        if len(data) > avatars.MAX_BYTES:
+            raise DownloadError("The profile picture is too big.")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        return True

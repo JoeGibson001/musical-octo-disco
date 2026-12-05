@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.deps import DbDep, require_importer_token
 from app.schemas.media import (
+    CreatorAvatarIn,
+    CreatorAvatarOut,
     MetricsBulkIn,
     MetricsBulkOut,
     SourceOut,
@@ -47,3 +49,13 @@ def register_video(body: VideoIn, db: DbDep) -> VideoRegisteredOut:
 def update_metrics(body: MetricsBulkIn, db: DbDep) -> MetricsBulkOut:
     updated, missing = media.update_metrics(db, body.items)
     return MetricsBulkOut(updated=updated, missing=missing)
+
+
+@router.post("/creators/avatar", response_model=CreatorAvatarOut)
+def set_creator_avatar(body: CreatorAvatarIn, db: DbDep) -> CreatorAvatarOut:
+    """A profile picture for a creator registered earlier (videos imported before it existed)."""
+    try:
+        updated = media.set_creator_avatar(db, body.platform, body.creator)
+    except media.MediaError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return CreatorAvatarOut(updated=updated)

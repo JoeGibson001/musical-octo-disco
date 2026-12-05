@@ -39,6 +39,19 @@ class CreatorIn(BaseModel):
     external_id: str | None = Field(default=None, max_length=255)
     url: str | None = Field(default=None, max_length=1024)
     follower_count: int | None = Field(default=None, ge=0)
+    # Profile picture, relative to the media root: avatars/<platform>/<creator>.jpg
+    avatar_path: str | None = Field(default=None, max_length=1024)
+
+
+class CreatorAvatarIn(BaseModel):
+    """The importer saved a profile picture for a creator it already registered."""
+
+    platform: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    creator: CreatorIn
+
+
+class CreatorAvatarOut(BaseModel):
+    updated: bool
 
 
 class VideoIn(BaseModel):

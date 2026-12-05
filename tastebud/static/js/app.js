@@ -258,6 +258,7 @@ function openInfo(item) {
       el(
         "button",
         { type: "button", className: "chip chip-creator", onClick: () => openFiltered(`creator:${item.creator.id}`) },
+        item.creator.avatar_url ? el("img", { className: "avatar", src: item.creator.avatar_url, alt: "" }) : null,
         `@${item.creator.handle || item.creator.name}`,
       ),
     );

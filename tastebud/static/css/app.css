@@ -553,7 +553,23 @@ a {
 }
 
 .chip-creator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
   font-weight: 600;
+}
+
+.avatar {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  object-fit: cover;
+  flex: none;
+  background: var(--surface-2);
+}
+
+.chip-creator .avatar {
+  margin-left: -0.45rem;
 }
 
 .chip-tag {

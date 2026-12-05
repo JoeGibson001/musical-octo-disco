@@ -79,3 +79,12 @@ def h264_clip(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture(scope="session")
 def vp9_clip(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _make_clip(tmp_path_factory.mktemp("clips") / "vp9.webm", "libvpx-vp9", "libopus")
+
+
+@pytest.fixture(scope="session")
+def png_image(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A 900x600 PNG, like a profile picture a site might serve."""
+    path = tmp_path_factory.mktemp("images") / "avatar.png"
+    cmd = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=900x600"]
+    subprocess.run([*cmd, "-frames:v", "1", str(path)], check=True, timeout=60)
+    return path

@@ -1,4 +1,4 @@
-"""Video and thumbnail files, with HTTP range requests (Starlette's FileResponse).
+"""Video, thumbnail and creator profile picture files (range requests via FileResponse).
 
 Every request checks the viewer can see the video: anything else is a 404, so
 hidden sources don't even reveal that a video exists.
@@ -12,13 +12,15 @@ from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
 
 from app.deps import DbDep, SettingsDep, ViewerDep
-from app.services import feed
+from app.models import Creator
+from app.services import feed, visibility
 
 router = APIRouter(prefix="/media", include_in_schema=False)
 
 # Private: the response depends on who is asking. A week is fine because a
 # video's file never changes under the same id.
 CACHE_CONTROL = "private, max-age=604800"
+AVATAR_CACHE = "private, max-age=86400"
 
 
 def _resolve(media_dir: Path, relative: str | None) -> Path:
@@ -47,3 +49,20 @@ def thumb_file(video_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDe
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     path = _resolve(settings.media_dir, video.thumb_path)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": CACHE_CONTROL})
+
+
+@router.get("/avatars/{creator_id}")
+def avatar_file(
+    creator_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDep
+) -> FileResponse:
+    """A creator's profile picture, for viewers who can see the creator's source."""
+    creator = db.get(Creator, creator_id)
+    if creator is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    user = viewer.user
+    is_admin = user is not None and user.is_admin
+    if not is_admin and not visibility.rule_for(db, user).allows(creator.source_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    path = _resolve(settings.media_dir, creator.avatar_path)
+    # A day, not a week: a creator's picture can be replaced under the same URL.
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": AVATAR_CACHE})

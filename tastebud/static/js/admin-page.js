@@ -752,6 +752,7 @@ function renderCreators() {
       el(
         "div",
         { className: "ap-name" },
+        c.avatar_url ? el("img", { className: "avatar", src: c.avatar_url, alt: "", loading: "lazy" }) : null,
         c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name,
       ),
       el("div", { className: "ap-meta" }, c.handle ? el("span", {}, `@${c.handle}`) : null, el("span", {}, c.source_name)),

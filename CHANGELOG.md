@@ -2,6 +2,14 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.13 - 6 Dec 2026
+
+Creator profile pictures, and full details for videos from API-based listings.
+
+- Listings that give full video entries (search, explore, niche, tag and user listings from API-based extractors) were downloaded from the raw media file link, so yt-dlp used its Generic extractor: no title, creator, tags or popularity numbers, and the "already imported" check never matched. The importer now downloads each one from its video page with the site's own extractor.
+- Creator profile pictures are saved to `/media/avatars/<platform>/<creator>.jpg` (JPEG, at most 512 px), once per creator: from `uploader_avatar` or `channel_avatar` in the video's info (set by plugins), or from the YouTube channel page. Creators imported earlier get theirs on the next check that lists one of their videos.
+- Tastebud stores the picture on the creator (new internal endpoint `POST /internal/creators/avatar` for earlier creators), serves it at `/media/avatars/<creator id>` with the source's visibility, and shows it on the info sheet and the admin Creators tab. Merging creators keeps a picture.
+
 ## 0.1.12 - 5 Dec 2026
 
 Override plugins work.

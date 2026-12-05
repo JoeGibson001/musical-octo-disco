@@ -19,6 +19,7 @@ class FakeTastebud:
     def __init__(self) -> None:
         self.registered: list[dict[str, Any]] = []
         self.metrics: list[dict[str, Any]] = []
+        self.avatars: list[tuple[str, dict[str, Any]]] = []
         self.fail_register = False
 
     def register_video(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -30,6 +31,10 @@ class FakeTastebud:
     def update_metrics(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         self.metrics.extend(items)
         return {"updated": len(items), "missing": []}
+
+    def set_creator_avatar(self, platform: str, creator: dict[str, Any]) -> dict[str, Any]:
+        self.avatars.append((platform, creator))
+        return {"updated": True}
 
 
 def _info(vid: str, **extra: Any) -> dict[str, Any]:
@@ -57,6 +62,8 @@ class FakeDownloader:
         self.errors = errors or {}
         self.downloaded: list[str] = []
         self.views = 1000
+        self.avatar: Path | None = None  # the picture fetch_avatar "downloads"
+        self.avatar_fetches = 0
 
     def list(self, url: str, limit: int) -> Listing:
         entries = [
@@ -69,6 +76,14 @@ class FakeDownloader:
             for i in self.ids[:limit]
         ]
         return Listing(is_single=False, entries=entries)
+
+    def fetch_avatar(self, info: dict[str, Any], dest: Path) -> bool:
+        self.avatar_fetches += 1
+        if self.avatar is None:
+            return False
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(self.avatar, dest)
+        return True
 
     def download(self, url: str, workdir: Path) -> DownloadedVideo:
         vid = url.rsplit("/", 1)[1]
@@ -290,3 +305,66 @@ def test_unknown_source_or_tastebud_down_uses_the_proxy(factory, tmp_path, h264_
     assert spy.proxy == "http://10.38.1.2:8119"
     assert spy.direct_while_listing is False
     assert "couldn't ask tastebud" in job.log
+
+
+# --- profile pictures -------------------------------------------------------------------
+
+
+def test_profile_picture_saved_once_and_registered(factory, settings, h264_clip, png_image) -> None:
+    tastebud = FakeTastebud()
+    downloader = FakeDownloader(h264_clip, ["a1", "b2"])
+    downloader.avatar = png_image
+    job = _run(factory, _runner(factory, settings, downloader, tastebud))
+
+    assert job.status == JOB_DONE, job.log
+    saved = settings.media_dir / "avatars/youtube/UCxyz.jpg"
+    assert saved.read_bytes()[:2] == b"\xff\xd8"
+    assert downloader.avatar_fetches == 1  # the second video's creator already has one
+    assert [p["creator"]["avatar_path"] for p in tastebud.registered] == [
+        "avatars/youtube/UCxyz.jpg"
+    ] * 2
+    meta = json.loads((settings.media_dir / "metadata/youtube/a1.json").read_text())
+    assert meta["tastebud"]["creator_avatar"] == "avatars/youtube/UCxyz.jpg"
+    assert "Saved the profile picture for Andy Cooks" in job.log
+    assert not list(settings.incoming_dir.glob("**/avatar-*"))
+
+
+def test_profile_picture_failure_does_not_stop_the_import(
+    factory, settings, h264_clip, tmp_path
+) -> None:
+    junk = tmp_path / "junk.img"
+    junk.write_bytes(b"<html>nope</html>")
+    tastebud = FakeTastebud()
+    downloader = FakeDownloader(h264_clip, ["a1", "b2"])
+    downloader.avatar = junk
+    job = _run(factory, _runner(factory, settings, downloader, tastebud))
+
+    assert (job.status, job.new) == (JOB_DONE, 2)
+    assert "Could not save the profile picture for Andy Cooks" in job.log
+    assert downloader.avatar_fetches == 1  # not retried for every video
+    assert "avatar_path" not in tastebud.registered[0]["creator"]
+    assert not (settings.media_dir / "avatars").exists()
+
+
+def test_profile_pictures_backfilled_for_videos_imported_earlier(
+    factory, settings, h264_clip, png_image
+) -> None:
+    tastebud = FakeTastebud()
+    downloader = FakeDownloader(h264_clip, ["a1", "b2"])
+    _run(factory, _runner(factory, settings, downloader, tastebud))  # no picture available
+    assert not (settings.media_dir / "avatars").exists()
+
+    # Later (e.g. after an update), a fresh importer process sees the same listing.
+    downloader.avatar = png_image
+    fresh = _runner(factory, settings, downloader, tastebud)
+    job = _run(factory, fresh)
+    assert (job.new, job.skipped) == (0, 2)
+    assert (settings.media_dir / "avatars/youtube/UCxyz.jpg").is_file()
+    assert len(tastebud.avatars) == 1
+    platform, creator = tastebud.avatars[0]
+    assert platform == "youtube"
+    assert creator["avatar_path"] == "avatars/youtube/UCxyz.jpg"
+    assert creator["external_id"] == "UCxyz"
+
+    _run(factory, fresh)  # already there: nothing more to do
+    assert len(tastebud.avatars) == 1

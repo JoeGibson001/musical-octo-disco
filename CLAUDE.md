@@ -1,0 +1,367 @@
+# CLAUDE.md - Tastebud
+
+This file gives Claude Code the context, decisions and conventions for building **Tastebud**, a self-hosted, mobile-first web app for watching vertical videos and judging them with Tinder-style swipes. Read this whole file before starting any work, and keep it up to date when decisions change.
+
+This is a rebuild. The original Tastebud (previously named Verdict) was lost along with its source and design doc, so this file is now the source of truth. Where a detail below is marked **(assumed)**, it is a best guess. Raise it with Joe if it looks wrong rather than quietly changing it.
+
+## 0. First run: set up git before anything else
+
+At the start of the first session, before writing any code, check whether the repo is set up:
+
+```powershell
+git rev-parse --is-inside-work-tree
+git config user.name
+git remote -v
+```
+
+If it isn't a git repo, `user.name` isn't `JoeGibson001`, or `origin` isn't `https://JoeGibson001@github.com/JoeGibson001/musical-octo-disco.git`, **stop and ask Joe to run the setup**. Ask him for the email address to commit with, then give him this block with his email filled in, and wait until he confirms the push worked:
+
+```powershell
+cd "C:\Users\JoeGibson\Claude Code\Test"
+git init -b main
+git config user.name "JoeGibson001"
+git config user.email "<email Joe gives you>"
+git remote add origin https://JoeGibson001@github.com/JoeGibson001/musical-octo-disco.git
+git add CLAUDE.md
+git commit -m "Add CLAUDE.md"
+git push -u origin main
+```
+
+Tell him that the first push opens a browser window, and he should sign in to GitHub as **JoeGibson001**. Git Credential Manager then keeps that sign-in for this repo only.
+
+Joe runs these himself because the sign-in is interactive. Don't run them for him, and skip any step he has already done (e.g. drop `git init` and `git remote add` if they already exist; use `git remote set-url` if `origin` points somewhere else). Once he confirms, check again with the three commands above, then start Phase 1.
+
+## 1. Purpose
+
+Tastebud is Joe's video feed, used mainly for **recipe videos**. The importer pulls videos from sites such as YouTube by watching creators, tags and playlists, and the app plays them in a full-screen vertical feed.
+
+- **Vertical scrolling** like TikTok or Reels: one full-screen video at a time, scroll up for the next.
+- **Swipe right to like, swipe left to dislike.** A verdict moves to the next video.
+- The feed shows **unwatched** videos ordered by **popularity on the source website**, with a slight lean towards what the user likes.
+- Likes go into an automatic **Liked** collection. Users can also make their own collections and browse by **mood**.
+- An **admin menu** manages the media library, tags, creators, sources, watches and users.
+
+### Users and roles
+
+| Who | Can do |
+|---|---|
+| **Guest** (not logged in) | Watch only: the popularity feed and moods, limited to the sources the admin has made visible to guests. No swiping, liking, collections or taste screen. |
+| **User** | Everything in the player: swipe, collections, moods, taste screen. Sees only the sources visible to them. |
+| **Admin** | Everything a user can do, plus the admin menu. |
+
+- Accounts are **created by an admin** in the admin menu. There is no self sign-up.
+- The first admin account is created from env (`ADMIN_USERNAME`, `ADMIN_PASSWORD`) on first start if no users exist.
+- Everything user-specific (verdicts, views, scores, collections, moods, visibility) is keyed by `user_id`.
+
+### Out of scope (for now)
+
+- Self sign-up, social features, comments or sharing.
+- Transcoding to multiple renditions or HLS/DASH. Videos are served as single MP4 files (section 9).
+- Native Android or iOS apps. The PWA is the app.
+
+## 2. Architecture
+
+Two Docker services and one `docker-compose.yml`:
+
+| Service | Job |
+|---|---|
+| `tastebud` | The web app: PWA front end, REST API, feed and ranking, scoring, collections, moods, admin menu, serving video files. |
+| `tastebud-importer` | Separate app that downloads videos and metadata with `yt-dlp`, runs scheduled watches, refreshes popularity metrics, and registers videos with `tastebud`. Has its own API, which `tastebud`'s admin menu uses. |
+
+They share a media volume. The importer writes files into it; `tastebud` only reads from it (apart from deleting files when an admin deletes a video, which goes through the importer API). The importer tells `tastebud` about videos through `tastebud`'s internal API (section 10), never by writing to its database.
+
+## 3. Tech stack
+
+| Area | Choice |
+|---|---|
+| Language | Python 3.12 for both services |
+| Web framework | FastAPI |
+| Front end | Plain HTML, CSS and JavaScript (ES modules), no build step and no SPA framework. Served as static files by FastAPI. Swipe and scroll gestures written with Pointer Events, not a gesture library. |
+| PWA | Web app manifest, service worker caching the app shell (not videos), installable on Android and iOS, standalone display, portrait. |
+| Database | SQLite (WAL mode) via SQLAlchemy 2.x, migrations with Alembic. Each service has its own database file. |
+| Downloader | `yt-dlp` with plugin support (section 11), and `ffmpeg`, in the importer image. |
+| Scheduler | APScheduler inside the importer. |
+| Auth | Local accounts, passwords hashed with argon2 (`argon2-cffi`), long-lived server-side session cookie (the phone should stay logged in). Service-to-service calls use shared bearer tokens from env. |
+
+Vendor any front-end files into `static/vendor/`. No CDNs.
+
+## 4. Data model (tastebud)
+
+Core tables (names indicative):
+
+- `users`: id, username, password_hash, role (`admin` / `user`), is_active, created_at, last_login_at.
+- `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
+- `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
+- `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`).
+- `video_metrics`: video_id, view_count, like_count, comment_count, repost_count, fetched_at, plus a computed `popularity` (section 6). Keep a small history (one row per refresh) so the trend can be used later; the feed uses the latest.
+- `tags`: id, name (lowercased, trimmed, unique), is_hidden. `video_tags`: video_id, tag_id.
+- `verdicts`: user_id, video_id, value (`like` / `dislike`), created_at, updated_at. One row per user and video; changing your mind updates it.
+- `views`: user_id, video_id, watched_s, completed, last_viewed_at.
+- `scores`: user_id, entity_type (`creator` / `tag`), entity_id, likes, dislikes, score.
+- `collections`: id, user_id, name, kind (`liked` / `favourites` / `custom`), sort_order. `collection_items`: collection_id, video_id, added_at.
+- `moods`: id, user_id, name, icon, sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
+- `visibility`: subject (`guest` or a user_id), mode (`all` / `all_except` / `only`), plus `visibility_sources` listing source ids (section 8).
+
+Each user gets two built-in collections on creation:
+- **Liked**: every like is added automatically, and removing the like removes it. It can't be edited by hand, renamed or deleted.
+- **Favourites**: hand-picked, can't be renamed or deleted. **(assumed)** Joe asked for a Liked collection; Favourites is kept from the original design. Drop it if it's not wanted.
+
+## 5. Scoring
+
+- **A like** adds to the score of the video's **creator** and **every one of its tags**.
+- **A dislike** counts against the **creator only**. Tags are never marked down.
+- Changing or removing a verdict reverses the old effect first.
+- Creator score: smoothed like ratio, e.g. `(likes + 1) / (likes + dislikes + 2)`, so an unseen creator is 0.5.
+- Tag score: tags only collect likes, so use a saturating count, e.g. `1 - 1 / (1 + likes / k)` with `k` around 3, so 0 is neutral and it climbs towards 1.
+- A video's **preference score** is a blend of its creator score and its best few tag scores (weights in config).
+- Keep all formulas in `services/scoring.py` so they are easy to tune. Show scores on the Taste screen.
+
+## 6. Feed and ranking
+
+- The feed shows **unwatched videos only**, from sources visible to the viewer (section 8), excluding hidden videos, creators and tags.
+- A video counts as **watched** once it has had a verdict or has played for at least `WATCHED_SECONDS` (default 3) **(assumed)**. Watched videos stay reachable through collections, moods, the Liked collection and history, just not the main feed.
+- **Ranking**: popularity first, with a slight lean towards the user's taste:
+
+  `rank = (1 - w) * popularity + w * preference`, with `w` = `PREFERENCE_WEIGHT`, default `0.2`.
+
+- **Popularity** comes from the source site's metrics, normalised to 0 to 1 **within each source**, because view counts on different sites aren't comparable:
+  - Based mainly on log view count, plus an engagement bonus from like and comment counts relative to views.
+  - Adjust for age so a two-day-old video with 200k views can beat a two-year-old video with 1M (e.g. views per day since publish, with a floor).
+  - Videos with missing metrics get the source's median.
+  - Keep this in `services/ranking.py`, with the weights in config.
+- **Guests** get the popularity order only (`w = 0`). Their watched list is kept in the browser's localStorage so they don't see repeats.
+- Feed filters: mood, collection, creator, tag, source, plus liked and disliked history. Filtered views use the same player but show watched videos too.
+- The API returns the feed in pages (e.g. 10 at a time) and the front end requests the next page before running out.
+
+## 7. Front end
+
+Mobile-first, dark theme, full-bleed video. **The video should be covered as little as possible.**
+
+### Player screen (main)
+
+- One video fills the screen, autoplays (muted until the first tap, then sound is remembered), loops.
+- The only permanent overlays are a small, semi-transparent **burger icon at the top right** and a small mute icon. The title and creator line at the bottom fades out after a few seconds and comes back on tap.
+- **Scroll up / down**: next or previous video, with snap scrolling.
+- **Swipe right**: like. **Swipe left**: dislike. The video follows the finger and tilts, a LIKE or NOPE stamp fades in, and releasing past a threshold commits the verdict and moves to the next video. Releasing early snaps it back. Guests can scroll but not swipe.
+- Decide on the gesture axis in the first few pixels so swiping never fights scrolling.
+- **Tap** shows a minimal control row for a few seconds: like, dislike, add to collection, info, undo last verdict. It hides again on its own.
+- **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it.
+- Preload the next two videos (and the previous one) so scrolling is instant; unload ones that are far away to save memory.
+
+### Burger menu
+
+Slides in from the right over the video, and closes when you tap outside it. Items:
+- Feed
+- Moods
+- Collections (Liked, Favourites, custom)
+- Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
+- Settings: change password, sound default, autoplay
+- **Admin** (shown only to admins)
+- Log in / log out
+
+No bottom bar.
+
+### Admin menu (admins only)
+
+Every admin route and API checks the role on the server; hiding the menu item isn't the protection.
+
+- **Media library**: search and filter all videos (by source, creator, tag, status, date, popularity), view metadata and metrics, edit title and tags, hide or unhide, delete (removes the DB rows, video, thumbnail and metadata JSON), re-download, refresh metrics.
+- **Tags**: list with video counts, rename, merge, hide, delete. "Watch this tag" on a source that has a tag suffix.
+- **Creators**: list with video counts and scores, edit, merge, hide. "Watch this creator" on their source.
+- **Sources**: add, edit or disable websites, including base URL and the creator and tag URL suffixes, with a preview of the URL each would build.
+- **Watches**: section 11. List, add (creator, tag or URL), enable or disable, check now, see the next run, last result, new videos found and errors.
+- **Users**: create users, set role, reset password, disable.
+- **Visibility**: section 8.
+- **Importer**: job queue and history, yt-dlp version, installed plugins (section 11), cookies file status, and a button to update yt-dlp.
+
+## 8. Source visibility
+
+An admin sets which sources each viewer can see, for **guests**, **themselves** and **each user**. Each one has a mode:
+
+| Mode | Meaning |
+|---|---|
+| `all` | All sources, including ones added later. |
+| `all_except` | All sources except the listed ones. New sources are visible automatically. |
+| `only` | Only the listed sources. New sources are **not** visible until added. |
+
+- Default for new users: `all`. Default for guests: `only` with an empty list (guests see nothing until an admin allows it).
+- Visibility applies everywhere a viewer sees videos: the feed, moods, collections, search, video URLs and thumbnails. A video from a source the viewer can't see returns 404.
+- Admin screens always show everything.
+
+## 9. Video storage and playback
+
+Files on the shared media volume:
+
+```
+/media/videos/<platform>/<external_id>.mp4
+/media/thumbs/<platform>/<external_id>.jpg
+/media/metadata/<platform>/<external_id>.json
+```
+
+- **Keep the full metadata for every imported video** in the JSON file: the yt-dlp info JSON, plus a small `tastebud` block with the watch that found it, import time and metric refresh times. Write it on import and update it whenever metrics are refreshed. The DB holds what the app queries; the JSON is the full record and must be enough to rebuild the DB.
+- Download as **H.264 video + AAC audio in MP4**, max 1080p, so every browser plays it natively. Use yt-dlp format selection to prefer that, and ffmpeg to remux or transcode only when needed. Use `-movflags +faststart` so playback starts straight away.
+- `tastebud` serves video with **HTTP range requests** (FastAPI `FileResponse`; check seeking works on Android Chrome and iOS Safari). Video and thumbnail URLs check the viewer's visibility.
+- A nightly check marks videos whose file has gone as `missing` and hides them from the feed.
+- Admin "rebuild from metadata" action: re-import any JSON files on disk that aren't in the DB.
+
+## 10. APIs
+
+### tastebud REST API (`/api/v1`)
+
+Used by the front end (session cookie, CSRF protection on writes) and documented by FastAPI's OpenAPI page.
+
+- Feed: `GET /feed?filter=...&cursor=...`
+- Videos: `GET /videos/{id}`, `PUT /videos/{id}/verdict`, `DELETE /videos/{id}/verdict`, `POST /videos/{id}/view`
+- Collections and moods: CRUD plus items or rules
+- Scores: `GET /scores?type=creator|tag`
+- Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
+
+### tastebud internal API (`/internal`)
+
+Bearer token (`IMPORTER_TOKEN`), only for the importer, not routed through SWAG.
+
+- `POST /internal/videos`: register a downloaded video with its metadata (platform, external_id, title, description, creator, tags, duration, dimensions, file, thumb and metadata paths, published_at, metrics). Idempotent on platform + external_id.
+- `POST /internal/metrics`: bulk update of popularity metrics for existing videos.
+
+### Importer API
+
+Bearer token (`IMPORTER_API_TOKEN`). Called by `tastebud`'s admin menu over the compose network; not exposed through SWAG.
+
+- `POST /api/import` with `{ "url": "..." }`: one-off download of a single video or playlist.
+- Watches: `GET /api/watches`, `POST /api/watches`, `PATCH /api/watches/{id}`, `DELETE /api/watches/{id}`, `POST /api/watches/{id}/check`, `GET /api/schedule` (today's order and times).
+- Jobs: `GET /api/jobs`, `GET /api/jobs/{id}`.
+- Plugins: `GET /api/plugins`, `POST /api/plugins` (upload), `DELETE /api/plugins/{name}`.
+- `POST /api/ytdlp/update`, `DELETE /api/videos/{platform}/{external_id}` (remove files).
+
+## 11. Importer behaviour
+
+### Watches
+
+A watch is something the importer checks for new videos:
+
+| Type | URL |
+|---|---|
+| `creator` | source `base_url` + `creator_url_suffix` with `{name}` = handle, e.g. `https://www.youtube.com/@andy_cooks/shorts` |
+| `tag` | source `base_url` + `tag_url_suffix` with `{name}` = tag, e.g. `https://www.youtube.com/hashtag/pasta/shorts` |
+| `url` | Any channel or playlist URL entered by hand |
+
+- Watches are added and managed in the admin menu (Watches screen, or "Watch this creator / tag" buttons).
+- Each check downloads **only new content**. Use a yt-dlp download archive plus the importer DB, so nothing is downloaded twice and videos an admin deleted aren't fetched again.
+- A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Later checks stop once they reach videos already seen.
+
+### Scheduling (avoiding "too many requests")
+
+- Every day at midnight `Australia/Sydney`, build that day's schedule: **shuffle the enabled watches into a new random order** and **space them evenly across the 24 hours** (interval = 24h / number of watches), with a little random jitter on each start time (e.g. up to 10% of the interval).
+- A watch added during the day goes into the largest remaining gap. "Check now" runs it immediately and doesn't change the rest of the schedule.
+- Only one watch runs at a time. Downloads within a watch run one at a time with yt-dlp's sleep options between requests (`--sleep-requests`, `--sleep-interval`, values in env).
+- On HTTP 429 or a similar rate-limit error, stop that watch, put the source in a cooldown (env, default 2 hours, doubling on repeats), and skip that source's watches until the cooldown ends. Show it in the admin menu.
+
+### Popularity metrics
+
+- On download, store every popularity metric yt-dlp provides (`view_count`, `like_count`, `comment_count`, `repost_count`, `channel_follower_count`, plus `upload_date` / `timestamp`).
+- Refresh metrics while videos are young: when a watch runs, take the metrics from the listing for videos already imported and send them in bulk to `/internal/metrics`. Videos older than `METRICS_REFRESH_DAYS` (default 30) stop being refreshed. **(assumed)**
+- Refreshes also update the metadata JSON.
+
+### Metadata and tags
+
+- Write the info JSON to `/media/metadata/<platform>/<external_id>.json` for every video (section 9).
+- Tags come from yt-dlp `tags`, `categories` and hashtags in the title and description, lowercased and de-duplicated. Creator = uploader / channel handle.
+
+### yt-dlp plugins
+
+- Plugins live on a volume at `/data/yt-dlp-plugins` and are loaded with yt-dlp's plugin directory support (follow yt-dlp's plugin folder layout, `<plugin>/yt_dlp_plugins/...`).
+- Admins can upload a plugin as a zip, remove one, and see which plugins and extra extractors loaded, in the admin menu. Joe can also drop a plugin into the folder directly.
+- Optional `EXTRA_PIP_PACKAGES` env var, installed when the container starts, for plugins distributed on PyPI.
+- Reload yt-dlp after a plugin change (restart the worker), and show load errors rather than failing silently.
+
+### Other
+
+- Optional cookies file per source (path in env or uploaded in admin) for sites that need a login. Never commit it or log its contents.
+- Log a clear error when yt-dlp fails because it's out of date. The admin update button and the README cover updating it.
+
+## 12. Deployment
+
+- **Production**: Joe's **Unraid** server with the **Docker Compose Manager** plugin, behind his **SWAG** reverse proxy, **reachable from the internet**.
+- **Development**: Windows with Docker Desktop, in `C:\Users\JoeGibson\Claude Code\Test`.
+- `docker-compose.yml` with both services and volumes for `/data` (each service's DB, config, plugins, cookies) and `/media` (shared). Unraid-friendly paths in `.env.example` (e.g. `/mnt/user/appdata/tastebud` and `/mnt/user/media/tastebud`) and `PUID` / `PGID` so files are owned correctly.
+- Only `tastebud` is exposed through SWAG. The importer and `/internal` routes stay on the compose network.
+- Sample SWAG conf in `deploy/swag/` with range-request friendly settings (no buffering of video responses) and the `/internal` path blocked.
+- Because it's internet-facing: secure, HttpOnly, SameSite cookies; CSRF protection; login rate limiting (e.g. 5 failures per 15 minutes per account and per IP); minimum password length 12; trusted proxy headers configured for SWAG so the real client IP is used.
+- Health check endpoints on both services.
+- Nightly SQLite backup of both DBs into `/data/backups`, keep 14 days.
+
+## 13. Project structure
+
+```
+tastebud/                 web app service
+  app/
+    main.py config.py db.py
+    models/ schemas/
+    services/             feed, ranking, scoring, verdicts, collections,
+                          moods, visibility, media, users
+    routers/              api_v1, admin, internal, web
+  static/
+    index.html manifest.webmanifest sw.js
+    css/ js/ icons/ vendor/
+  migrations/ tests/
+  Dockerfile
+importer/                 importer service
+  app/
+    main.py config.py db.py
+    services/             downloader, watches, schedule, metrics,
+                          metadata, plugins, tastebud_client
+    routers/
+  migrations/ tests/
+  Dockerfile
+deploy/swag/
+docker-compose.yml
+.env.example
+VERSION
+CHANGELOG.md
+README.md
+CLAUDE.md
+```
+
+Business logic lives in `services/`. Routers stay thin.
+
+## 14. Build phases
+
+Work through these in order. Finish, test and commit each phase before starting the next. Tick them off here as they complete.
+
+- [ ] **Phase 1: Foundation**: (only after the section 0 git setup is confirmed) skeleton, both Dockerfiles and compose, config, DBs and migrations, users and roles, login, first admin from env, health checks.
+- [ ] **Phase 2: Importer**: sources with URL suffixes (seed YouTube), one-off import, metadata JSON, metrics, registration via the internal API, job history. Test with the test feed (section 15).
+- [ ] **Phase 3: Player**: PWA shell, full-screen vertical player, burger menu, range-request serving, preloading, info sheet, guest mode.
+- [ ] **Phase 4: Verdicts and feed**: swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
+- [ ] **Phase 5: Library**: collections, moods with rules, filtered views, Taste screen.
+- [ ] **Phase 6: Watches**: creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
+- [ ] **Phase 7: Admin**: media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
+- [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
+- [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends.
+
+## 15. Testing
+
+- **Test feed**: `https://www.youtube.com/@andy_cooks/shorts`. Use it as a creator watch on the YouTube source (`base_url` `https://www.youtube.com`, creator suffix `/@{name}/shorts`, tag suffix `/hashtag/{name}/shorts`). Keep live tests small (e.g. limit 5 videos) and mark them so they don't run on every `pytest` (e.g. `pytest -m live`).
+- Unit tests for: scoring (likes hit creator and tags, dislikes hit creator only, reversal), ranking and popularity normalisation, watched rules, visibility modes (including new sources under each mode), schedule building (even spacing, daily shuffle, gap insertion), importer URL building from suffixes, "new content only", and every API endpoint's role checks.
+- Test the player on a real phone (Android Chrome at minimum) before ticking off Phase 3 or 4.
+
+## 16. Conventions
+
+- **Versioning**: semantic version in `VERSION`, starting at `0.1.0`. Increment the patch number (`0.1.x`) on every change, and add a line to `CHANGELOG.md`. Show the version on the Settings screen.
+- **Git**: repo `https://github.com/JoeGibson001/musical-octo-disco.git`, pushed as the **JoeGibson001** GitHub account. This PC's global git config belongs to a different account, so this repo uses **repo-level** settings only. Never change the global git config or the credentials stored for other accounts.
+  - The remote URL includes the username, so Git Credential Manager uses the JoeGibson001 sign-in for this repo: `https://JoeGibson001@github.com/JoeGibson001/musical-octo-disco.git`
+  - `user.name` and `user.email` are set with `git config` (no `--global`) inside the repo.
+  - Before the first push, check with `git config user.name` and `git remote -v`. If a push fails with a 403 or "permission denied", stop and tell Joe rather than trying other credentials.
+- **End of every change**: finish with one copy/paste PowerShell block that runs the git commands first (`git add`, `git commit`, `git push`), followed by the Docker build and restart command. Example:
+
+```powershell
+git add -A
+git commit -m "v0.1.5: add undo for last verdict"
+git push
+docker compose build; docker compose up -d
+```
+
+- Australian English in the UI ("Favourites", "colour").
+- Dates shown as `5 Dec 2026`, times in `Australia/Sydney`. Store UTC in the DBs.
+- Type hints everywhere. Format with `ruff format`, lint with `ruff check`. Run `pytest` before each commit.
+- Never log tokens, passwords or cookies.
+- Ask before adding a new dependency that is not listed in section 3.

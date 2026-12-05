@@ -17,6 +17,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "data_dir": tmp_path / "data",
         "media_dir": tmp_path / "media",
+        "secrets_dir": tmp_path / "secrets",
         "api_token": API_TOKEN,
         "tastebud_url": "http://tastebud.invalid",
         "tastebud_token": "internal-test-token",

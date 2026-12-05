@@ -141,6 +141,12 @@ def test_internal_accepts_token(client: TestClient) -> None:
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize("header", ["X-Forwarded-For", "X-Real-IP", "X-Forwarded-Host"])
+def test_internal_hidden_through_proxy(client: TestClient, header: str) -> None:
+    headers = {"Authorization": f"Bearer {INTERNAL_TOKEN}", header: "203.0.113.9"}
+    assert client.get("/internal/ping", headers=headers).status_code == 404
+
+
 def test_internal_not_in_openapi(client: TestClient) -> None:
     paths = client.get("/api/openapi.json").json()["paths"]
     assert not any(p.startswith("/internal") for p in paths)

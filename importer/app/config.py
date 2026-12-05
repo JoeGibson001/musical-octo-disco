@@ -24,6 +24,8 @@ def read_version() -> str:
 class Settings:
     data_dir: Path = Path("/data")
     media_dir: Path = Path("/media")
+    # Shared with tastebud; holds generated service tokens.
+    secrets_dir: Path = Path("/secrets")
     database_url: str = ""
     # Token tastebud's admin menu uses to call this importer's API.
     api_token: str = field(default="", repr=False)
@@ -51,6 +53,7 @@ class Settings:
         return cls(
             data_dir=Path(_env("DATA_DIR", "/data")),
             media_dir=Path(_env("MEDIA_DIR", "/media")),
+            secrets_dir=Path(_env("SECRETS_DIR", "/secrets")),
             database_url=_env("DATABASE_URL"),
             api_token=_env("IMPORTER_API_TOKEN"),
             tastebud_url=_env("TASTEBUD_URL", "http://tastebud:8000"),

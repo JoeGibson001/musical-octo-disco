@@ -86,7 +86,14 @@ def bearer_token_matches(request: Request, expected: str) -> bool:
     return hmac.compare_digest(token.strip().encode(), expected.encode())
 
 
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded")
+
+
 def require_importer_token(request: Request, settings: SettingsDep) -> None:
+    # The importer calls us directly on the compose network. Anything that came
+    # through a reverse proxy (SWAG) is from outside, so /internal doesn't exist.
+    if any(h in request.headers for h in PROXY_HEADERS):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     if not bearer_token_matches(request, settings.importer_token):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,

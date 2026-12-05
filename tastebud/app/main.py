@@ -12,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import create_db_engine, run_migrations
+from app.generated_secrets import with_generated_secrets
 from app.routers import admin, api_v1, health, internal, web
 from app.services import auth, users
 
@@ -41,7 +42,7 @@ def _configure_logging() -> None:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or Settings.from_env()
+    settings = with_generated_secrets(settings or Settings.from_env())
     _configure_logging()
 
     engine = create_db_engine(settings.database_url)

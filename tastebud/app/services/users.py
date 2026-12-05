@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import secrets
+from pathlib import Path
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -165,21 +168,39 @@ def change_own_password(
     db.commit()
 
 
+INITIAL_PASSWORD_FILE = "initial-admin-password.txt"
+
+
+def _write_initial_password(settings: Settings, username: str, password: str) -> Path:
+    path = settings.data_dir / INITIAL_PASSWORD_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(
+            f"Tastebud first admin\nusername: {username}\npassword: {password}\n\n"
+            "Log in, change this password in Settings, then delete this file.\n"
+        )
+    return path
+
+
 def ensure_initial_admin(db: Session, settings: Settings) -> User | None:
-    """Create the first admin from ADMIN_USERNAME / ADMIN_PASSWORD if there are no users."""
+    """Create the first admin if there are no users.
+
+    Uses ADMIN_USERNAME / ADMIN_PASSWORD. Without ADMIN_PASSWORD a random password
+    is generated and written to <data>/initial-admin-password.txt (never logged).
+    """
     if count_users(db) > 0:
         return None
-    if not settings.admin_username or not settings.admin_password:
-        log.warning(
-            "No users exist and ADMIN_USERNAME / ADMIN_PASSWORD are not set, "
-            "so no admin account was created."
-        )
+    if not settings.admin_username:
+        log.warning("No users exist and ADMIN_USERNAME is empty, so no admin was created.")
         return None
+    generated = not settings.admin_password
+    password = secrets.token_urlsafe(15) if generated else settings.admin_password
     try:
-        return create_user(
+        user = create_user(
             db,
             username=settings.admin_username,
-            password=settings.admin_password,
+            password=password,
             role=ROLE_ADMIN,
             settings=settings,
         )
@@ -187,3 +208,7 @@ def ensure_initial_admin(db: Session, settings: Settings) -> User | None:
         db.rollback()
         log.error("Could not create the first admin from ADMIN_USERNAME / ADMIN_PASSWORD: %s", exc)
         return None
+    if generated:
+        path = _write_initial_password(settings, user.username, password)
+        log.warning("First admin %r created. Its password is in %s", user.username, path)
+    return user

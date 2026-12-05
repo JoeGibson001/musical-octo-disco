@@ -4,7 +4,8 @@
   --card: #16161a;
   --text: #f2f2f2;
   --muted: #9a9aa3;
-  --accent: #ff4f6d;
+  --navy: #14213d;
+  --accent: #e63946;
   --error: #ff7a7a;
   --radius: 14px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -32,8 +33,12 @@ body {
   padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
 }
 
+.logo {
+  border-radius: 22px;
+}
+
 .brand {
-  margin: 0;
+  margin: -0.5rem 0 0;
   font-size: 2rem;
   letter-spacing: 0.02em;
 }

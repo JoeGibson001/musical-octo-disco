@@ -36,6 +36,8 @@ def read_version() -> str:
 class Settings:
     data_dir: Path = Path("/data")
     media_dir: Path = Path("/media")
+    # Shared with the importer; holds generated service tokens.
+    secrets_dir: Path = Path("/secrets")
     database_url: str = ""
     admin_username: str = ""
     admin_password: str = field(default="", repr=False)
@@ -62,8 +64,9 @@ class Settings:
         return cls(
             data_dir=Path(_env("DATA_DIR", "/data")),
             media_dir=Path(_env("MEDIA_DIR", "/media")),
+            secrets_dir=Path(_env("SECRETS_DIR", "/secrets")),
             database_url=_env("DATABASE_URL"),
-            admin_username=_env("ADMIN_USERNAME"),
+            admin_username=_env("ADMIN_USERNAME", "admin"),
             admin_password=os.environ.get("ADMIN_PASSWORD", ""),
             importer_token=_env("IMPORTER_TOKEN"),
             importer_api_token=_env("IMPORTER_API_TOKEN"),

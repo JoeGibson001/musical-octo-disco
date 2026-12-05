@@ -6,8 +6,8 @@ PUID="${PUID:-99}"
 PGID="${PGID:-100}"
 
 if [ "$(id -u)" = "0" ]; then
-    mkdir -p "$DATA_DIR"
-    chown -R "$PUID:$PGID" "$DATA_DIR"
+    mkdir -p "$DATA_DIR" "$SECRETS_DIR"
+    chown -R "$PUID:$PGID" "$DATA_DIR" "$SECRETS_DIR"
     # Media can be large, so only fix ownership of the top-level folders.
     for dir in "$MEDIA_DIR" "$MEDIA_DIR/videos" "$MEDIA_DIR/thumbs" "$MEDIA_DIR/metadata"; do
         mkdir -p "$dir"

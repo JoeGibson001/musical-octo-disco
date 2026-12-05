@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.config import Settings
 from app.db import create_db_engine, run_migrations
+from app.generated_secrets import with_generated_secrets
 from app.routers import api, health
 
 log = logging.getLogger(__name__)
@@ -22,7 +23,7 @@ def _configure_logging() -> None:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    settings = settings or Settings.from_env()
+    settings = with_generated_secrets(settings or Settings.from_env())
     _configure_logging()
 
     engine = create_db_engine(settings.database_url)
@@ -33,8 +34,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for path in (settings.data_dir, settings.plugin_dir, *settings.media_subdirs):
             path.mkdir(parents=True, exist_ok=True)
         run_migrations(settings.database_url)
-        if not settings.api_token:
-            log.warning("IMPORTER_API_TOKEN is not set, so the importer API rejects every call.")
         log.info("Tastebud importer %s started", settings.version)
         yield
         engine.dispose()

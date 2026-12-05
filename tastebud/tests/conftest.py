@@ -22,6 +22,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
         "data_dir": tmp_path,
         "media_dir": tmp_path / "media",
+        "secrets_dir": tmp_path / "secrets",
         "database_url": f"sqlite:///{(tmp_path / 'tastebud.db').as_posix()}",
         "admin_username": ADMIN_USERNAME,
         "admin_password": ADMIN_PASSWORD,

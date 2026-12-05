@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.1 - 5 Dec 2026
+
+- Unraid deployment: `deploy/unraid/docker-compose.yml` builds from GitHub, publishes on port 5001 to match SWAG's `tb.subdomain.conf`, and trusts SWAG's forwarded client IP.
+- Service tokens are generated on first start into a shared `/secrets` folder; the first admin's password is generated into `initial-admin-password.txt` when `ADMIN_PASSWORD` is empty. No secrets need typing in.
+- `/internal` returns 404 for anything that came through a reverse proxy.
+- Logo pack icons added (favicon, app icons, login page).
+
 ## 0.1.0 - 5 Dec 2026
 
 Phase 1: Foundation.

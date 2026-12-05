@@ -1,7 +1,8 @@
 name: tastebud
 
-# Settings come from .env (copy .env.example). Paths left unset use named
-# Docker volumes, which is what development on Windows uses.
+# Local development (Windows, Docker Desktop). Settings come from .env (see
+# .env.example); paths left unset use named Docker volumes. Unraid uses
+# deploy/unraid/docker-compose.yml instead.
 
 services:
   tastebud:
@@ -18,14 +19,15 @@ services:
       TZ: ${TZ:-Australia/Sydney}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      IMPORTER_TOKEN: ${IMPORTER_TOKEN:?Set IMPORTER_TOKEN in .env}
-      IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:?Set IMPORTER_API_TOKEN in .env}
+      IMPORTER_TOKEN: ${IMPORTER_TOKEN:-}
+      IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:-}
       IMPORTER_URL: http://tastebud-importer:8000
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       SESSION_DAYS: ${SESSION_DAYS:-365}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     volumes:
       - ${TASTEBUD_DATA_PATH:-tastebud-data}:/data
+      - ${SECRETS_PATH:-tastebud-secrets}:/secrets
       - ${MEDIA_PATH:-tastebud-media}:/media:ro
     ports:
       - "${TASTEBUD_PORT:-8000}:8000"
@@ -42,15 +44,17 @@ services:
       PUID: ${PUID:-99}
       PGID: ${PGID:-100}
       TZ: ${TZ:-Australia/Sydney}
-      IMPORTER_TOKEN: ${IMPORTER_TOKEN:?Set IMPORTER_TOKEN in .env}
-      IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:?Set IMPORTER_API_TOKEN in .env}
+      IMPORTER_TOKEN: ${IMPORTER_TOKEN:-}
+      IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:-}
       TASTEBUD_URL: http://tastebud:8000
     volumes:
       - ${IMPORTER_DATA_PATH:-importer-data}:/data
+      - ${SECRETS_PATH:-tastebud-secrets}:/secrets
       - ${MEDIA_PATH:-tastebud-media}:/media
     # Not published: only tastebud talks to the importer, over the compose network.
 
 volumes:
   tastebud-data:
   importer-data:
+  tastebud-secrets:
   tastebud-media:

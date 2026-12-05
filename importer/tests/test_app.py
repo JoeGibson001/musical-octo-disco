@@ -44,7 +44,11 @@ def test_api_status(client: TestClient, auth: dict[str, str]) -> None:
     assert body["ffmpeg"]  # installed in the image
 
 
-def test_api_closed_when_no_token_configured(tmp_path: Path) -> None:
+def test_token_generated_when_not_configured(tmp_path: Path) -> None:
     app = create_app(make_settings(tmp_path, api_token=""))
+    token = (tmp_path / "secrets" / "importer_api_token").read_text().strip()
+    assert len(token) == 64
     with TestClient(app) as client:
         assert client.get("/api/status", headers={"Authorization": "Bearer "}).status_code == 401
+        ok = client.get("/api/status", headers={"Authorization": f"Bearer {token}"})
+        assert ok.status_code == 200

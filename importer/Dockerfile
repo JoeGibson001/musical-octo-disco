@@ -22,6 +22,7 @@ WORKDIR /src/importer
 FROM base AS runtime
 ENV DATA_DIR=/data \
     MEDIA_DIR=/media \
+    SECRETS_DIR=/secrets \
     PUID=99 \
     PGID=100 \
     HOME=/tmp \

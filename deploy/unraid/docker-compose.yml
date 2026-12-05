@@ -1,0 +1,65 @@
+# Unraid deployment (Docker Compose Manager stack "tastebud").
+#
+# Builds straight from GitHub (the repo is public), so Unraid needs no copy of
+# the source. pull_policy: build makes "Compose Up" rebuild from the latest
+# commit on main every time, which is how the stack is updated.
+#
+# SWAG: appdata/linuxserver-swag/nginx/proxy-confs/tb.subdomain.conf proxies
+# tb.* to http://10.38.1.2:5001, so tastebud is published on host port 5001.
+#
+# No secrets here: service tokens are generated into /secrets on first start,
+# and the first admin's password is written to
+# /mnt/user/appdata/tastebud/tastebud/initial-admin-password.txt
+
+name: tastebud
+
+services:
+  tastebud:
+    build:
+      context: https://github.com/JoeGibson001/musical-octo-disco.git#main
+      dockerfile: tastebud/Dockerfile
+      target: runtime
+    image: tastebud:latest
+    pull_policy: build
+    container_name: tastebud
+    restart: unless-stopped
+    environment:
+      PUID: "99"
+      PGID: "100"
+      TZ: Australia/Sydney
+      ADMIN_USERNAME: admin
+      IMPORTER_URL: http://tastebud-importer:8000
+      COOKIE_SECURE: "true"
+      SESSION_DAYS: "365"
+      # SWAG reaches us through Docker's bridge, so trust X-Forwarded-For from there.
+      FORWARDED_ALLOW_IPS: 172.16.0.0/12
+    volumes:
+      - /mnt/user/appdata/tastebud/tastebud:/data
+      - /mnt/user/appdata/tastebud/secrets:/secrets
+      - /mnt/user/transcode/tastebud:/media:ro
+    ports:
+      - "5001:8000"
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/JoeGibson001/musical-octo-disco/main/tastebud/static/icons/icon-192.png
+      net.unraid.docker.webui: http://[IP]:[PORT:5001]/
+
+  tastebud-importer:
+    build:
+      context: https://github.com/JoeGibson001/musical-octo-disco.git#main
+      dockerfile: importer/Dockerfile
+      target: runtime
+    image: tastebud-importer:latest
+    pull_policy: build
+    container_name: tastebud-importer
+    restart: unless-stopped
+    environment:
+      PUID: "99"
+      PGID: "100"
+      TZ: Australia/Sydney
+      TASTEBUD_URL: http://tastebud:8000
+    volumes:
+      - /mnt/user/appdata/tastebud/importer:/data
+      - /mnt/user/appdata/tastebud/secrets:/secrets
+      - /mnt/user/transcode/tastebud:/media
+    labels:
+      net.unraid.docker.icon: https://raw.githubusercontent.com/JoeGibson001/musical-octo-disco/main/tastebud/static/icons/icon-192.png

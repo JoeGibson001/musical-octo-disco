@@ -6,8 +6,8 @@ PUID="${PUID:-99}"
 PGID="${PGID:-100}"
 
 if [ "$(id -u)" = "0" ]; then
-    mkdir -p "$DATA_DIR"
-    chown -R "$PUID:$PGID" "$DATA_DIR"
+    mkdir -p "$DATA_DIR" "$SECRETS_DIR"
+    chown -R "$PUID:$PGID" "$DATA_DIR" "$SECRETS_DIR"
     exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups -- "$@"
 fi
 

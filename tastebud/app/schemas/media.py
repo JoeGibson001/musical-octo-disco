@@ -98,6 +98,22 @@ class MetricsBulkOut(BaseModel):
     missing: list[str]
 
 
+class ThumbItemIn(BaseModel):
+    platform: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    external_id: str = Field(min_length=1, max_length=255)
+    thumb_path: str = Field(min_length=1, max_length=1024)
+
+
+class ThumbsIn(BaseModel):
+    """Thumbnails the importer made for videos that had none (a frame of the video)."""
+
+    items: list[ThumbItemIn] = Field(max_length=2000)
+
+
+class ThumbsOut(BaseModel):
+    updated: int
+
+
 class SourceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -109,6 +125,7 @@ class SourceOut(BaseModel):
     tag_url_suffix: str
     is_enabled: bool
     use_proxy: bool = True
+    show_links: bool = True
 
 
 SOURCE_SUFFIX = r"^(|/.*\{name\}.*)$"
@@ -125,6 +142,7 @@ class SourceIn(BaseModel):
     tag_url_suffix: str = Field(default="", max_length=255, pattern=SOURCE_SUFFIX)
     is_enabled: bool = True
     use_proxy: bool = True
+    show_links: bool = True
 
 
 class SourcePatch(BaseModel):
@@ -136,6 +154,7 @@ class SourcePatch(BaseModel):
     tag_url_suffix: str | None = Field(default=None, max_length=255, pattern=SOURCE_SUFFIX)
     is_enabled: bool | None = None
     use_proxy: bool | None = None
+    show_links: bool | None = None
 
 
 class ImportIn(BaseModel):

@@ -2,6 +2,14 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.17 - 6 Dec 2026
+
+- Videos from sites that give no thumbnail (e.g. Redgifs) now get one: the importer saves a frame of the video. Videos imported earlier get theirs the next time the importer runs a job.
+- Creators without a profile picture now show the thumbnail of their most popular video, cropped to a circle, until a real picture arrives.
+- Scrolling back up keeps the right order: the active video now comes from the scroll position, the slide stays put when the address bar changes the screen height, and a late "move to next" no longer pulls you forward after you've scrolled yourself.
+- The admin page no longer links video titles or creator names to the source site.
+- New per-source "Link to the site" switch (Admin > Sources). When off, nothing links back to that site: no "Open on" button, no video or creator URLs from the API, and links to it in descriptions show as plain text.
+
 ## 0.1.16 - 6 Dec 2026
 
 - A tap no longer turns the sound on. Sound only changes with the mute button; the Sound setting is gone.

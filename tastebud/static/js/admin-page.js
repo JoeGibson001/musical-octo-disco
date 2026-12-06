@@ -321,11 +321,7 @@ function renderVideos() {
           )
         : [el("span", { className: "muted small" }, "No tags")];
       body.replaceChildren(
-        el(
-          "div",
-          { className: "ap-name" },
-          el("a", { href: video.original_url, target: "_blank", rel: "noopener noreferrer" }, video.title || "(no title)"),
-        ),
+        el("div", { className: "ap-name" }, video.title || "(no title)"),
         el("div", { className: "ap-meta" }, ...meta),
         el("div", { className: "ap-chips" }, ...tags),
         el(
@@ -765,8 +761,16 @@ function renderCreators() {
       el(
         "div",
         { className: "ap-name" },
-        c.avatar_url ? el("img", { className: "avatar", src: c.avatar_url, alt: "", loading: "lazy" }) : null,
-        c.url ? el("a", { href: c.url, target: "_blank", rel: "noopener noreferrer" }, c.name) : c.name,
+        c.avatar_url
+          ? el("img", {
+              className: "avatar",
+              src: c.avatar_url,
+              alt: "",
+              loading: "lazy",
+              onError: (e) => e.target.remove(),
+            })
+          : null,
+        c.name,
       ),
       el("div", { className: "ap-meta" }, c.handle ? el("span", {}, `@${c.handle}`) : null, el("span", {}, c.source_name)),
       el(
@@ -892,6 +896,15 @@ function sourceCard(s) {
           toast(on ? `${s.name} goes through the proxy.` : `${s.name} connects directly.`);
         }),
         el("span", {}, "Use the proxy"),
+      ),
+      el(
+        "span",
+        { className: "ap-meta" },
+        switchInput(s.show_links !== false, `${s.name} links back to the site`, async (on) => {
+          Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { show_links: on }));
+          toast(on ? `Videos link back to ${s.name}.` : `Nothing links back to ${s.name} now.`);
+        }),
+        el("span", {}, "Link to the site"),
       ),
     ),
     ...fields.nodes,

@@ -364,14 +364,22 @@ function openInfo(item) {
   const description = el(
     "div",
     { className: "description" },
-    richText(item.description || "", { tags: item.tags, onTag: (tag) => openEntity("tag", tag, item) }),
+    richText(item.description || "", {
+      tags: item.tags,
+      onTag: (tag) => openEntity("tag", tag, item),
+      noLinkHosts: item.source.link_hosts || [],
+    }),
   );
 
-  const original = el(
-    "a",
-    { className: "button small", href: item.original_url, target: "_blank", rel: "noopener noreferrer" },
-    `Open on ${item.source.name}`,
-  );
+  // No way back to the source site when an admin has turned its links off.
+  const original =
+    item.source.links !== false && item.original_url
+      ? el(
+          "a",
+          { className: "button small", href: item.original_url, target: "_blank", rel: "noopener noreferrer" },
+          `Open on ${item.source.name}`,
+        )
+      : null;
 
   const body = el(
     "div",
@@ -380,7 +388,7 @@ function openInfo(item) {
     factList,
     item.tags.length ? tags : null,
     item.description ? description : el("p", { className: "muted" }, "No description."),
-    el("p", {}, original),
+    original ? el("p", {}, original) : null,
   );
   openOverlay({ title: item.title || "Untitled", body });
 }

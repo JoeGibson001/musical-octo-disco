@@ -14,6 +14,8 @@ from app.schemas.media import (
     MetricsBulkIn,
     MetricsBulkOut,
     SourceOut,
+    ThumbsIn,
+    ThumbsOut,
     VideoIn,
     VideoRegisteredOut,
 )
@@ -59,3 +61,13 @@ def set_creator_avatar(body: CreatorAvatarIn, db: DbDep) -> CreatorAvatarOut:
     except media.MediaError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     return CreatorAvatarOut(updated=updated)
+
+
+@router.post("/thumbs", response_model=ThumbsOut)
+def set_thumbs(body: ThumbsIn, db: DbDep) -> ThumbsOut:
+    """Fill in thumbnails for videos that have none. Never replaces an existing one."""
+    try:
+        updated = media.fill_missing_thumbs(db, body.items)
+    except media.MediaError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return ThumbsOut(updated=updated)

@@ -21,6 +21,7 @@ class FakeTastebud:
         self.metrics: list[dict[str, Any]] = []
         self.avatars: list[tuple[str, dict[str, Any]]] = []
         self.fail_register = False
+        self.thumbs: list[dict[str, str]] = []
 
     def register_video(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.fail_register:
@@ -35,6 +36,10 @@ class FakeTastebud:
     def set_creator_avatar(self, platform: str, creator: dict[str, Any]) -> dict[str, Any]:
         self.avatars.append((platform, creator))
         return {"updated": True}
+
+    def set_thumbs(self, items: list[dict[str, str]]) -> dict[str, Any]:
+        self.thumbs.extend(items)
+        return {"updated": len(items)}
 
 
 def _info(vid: str, **extra: Any) -> dict[str, Any]:
@@ -64,6 +69,7 @@ class FakeDownloader:
         self.views = 1000
         self.avatar: Path | None = None  # the picture fetch_avatar "downloads"
         self.avatar_fetches = 0
+        self.with_thumbs = True  # False: the site gives no thumbnail
 
     def list(self, url: str, limit: int) -> Listing:
         entries = [
@@ -92,8 +98,10 @@ class FakeDownloader:
         workdir.mkdir(parents=True, exist_ok=True)
         video = workdir / f"{vid}.mp4"
         shutil.copy(self.clip, video)
-        thumb = workdir / f"{vid}.jpg"
-        thumb.write_bytes(b"\xff\xd8jpeg")
+        thumb: Path | None = None
+        if self.with_thumbs:
+            thumb = workdir / f"{vid}.jpg"
+            thumb.write_bytes(b"\xff\xd8jpeg")
         self.downloaded.append(vid)
         return DownloadedVideo(_info(vid), "youtube", vid, video, thumb)
 

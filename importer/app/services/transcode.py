@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,3 +84,30 @@ def finalise_mp4(src: Path, dst: Path) -> ProbeResult:
         dst.unlink(missing_ok=True)
         raise TranscodeError(f"ffmpeg failed: {result.stderr.strip()[:500]}")
     return probe(dst)
+
+
+THUMB_WIDTH = 720
+
+
+def frame_thumbnail(src: Path, dst: Path) -> None:
+    """Save one frame of a local video as a JPEG, for sites that give no thumbnail.
+
+    The frame is a second in (or the middle of a shorter clip), at most THUMB_WIDTH
+    wide. ffmpeg only reads the local file.
+    """
+    try:
+        duration = probe(src).duration
+    except TranscodeError:
+        duration = None
+    at = 1.0 if duration is None or duration >= 2 else max(duration / 2, 0.0)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_name(f"{dst.stem}.part.jpg")
+    cmd = [
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{at:.2f}", "-i", str(src),
+        "-frames:v", "1", "-vf", f"scale='min({THUMB_WIDTH},iw)':-2", "-q:v", "3", str(tmp),
+    ]  # fmt: skip
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+    if result.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        raise TranscodeError(f"ffmpeg could not take a frame: {result.stderr.strip()[:300]}")
+    os.replace(tmp, dst)

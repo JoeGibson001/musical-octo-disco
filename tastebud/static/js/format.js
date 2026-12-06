@@ -50,10 +50,21 @@ const TRAILING = /[.,!?;:)\]}'"]+$/;
 
 /**
  * Description text to DOM nodes. URLs become links that open in a new tab;
- * hashtags that match one of the video's tags call onTag(tag). Never uses innerHTML.
+ * hashtags that match one of the video's tags call onTag(tag). URLs on one of
+ * noLinkHosts (or a subdomain of one) stay plain text: the admin has turned off
+ * links to that site. Never uses innerHTML.
  */
-export function richText(text, { tags = [], onTag } = {}) {
+export function richText(text, { tags = [], onTag, noLinkHosts = [] } = {}) {
   const fragment = document.createDocumentFragment();
+  const blocked = (url) => {
+    let host;
+    try {
+      host = new URL(url).hostname.toLowerCase();
+    } catch {
+      return true; // not a real URL: don't link it
+    }
+    return noLinkHosts.some((h) => host === h || host.endsWith(`.${h}`));
+  };
   const byName = new Map(tags.map((t) => [t.name.toLowerCase(), t]));
   let last = 0;
   for (const match of text.matchAll(TOKEN)) {
@@ -64,7 +75,9 @@ export function richText(text, { tags = [], onTag } = {}) {
       if (trail) token = token.slice(0, -trail[0].length);
     }
     fragment.append(text.slice(last, start));
-    if (match[1]) {
+    if (match[1] && blocked(token)) {
+      fragment.append(token);
+    } else if (match[1]) {
       const a = document.createElement("a");
       a.href = token;
       a.textContent = token;

@@ -46,7 +46,7 @@ from app.models import (
 from app.services import avatars, metadata, netguard, watches
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
 from app.services.tastebud_client import TastebudClient, TastebudError
-from app.services.transcode import ProbeResult, finalise_mp4
+from app.services.transcode import ProbeResult, TranscodeError, finalise_mp4, frame_thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,8 @@ RESTART = -1  # queue marker: restart the importer (to load yt-dlp plugin change
 
 DownloaderFactory = Callable[[Settings, LogFn], Downloader]
 Finaliser = Callable[[Path, Path], ProbeResult]
+# Saves one frame of a video (first path) as a JPEG (second path); TranscodeError if not.
+Thumbnailer = Callable[[Path, Path], None]
 
 
 class _JobLog:
@@ -95,6 +97,7 @@ class JobRunner:
         client: TastebudClient,
         downloader_factory: DownloaderFactory = YtDlpDownloader,
         finaliser: Finaliser = finalise_mp4,
+        thumbnailer: Thumbnailer = frame_thumbnail,
         on_restart: Callable[[], None] | None = None,
     ) -> None:
         self.session_factory = session_factory
@@ -102,6 +105,9 @@ class JobRunner:
         self.client = client
         self.downloader_factory = downloader_factory
         self.finaliser = finaliser
+        self.thumbnailer = thumbnailer
+        # Videos imported before frame thumbnails existed get one, once per start.
+        self._thumbs_backfilled = False
         self._queue: queue.Queue[int | None] = queue.Queue()
         self._thread: threading.Thread | None = None
         self.on_restart = on_restart
@@ -190,6 +196,7 @@ class JobRunner:
                     settings = replace(settings, proxy_url="")
                 downloader = self.downloader_factory(settings, write_log)
                 self._retry_unregistered(db, write_log)
+                self._backfill_thumbs(db, write_log)
                 limit = job.max_items or self.settings.default_import_limit
                 listing = downloader.list(job.url, limit)
                 job.found = len(listing.entries)
@@ -457,6 +464,9 @@ class JobRunner:
                 thumb_path = root / paths.thumb
                 thumb_path.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(downloaded.thumb_file, thumb_path)
+            else:
+                # The site gave no thumbnail: take a frame of the video instead.
+                has_thumb = self._make_thumb(video_path, root / paths.thumb, write_log)
             avatar = self._ensure_avatar(downloader, downloaded.platform, info, workdir, write_log)
 
             imported_at = utcnow()
@@ -515,6 +525,46 @@ class JobRunner:
             return
         record.registered = True
         db.commit()
+
+    def _make_thumb(self, video: Path, thumb: Path, write_log: LogFn) -> bool:
+        try:
+            self.thumbnailer(video, thumb)
+        except (TranscodeError, OSError) as exc:
+            write_log(f"No thumbnail for {video.name}: {exc}")
+            return False
+        return True
+
+    def _backfill_thumbs(self, db: Session, write_log: LogFn) -> None:
+        """Frame thumbnails for earlier downloads that have none, sent to tastebud."""
+        if self._thumbs_backfilled:
+            return
+        self._thumbs_backfilled = True
+        root = self.settings.media_dir
+        made: list[tuple[Path, dict[str, str]]] = []
+        for record in db.scalars(select(Download).where(Download.status == DOWNLOAD_OK)):
+            paths = metadata.media_paths(record.platform, record.external_id)
+            thumb, video = root / paths.thumb, root / paths.video
+            if thumb.exists() or not video.is_file():
+                continue
+            if self._make_thumb(video, thumb, write_log):
+                item = {
+                    "platform": record.platform,
+                    "external_id": record.external_id,
+                    "thumb_path": paths.thumb,
+                }
+                made.append((thumb, item))
+        if not made:
+            return
+        try:
+            self.client.set_thumbs([item for _, item in made])
+        except TastebudError as exc:
+            # Try again on the next job: remove the frames so they are made and sent again.
+            write_log(f"Made {len(made)} thumbnail(s), but tastebud did not take them: {exc}")
+            for thumb, _ in made:
+                thumb.unlink(missing_ok=True)
+            self._thumbs_backfilled = False
+            return
+        write_log(f"Made thumbnails for {len(made)} earlier video(s) that had none.")
 
     def _retry_unregistered(self, db: Session, write_log: LogFn) -> None:
         pending = list(

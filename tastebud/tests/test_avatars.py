@@ -64,10 +64,11 @@ def test_avatar_for_an_existing_creator(app: FastAPI, client: TestClient) -> Non
 def test_avatar_served_with_source_visibility(
     app: FastAPI, admin_client: TestClient, settings: Settings
 ) -> None:
-    vid = add_video(admin_client, settings, "v1", 10)
+    vid = add_video(admin_client, settings, "v1", 10, with_files=False)
     creator = _creator(app)
     item = admin_client.get(f"/api/v1/videos/{vid}").json()
-    assert item["creator"]["avatar_url"] is None
+    assert item["creator"]["avatar_url"] == f"/media/avatars/{creator.id}"
+    # No picture and no thumbnail on disk: nothing to show.
     assert admin_client.get(f"/media/avatars/{creator.id}").status_code == 404
 
     with app.state.sessionmaker() as db:
@@ -89,3 +90,58 @@ def test_avatar_served_with_source_visibility(
 
     rows = admin_client.get("/api/v1/admin/creators").json()["items"]
     assert rows[0]["avatar_url"] == f"/media/avatars/{creator.id}"
+
+
+def test_avatar_falls_back_to_the_most_popular_thumbnail(
+    app: FastAPI, admin_client: TestClient, settings: Settings
+) -> None:
+    from app.models import Video
+
+    low = add_video(admin_client, settings, "low", 10)
+    high = add_video(admin_client, settings, "high", 5000)
+    hidden = add_video(admin_client, settings, "hidden", 90000)
+    with app.state.sessionmaker() as db:
+        videos = {v.id: v for v in db.scalars(select(Video))}
+        db.get(Video, hidden).status = "hidden"
+        thumbs = {vid: videos[vid].thumb_path for vid in (low, high)}
+        db.commit()
+    for vid, data in ((low, b"\xff\xd8low"), (high, b"\xff\xd8high")):
+        (settings.media_dir / thumbs[vid]).write_bytes(data)
+
+    creator = _creator(app)
+    response = admin_client.get(f"/media/avatars/{creator.id}")
+    assert response.status_code == 200
+    assert response.content == b"\xff\xd8high"  # most popular ready video
+    assert response.headers["cache-control"] == "private, max-age=3600"
+
+    # A real picture wins as soon as there is one.
+    with app.state.sessionmaker() as db:
+        db.get(Creator, creator.id).avatar_path = AVATAR
+        db.commit()
+    _write(settings)
+    response = admin_client.get(f"/media/avatars/{creator.id}")
+    assert response.content == JPEG
+    assert response.headers["cache-control"] == "private, max-age=86400"
+
+
+def test_importer_fills_in_missing_thumbnails(app: FastAPI, client: TestClient) -> None:
+    from app.models import Video
+
+    body = video_body("v1", thumb_path=None)
+    assert client.post("/internal/videos", json=body, headers=AUTH).status_code == 200
+    items = [
+        {"platform": "youtube", "external_id": "v1", "thumb_path": "thumbs/youtube/v1.jpg"},
+        {"platform": "youtube", "external_id": "nope", "thumb_path": "thumbs/youtube/n.jpg"},
+    ]
+    response = client.post("/internal/thumbs", json={"items": items}, headers=AUTH)
+    assert response.json() == {"updated": 1}
+    # An existing thumbnail is never replaced.
+    items[0]["thumb_path"] = "thumbs/youtube/other.jpg"
+    response = client.post("/internal/thumbs", json={"items": items[:1]}, headers=AUTH)
+    assert response.json() == {"updated": 0}
+    with app.state.sessionmaker() as db:
+        assert db.scalars(select(Video)).one().thumb_path == "thumbs/youtube/v1.jpg"
+
+    assert client.post("/internal/thumbs", json={"items": []}).status_code == 401
+    bad = [{"platform": "youtube", "external_id": "v1", "thumb_path": "../x.jpg"}]
+    assert client.post("/internal/thumbs", json={"items": bad}, headers=AUTH).status_code == 422

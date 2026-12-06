@@ -1,7 +1,8 @@
 // The full-screen vertical player.
 //
-// A scroll container with CSS scroll snapping holds one slide per video. An
-// IntersectionObserver decides which slide is active; only the active video
+// A scroll container with CSS scroll snapping holds one slide per video. The
+// scroll position decides which slide is active (the one filling most of the
+// screen), so it always matches what you see; only the active video
 // plays. The next two and previous one are preloaded, and videos far away have
 // their source removed so the browser frees the memory.
 //
@@ -50,10 +51,31 @@ export class Player {
     this.listeners = new Set();
     this.resetProgress();
 
-    this.observer = new IntersectionObserver((entries) => this.onIntersect(entries), {
-      root,
-      threshold: 0.6,
-    });
+    this.lastScrollAt = 0;
+    this.scrollFrame = 0;
+    root.addEventListener(
+      "scroll",
+      () => {
+        this.lastScrollAt = performance.now();
+        if (this.scrollFrame) return;
+        this.scrollFrame = requestAnimationFrame(() => {
+          this.scrollFrame = 0;
+          this.syncActive();
+        });
+      },
+      { passive: true },
+    );
+    // When the screen height changes (rotating, or a phone browser's address bar
+    // showing again as you scroll up), every slide changes height with it. Keep the
+    // same slide in view instead of landing part-way into another one.
+    this.slideHeight = root.clientHeight;
+    new ResizeObserver(() => {
+      const height = root.clientHeight;
+      if (!height || height === this.slideHeight) return;
+      const position = this.slideHeight ? root.scrollTop / this.slideHeight : 0;
+      this.slideHeight = height;
+      root.scrollTop = Math.round(position * height);
+    }).observe(root);
 
     this.statusSlide = el("section", { className: "slide status-slide" });
     this.controls = this.buildControls();
@@ -87,7 +109,6 @@ export class Player {
   /** (Re)start the feed, optionally filtered ("creator:12", "tag:3", "source:1"). */
   async start(filter = null) {
     this.generation += 1;
-    this.observer.disconnect();
     for (const slide of this.slides) this.unload(slide);
     this.root.replaceChildren();
     this.items = [];
@@ -145,9 +166,9 @@ export class Player {
       const slide = this.buildSlide(item, index);
       this.slides.push(slide);
       this.root.insertBefore(slide, this.statusSlide.isConnected ? this.statusSlide : null);
-      this.observer.observe(slide);
     }
     if (this.active >= 0) this.updateWindow();
+    else this.syncActive();
   }
 
   setStatus(state, message = "") {
@@ -318,12 +339,14 @@ export class Player {
     });
   }
 
-  onIntersect(entries) {
-    for (const entry of entries) {
-      if (entry.isIntersecting && entry.target.dataset.index !== undefined) {
-        this.setActive(Number(entry.target.dataset.index));
-      }
-    }
+  /** Make the slide that fills most of the screen the active one. */
+  syncActive() {
+    const height = this.root.clientHeight;
+    if (!height) return;
+    const position = this.root.scrollTop / height;
+    const index = Math.round(position);
+    if (Math.abs(position - index) > 0.4) return; // between two slides
+    if (this.slides[index]) this.setActive(index);
   }
 
   setActive(index) {
@@ -415,10 +438,12 @@ export class Player {
   /** Smooth scroll, with a jump if the browser didn't animate (e.g. a background tab). */
   scrollToSlide(target) {
     if (!target) return;
-    const before = this.root.scrollTop;
+    const startedAt = performance.now();
     target.scrollIntoView({ behavior: "smooth", block: "start" });
     setTimeout(() => {
-      if (Math.abs(this.root.scrollTop - before) < 2 && Math.abs(target.offsetTop - before) >= 2) {
+      // Only when nothing scrolled at all (no animation, e.g. a background tab). If you
+      // scrolled yourself in the meantime, it stays where you put it.
+      if (this.lastScrollAt < startedAt && Math.abs(target.offsetTop - this.root.scrollTop) >= 2) {
         this.root.scrollTop = target.offsetTop;
       }
     }, 700);

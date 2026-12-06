@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 from app.deps import DbDep, SettingsDep, ViewerDep
 from app.models import Creator
-from app.services import feed, visibility
+from app.services import feed, media, visibility
 
 router = APIRouter(prefix="/media", include_in_schema=False)
 
@@ -21,6 +21,7 @@ router = APIRouter(prefix="/media", include_in_schema=False)
 # video's file never changes under the same id.
 CACHE_CONTROL = "private, max-age=604800"
 AVATAR_CACHE = "private, max-age=86400"
+FALLBACK_CACHE = "private, max-age=3600"
 
 
 def _resolve(media_dir: Path, relative: str | None) -> Path:
@@ -63,6 +64,12 @@ def avatar_file(
     is_admin = user is not None and user.is_admin
     if not is_admin and not visibility.rule_for(db, user).allows(creator.source_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
-    path = _resolve(settings.media_dir, creator.avatar_path)
-    # A day, not a week: a creator's picture can be replaced under the same URL.
-    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": AVATAR_CACHE})
+    if creator.avatar_path and (settings.media_dir / creator.avatar_path).is_file():
+        path = _resolve(settings.media_dir, creator.avatar_path)
+        # A day, not a week: a creator's picture can be replaced under the same URL.
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": AVATAR_CACHE})
+    # No picture from the source: their most popular video's thumbnail (the app crops
+    # it to a circle). Cached for an hour, so a real picture or a new favourite shows soon.
+    thumb = media.fallback_avatar_thumb(db, creator.id)
+    path = _resolve(settings.media_dir, thumb)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": FALLBACK_CACHE})

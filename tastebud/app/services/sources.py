@@ -19,7 +19,15 @@ def list_sources(db: Session) -> list[Source]:
     return list(db.scalars(select(Source).order_by(Source.name)))
 
 
-_EDITABLE = ("name", "base_url", "creator_url_suffix", "tag_url_suffix", "is_enabled", "use_proxy")
+_EDITABLE = (
+    "name",
+    "base_url",
+    "creator_url_suffix",
+    "tag_url_suffix",
+    "is_enabled",
+    "use_proxy",
+    "show_links",
+)
 
 
 def _name_taken(db: Session, name: str, except_id: int | None = None) -> bool:
@@ -63,6 +71,7 @@ def create_source(
     tag_url_suffix: str = "",
     is_enabled: bool = True,
     use_proxy: bool = True,
+    show_links: bool = True,
 ) -> Source:
     name = name.strip()
     platform = platform.strip().lower()
@@ -80,6 +89,7 @@ def create_source(
         tag_url_suffix=tag_url_suffix.strip(),
         is_enabled=is_enabled,
         use_proxy=use_proxy,
+        show_links=show_links,
     )
     db.add(source)
     db.commit()
@@ -144,3 +154,20 @@ def watch_label(source: Source, kind: str, name: str) -> str:
     clean = name.strip().lstrip("@#")
     mark = "@" if kind == "creator" else "#"
     return f"{mark}{clean} on {source.name}"
+
+
+# Short-link hosts that belong to a site, so "no links to it" covers them too.
+_HOST_ALIASES: dict[str, tuple[str, ...]] = {"youtube.com": ("youtu.be",)}
+
+
+def link_hosts(source: Source) -> list[str]:
+    """Hosts the app must not link to when the source's links are off (else none).
+
+    Subdomains count too (the front end matches the host or any *.host).
+    """
+    if source.show_links:
+        return []
+    host = _bare_host(source.base_url or "")
+    if not host:
+        return []
+    return [host, *_HOST_ALIASES.get(host, ())]

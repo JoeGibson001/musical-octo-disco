@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db import utcnow
 from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
-from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, VideoIn
+from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, ThumbItemIn, VideoIn
 from app.services import ranking
 from app.services.sources import ensure_source, get_source_by_platform
 
@@ -198,3 +198,47 @@ def update_metrics(db: Session, items: list[MetricsItemIn]) -> tuple[int, list[s
     db.commit()
     ranking.recompute_popularity(db, sources)
     return updated, missing
+
+
+def fallback_avatar_thumb(db: Session, creator_id: int) -> str | None:
+    """For a creator with no profile picture: the thumbnail of their most popular video.
+
+    Most popular on the source site (popularity, then views), among their ready
+    videos that have a thumbnail.
+    """
+    query = (
+        select(Video.thumb_path)
+        .where(
+            Video.creator_id == creator_id,
+            Video.status == VIDEO_READY,
+            Video.thumb_path.is_not(None),
+        )
+        .order_by(
+            Video.popularity.desc().nulls_last(),
+            Video.view_count.desc().nulls_last(),
+            Video.id,
+        )
+        .limit(1)
+    )
+    return db.scalar(query)
+
+
+def fill_missing_thumbs(db: Session, items: list[ThumbItemIn]) -> int:
+    """Set thumb_path on videos that have none (the importer made one from a frame).
+
+    Only touches thumb_path, so admin edits to titles and tags stay as they are.
+    """
+    updated = 0
+    for item in items:
+        path = safe_media_path(item.thumb_path)
+        video = db.scalar(
+            select(Video).where(
+                Video.platform == item.platform, Video.external_id == item.external_id
+            )
+        )
+        if video is None or video.thumb_path:
+            continue
+        video.thumb_path = path
+        updated += 1
+    db.commit()
+    return updated

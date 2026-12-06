@@ -8,12 +8,17 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.models import Creator, Video
+from app.services.sources import link_hosts
 from app.services.visibility import Rule
 
 
 def avatar_url(creator: Creator) -> str | None:
-    """Where the front end loads a creator's profile picture, if there is one."""
-    return f"/media/avatars/{creator.id}" if creator.avatar_path else None
+    """Where the front end loads a creator's profile picture.
+
+    Always set: without a picture from the source it serves the thumbnail of their
+    most popular video (404 if they have none, and the app hides the image).
+    """
+    return f"/media/avatars/{creator.id}"
 
 
 class CreatorRef(BaseModel):
@@ -27,6 +32,10 @@ class CreatorRef(BaseModel):
 class SourceRef(BaseModel):
     id: int
     name: str
+    # False when an admin has turned off links to this site: no "Open on" button,
+    # and links in descriptions to link_hosts (or their subdomains) show as text.
+    links: bool = True
+    link_hosts: list[str] = Field(default_factory=list)
 
 
 class TagRef(BaseModel):
@@ -46,7 +55,8 @@ class VideoOut(BaseModel):
     id: int
     title: str
     description: str
-    original_url: str
+    # None when the source's links are off.
+    original_url: str | None
     creator: CreatorRef | None
     source: SourceRef
     tags: list[TagRef]
@@ -67,23 +77,29 @@ class VideoOut(BaseModel):
         cls, video: Video, verdict: str | None = None, favourite: bool = False
     ) -> VideoOut:
         creator = video.creator
+        links = video.source.show_links
         return cls(
             id=video.id,
             title=video.title,
             description=video.description,
-            original_url=video.original_url,
+            original_url=video.original_url if links else None,
             creator=(
                 CreatorRef(
                     id=creator.id,
                     name=creator.name,
                     handle=creator.handle,
-                    url=creator.url,
+                    url=creator.url if links else None,
                     avatar_url=avatar_url(creator),
                 )
                 if creator
                 else None
             ),
-            source=SourceRef(id=video.source.id, name=video.source.name),
+            source=SourceRef(
+                id=video.source.id,
+                name=video.source.name,
+                links=links,
+                link_hosts=link_hosts(video.source),
+            ),
             tags=sorted(
                 (TagRef(id=t.id, name=t.name) for t in video.tags if not t.is_hidden),
                 key=lambda t: t.name,

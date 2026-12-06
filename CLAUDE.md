@@ -102,7 +102,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 Core tables (names indicative):
 
 - `users`: id, username, password_hash, role (`admin` / `requester` / `user`), is_active, created_at, last_login_at.
-- `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
+- `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, **show_links** (Joe, 6 Dec 2026: when off, nothing in the app links back to that site: no "Open on" button, the API leaves out its video and creator URLs, and links to its host in descriptions show as plain text), created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
 - `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
 - `video_metrics`: video_id, view_count, like_count, comment_count, repost_count, fetched_at, plus a computed `popularity` (section 6). Keep a small history (one row per refresh) so the trend can be used later; the feed uses the latest.
@@ -159,7 +159,7 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 - **Swipe right**: like. **Swipe left**: dislike. The video follows the finger and tilts, a LIKE or NOPE stamp fades in, and releasing past a threshold commits the verdict and moves to the next video. Releasing early snaps it back. Guests can scroll but not swipe.
 - Decide on the gesture axis in the first few pixels so swiping never fights scrolling.
 - **Tap** shows a minimal control row for a few seconds: dislike, add to collection, info, undo last verdict, like (thumbs up). It hides again on its own.
-- **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it; for requesters and admins it first offers Show videos, Fetch more and Watch.
+- **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it; for requesters and admins it first offers Show videos, Fetch more and Watch. "Open on <source>" shows only when the source's links are on.
 - Preload the next two videos (and the previous one) so scrolling is instant; unload ones that are far away to save memory.
 
 ### Burger menu
@@ -180,7 +180,7 @@ No bottom bar.
 
 Every admin route and API checks the role on the server; hiding the menu item isn't the protection.
 
-Two places (Joe, 6 Dec 2026): the **request panel** (burger > Requests, requesters and admins) has only the import features (import a URL, watches, recent imports), and the **advanced admin page** at `/admin` (non-admins are redirected to `/`) has tabs for Videos (search, filter, sort, edit title, re-tag, hide, delete), Tags (similar-name groups, merge, rename, hide, delete), Creators (merge on the same source, rename, hide), Users and access (create users as Standard, Requester or Admin, role, disable, reset password, and each viewer's source visibility, guests included), Sources (name, base URL, creator profile and tag URL suffixes with a preview of the links they build, enabled, proxy, add a source) and Importer (today's schedule, rate-limit resets, yt-dlp plugins). Like and dislike counts there are Tastebud users' verdicts, never the source site's likes. Lists sort by user likes, dislikes, videos and more.
+Two places (Joe, 6 Dec 2026): the **request panel** (burger > Requests, requesters and admins) has only the import features (import a URL, watches, recent imports), and the **advanced admin page** at `/admin` (non-admins are redirected to `/`) has tabs for Videos (search, filter, sort, edit title, re-tag, hide, delete), Tags (similar-name groups, merge, rename, hide, delete), Creators (merge on the same source, rename, hide), Users and access (create users as Standard, Requester or Admin, role, disable, reset password, and each viewer's source visibility, guests included), Sources (name, base URL, creator profile and tag URL suffixes with a preview of the links they build, enabled, proxy, link to the site, add a source) and Importer (today's schedule, rate-limit resets, yt-dlp plugins). Like and dislike counts there are Tastebud users' verdicts, never the source site's likes. Lists sort by user likes, dislikes, videos and more. The admin page never links to the source site (Joe, 6 Dec 2026).
 
 - **Media library**: search and filter all videos (by source, creator, tag, status, date, popularity), view metadata and metrics, edit title and tags, hide or unhide, delete (removes the DB rows, video, thumbnail and metadata JSON), re-download, refresh metrics.
 - **Tags**: list with video counts, rename, merge, hide, delete. "Watch this tag" on a source that has a tag suffix.
@@ -241,6 +241,7 @@ Bearer token (`IMPORTER_TOKEN`), only for the importer, not routed through SWAG.
 
 - `POST /internal/videos`: register a downloaded video with its metadata (platform, external_id, title, description, creator, tags, duration, dimensions, file, thumb and metadata paths, published_at, metrics). Idempotent on platform + external_id.
 - `POST /internal/metrics`: bulk update of popularity metrics for existing videos.
+- `POST /internal/thumbs`: thumbnails the importer made for videos that had none. Only fills in a missing `thumb_path`, never changes anything else.
 
 ### Importer API
 
@@ -285,7 +286,8 @@ A watch is something the importer checks for new videos:
 ### Metadata and tags
 
 - Write the info JSON to `/media/metadata/<platform>/<external_id>.json` for every video (section 9).
-- Creator profile pictures go to `/media/avatars/<platform>/<creator>.jpg`, fetched once per creator: from `uploader_avatar` or `channel_avatar` in the info (plugins can set these; yt-dlp has no standard field), or from the YouTube channel page (`avatar_uncropped`). Converted to a JPEG of at most 512 px. Creators imported earlier are backfilled when a check lists one of their videos. Listings that return full video entries are downloaded from each entry's `webpage_url` with its `extractor_key`, never from the media file `url`.
+- When a site gives no thumbnail, the importer saves a frame of the video (1 s in, at most 720 px wide) with ffmpeg instead. Earlier downloads without one get a frame once after each importer start, sent through `POST /internal/thumbs`.
+- Creator profile pictures go to `/media/avatars/<platform>/<creator>.jpg`, fetched once per creator: from `uploader_avatar` or `channel_avatar` in the info (plugins can set these; yt-dlp has no standard field), or from the YouTube channel page (`avatar_uncropped`). Converted to a JPEG of at most 512 px. A creator without one shows the thumbnail of their most popular ready video instead, served by tastebud at the same avatar URL and cropped to a circle on screen (no file is written), until a real picture arrives (Joe, 6 Dec 2026). Creators imported earlier are backfilled when a check lists one of their videos. Listings that return full video entries are downloaded from each entry's `webpage_url` with its `extractor_key`, never from the media file `url`.
 - Tags come from yt-dlp `tags`, `categories` and hashtags in the title and description, lowercased and de-duplicated. Creator = uploader / channel handle.
 
 ### yt-dlp plugins

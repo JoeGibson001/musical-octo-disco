@@ -79,3 +79,7 @@ class TastebudClient:
     def set_creator_avatar(self, platform: str, creator: dict[str, Any]) -> dict[str, Any]:
         """A profile picture for a creator registered earlier (creator includes avatar_path)."""
         return self._post("/internal/creators/avatar", {"platform": platform, "creator": creator})
+
+    def set_thumbs(self, items: list[dict[str, str]]) -> dict[str, Any]:
+        """Thumbnails made for videos that had none (platform, external_id, thumb_path)."""
+        return self._post("/internal/thumbs", {"items": items})

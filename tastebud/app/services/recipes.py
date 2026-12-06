@@ -28,7 +28,7 @@ from sqlalchemy import (
     or_,
     select,
 )
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.config import Settings
 from app.db import utcnow
@@ -56,9 +56,10 @@ from app.models import (
     recipe_tags,
 )
 from app.schemas.recipes import RecipeIn, RecipeMetricsIn, RecipeMetricsItemIn
-from app.services import collections, moods, ranking, scoring, visibility
+from app.services import collections, links, moods, ranking, scoring, visibility
 from app.services.feed import (
     CANDIDATES,
+    LINK_KINDS,
     MAX_PAGE_SIZE,
     MORE,
     PAGE_SIZE,
@@ -441,6 +442,34 @@ def filtered_feed(
         except moods.MoodNotFoundError:
             raise FeedNotFoundError from None
         query = query.where(mood_clause(mood), not_hidden_by(user.id))
+    elif flt.kind in LINK_KINDS:
+        assert user is not None
+        try:
+            links.get_partner(db, user.id, flt.id)
+        except links.LinkNotFoundError:
+            raise FeedNotFoundError from None
+        theirs = aliased(RecipeVerdict)
+        query = query.join(
+            theirs,
+            and_(theirs.recipe_id == Recipe.id, theirs.user_id == flt.id, theirs.value == LIKE),
+        )
+        if flt.kind == "match":
+            mine = aliased(RecipeVerdict)
+            query = query.join(
+                mine,
+                and_(mine.recipe_id == Recipe.id, mine.user_id == user.id, mine.value == LIKE),
+            )
+            # Newest match first: when the second of you liked it.
+            order = (func.max(mine.updated_at, theirs.updated_at).desc(), Recipe.id.desc())
+        else:
+            # Theirs to try: recipes they like that you haven't judged, their latest
+            # likes first. Judging one takes it out, so it pages by exclusion.
+            query = query.where(Recipe.id.not_in(judged_ids(user.id)), not_hidden_by(user.id))
+            if exclude:
+                query = query.where(Recipe.id.not_in(exclude))
+            order = (theirs.updated_at.desc(), Recipe.id.desc())
+            rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))
+            return rows[:limit], MORE if len(rows) > limit else None
     else:  # disliked, history (every judged recipe)
         assert user is not None
         query = query.join(RecipeVerdict, RecipeVerdict.recipe_id == Recipe.id).where(
@@ -512,6 +541,80 @@ def clear_verdict(db: Session, user: User, recipe: Recipe) -> str | None:
     _sync_liked(db, user.id, recipe.id, liked=False)
     db.commit()
     return old
+
+
+# --- linked accounts ---------------------------------------------------------------------
+
+
+def liked_by(user_id: int) -> Select[tuple[int]]:
+    return select(RecipeVerdict.recipe_id).where(
+        RecipeVerdict.user_id == user_id, RecipeVerdict.value == LIKE
+    )
+
+
+@dataclass
+class LinkStats:
+    """How two linked users' recipe likes compare (recipes the viewer can see only)."""
+
+    you_like: int
+    they_like: int
+    both_like: int
+    to_try: int  # they like it and you haven't judged it yet
+
+
+def link_stats(db: Session, user: User, partner_id: int, rule: visibility.Rule) -> LinkStats:
+    ids = visible_recipes(rule).with_only_columns(Recipe.id)
+
+    def count(*where: ColumnElement[bool]) -> int:
+        return (
+            db.scalar(select(func.count()).where(Recipe.id.in_(ids), *where).select_from(Recipe))
+            or 0
+        )
+
+    mine = Recipe.id.in_(liked_by(user.id))
+    theirs = Recipe.id.in_(liked_by(partner_id))
+    return LinkStats(
+        you_like=count(mine),
+        they_like=count(theirs),
+        both_like=count(mine, theirs),
+        to_try=count(theirs, Recipe.id.not_in(judged_ids(user.id)), not_hidden_by(user.id)),
+    )
+
+
+MAX_NEW_MATCHES = 20
+
+
+def new_matches(
+    db: Session, user: User, rule: visibility.Rule
+) -> tuple[list[tuple[Recipe, User]], int]:
+    """Matches you haven't been shown: recipes you liked that a linked account liked
+    after you (you saw the match live if you liked second), since you last looked.
+    Returns (the newest MAX_NEW_MATCHES as (recipe, them), how many in all)."""
+    found: list[tuple[Recipe, User, Any]] = []
+    total = 0
+    for link, partner in links.linked(db, user.id):
+        mine = aliased(RecipeVerdict)
+        theirs = aliased(RecipeVerdict)
+        query = (
+            visible_recipes(rule)
+            .join(mine, and_(mine.recipe_id == Recipe.id, mine.user_id == user.id))
+            .join(theirs, and_(theirs.recipe_id == Recipe.id, theirs.user_id == partner.id))
+            .where(
+                mine.value == LIKE,
+                theirs.value == LIKE,
+                theirs.updated_at > mine.updated_at,
+                theirs.updated_at > links.seen_at(link, user.id),
+            )
+        )
+        total += db.scalar(query.with_only_columns(func.count(Recipe.id))) or 0
+        rows = db.execute(
+            query.add_columns(theirs.updated_at)
+            .order_by(theirs.updated_at.desc())
+            .limit(MAX_NEW_MATCHES)
+        )
+        found.extend((recipe, partner, when) for recipe, when in rows)
+    found.sort(key=lambda row: row[2], reverse=True)
+    return [(recipe, partner) for recipe, partner, _ in found[:MAX_NEW_MATCHES]], total
 
 
 # --- admin -------------------------------------------------------------------------------

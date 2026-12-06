@@ -211,6 +211,7 @@ def test_feed_by_popularity_and_judged_recipes_leave_it(
         "recipe_id": high,
         "verdict": "like",
         "previous": None,
+        "matches": [],
     }
     assert ids(feed(admin_client)) == [low]
     assert ids(feed(admin_client, "?filter=history")) == [high]

@@ -214,10 +214,27 @@ class RecipeCategoriesOut(BaseModel):
     items: list[RecipeCategoryOut]
 
 
+class LinkedUserRef(BaseModel):
+    id: int
+    username: str
+
+
 class RecipeVerdictOut(BaseModel):
     recipe_id: int
     verdict: Literal["like", "dislike"] | None
     previous: Literal["like", "dislike"] | None
+    # Linked accounts that like it too, when this verdict just made it a like: "It's a match".
+    matches: list[LinkedUserRef] = []
+
+
+class NewMatchOut(BaseModel):
+    recipe: RecipeOut
+    user: LinkedUserRef
+
+
+class NewMatchesOut(BaseModel):
+    items: list[NewMatchOut]
+    total: int
 
 
 class RecipeFavouriteOut(BaseModel):

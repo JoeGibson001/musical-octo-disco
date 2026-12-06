@@ -50,6 +50,7 @@ export class RecipeDeck {
    *   onTitle(title): a filtered feed's label (for the filter chip)
    *   onCategory(title): the picked category's name, once the feed knows it
    *   onPage(data): every page of the feed (new_only and so on)
+   *   onMatch(item, users): you liked a recipe that linked accounts like too
    *   openEntity(kind, entity, item): a creator or tag was tapped in the sheet
    *   openFeed(filter): open another recipe feed ("source:3")
    *   openSave(item): the "save to collection" sheet
@@ -327,6 +328,7 @@ export class RecipeDeck {
       const result = await api("PUT", `/recipes/${item.id}/verdict`, { value });
       this.lastVerdict = { item, index, previous: result.previous };
       this.renderButtons();
+      if (result.matches?.length) this.options.onMatch?.(item, result.matches);
     } catch (err) {
       item.verdict = before;
       toast(errorText(err, "Could not save that."));

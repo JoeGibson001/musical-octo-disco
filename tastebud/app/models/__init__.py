@@ -19,6 +19,7 @@ from app.models.library import (
     Verdict,
     View,
 )
+from app.models.links import AccountLink, LinkInvite
 from app.models.media import (
     VIDEO_HIDDEN,
     VIDEO_MISSING,
@@ -95,10 +96,12 @@ __all__ = [
     "VIDEO_MISSING",
     "VIDEO_READY",
     "VIDEO_STATUSES",
+    "AccountLink",
     "Collection",
     "CollectionItem",
     "Creator",
     "HiddenEntity",
+    "LinkInvite",
     "LoginFailure",
     "Mood",
     "MoodRule",

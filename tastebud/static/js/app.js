@@ -6,11 +6,13 @@
 //   #/feed/history     your watched videos (also: disliked)
 //   #/recipes          the recipe card feed (and #/recipes/tag:3 etc. like the videos)
 //   #/recipes/category:3   the recipe feed narrowed to one category (unjudged only)
+//   #/recipes/match:5      recipes you and linked account 5 both like (partner:5: theirs to try)
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
+import { checkNewMatches, openLinked, showMatch } from "./links.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
 import { RecipeDeck, capitalise, openCategoryPicker } from "./recipes.js";
@@ -221,6 +223,14 @@ $("menu-button").addEventListener("click", () => {
           }
         : null,
       state.user ? { label: "Taste", onSelect: () => openTaste(library) } : null,
+      state.user
+        ? {
+            label: "Matches",
+            hint: "Compare recipe likes",
+            current: /^(match|partner):/.test(state.filter || ""),
+            onSelect: () => openLinked({ openRecipes: openRecipesFiltered }),
+          }
+        : null,
       { label: "Settings", onSelect: openSettings },
       canRequest() ? { label: "Requests", hint: "Import and watch", onSelect: () => openRequestsSheet() } : null,
       isAdmin() ? { label: "Admin", onSelect: () => location.assign("/admin") } : null,
@@ -232,9 +242,11 @@ $("menu-button").addEventListener("click", () => {
 // --- routing -------------------------------------------------------------------------
 
 const FILTER = "((?:creator|tag|source|collection|mood):\\d+|history|disliked)";
+// The recipe feed also takes the linked-account feeds.
+const RECIPE_FILTER = "((?:creator|tag|source|collection|mood|match|partner):\\d+|history|disliked)";
 
 function routeFromHash() {
-  const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${FILTER}|category:(\\d+)))?$`));
+  const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${RECIPE_FILTER}|category:(\\d+)))?$`));
   if (recipes) return { mode: "recipes", filter: recipes[1] || null, category: recipes[2] ? Number(recipes[2]) : null };
   const match = location.hash.match(new RegExp(`^#/feed/${FILTER}$`));
   return { mode: "videos", filter: match ? match[1] : null, category: null };
@@ -292,6 +304,7 @@ function route() {
   if (recipes) {
     player.stop();
     deck.start(filter, category);
+    lookForMatches();
   } else {
     player.start(filter);
   }
@@ -347,6 +360,10 @@ const deck = new RecipeDeck($("recipes"), {
   onPage: (data) => {
     state.newOnly = Boolean(data.new_only);
   },
+  onMatch: (item, users) => {
+    if (!state.user) return;
+    showMatch({ recipe: item, users, me: state.user.username, onOpen: () => deck.openSheet(item) });
+  },
   openFeed: (filter) => openRecipesFiltered(filter),
   openEntity: (kind, entity) => openRecipesFiltered(`${kind}:${entity.id}`),
   openSave: (item) => openAddToCollection(item, "recipe"),
@@ -382,6 +399,29 @@ const deck = new RecipeDeck($("recipes"), {
         : null,
     );
   },
+});
+
+// Matches a linked account made while you were away ("It's a match!" on opening
+// Recipes, or coming back to the app on it). At most once a minute.
+let lastMatchCheck = 0;
+
+function lookForMatches() {
+  if (!state.user || state.mode !== "recipes" || Date.now() - lastMatchCheck < 60_000) return;
+  lastMatchCheck = Date.now();
+  checkNewMatches({
+    me: state.user.username,
+    canShow: () => state.mode === "recipes" && !overlayOpen(),
+    onOpen: (recipe) => deck.openSheet(recipe),
+    onSeeAll: (items) => {
+      const partners = [...new Set(items.map((m) => m.user.id))];
+      if (partners.length === 1) openRecipesFiltered(`match:${partners[0]}`);
+      else openLinked({ openRecipes: openRecipesFiltered });
+    },
+  });
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") lookForMatches();
 });
 
 // --- creators and tags -----------------------------------------------------------------
@@ -668,7 +708,10 @@ document.addEventListener("keydown", (event) => {
 // --- start -----------------------------------------------------------------------------
 
 function setMe(me) {
-  if (state.user?.id !== me.user?.id) state.lastVerdict = null;
+  if (state.user?.id !== me.user?.id) {
+    state.lastVerdict = null;
+    lastMatchCheck = 0;
+  }
   state.user = me.user;
   state.version = me.version;
   if (me.watched_seconds) player.options.watchedSeconds = me.watched_seconds;

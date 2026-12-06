@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.22 - 7 Dec 2026
+
+- Matches: link your account with someone else's (burger > Matches; one of you shows a code, the other enters it) to compare recipe likes. Each link shows how many recipes you both like and how many they like that you haven't judged yet, and opens either as a recipe feed. Liking a recipe a linked account already likes shows an "It's a match!" screen; matches they make while you're away show the next time you open Recipes. Only recipe likes are shared. Either side can unlink.
+
 ## 0.1.21 - 6 Dec 2026
 
 - Collections and moods each have a sort order (recently added for collections, most popular, newest first, oldest first or shuffle) and an "Only new" switch that hides videos you've watched and recipes you've judged. Set them with the '⋯' on a collection tile (every collection, Liked and Favourites too) or in the mood editor. Applies to both the video and recipe feeds.

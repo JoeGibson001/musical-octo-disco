@@ -44,7 +44,10 @@ from app.services import collections, moods, ranking, scoring, taste, verdicts, 
 
 ID_KINDS = ("creator", "tag", "source", "collection", "mood")
 HISTORY_KINDS = ("disliked", "history")
-PERSONAL_KINDS = ("collection", "mood", *HISTORY_KINDS)
+# Recipe feeds only: recipes you and a linked account both like, and ones they like
+# that you haven't judged yet (the id is the other user's).
+LINK_KINDS = ("match", "partner")
+PERSONAL_KINDS = ("collection", "mood", *HISTORY_KINDS, *LINK_KINDS)
 PAGE_SIZE = 10
 MAX_PAGE_SIZE = 50
 MAX_EXCLUDE = 500
@@ -133,15 +136,16 @@ def view_order(
     return (popularity.desc().nulls_last(), id_column.desc())
 
 
-def parse_filter(raw: str | None) -> FeedFilter | None:
+def parse_filter(raw: str | None, extra_kinds: tuple[str, ...] = ()) -> FeedFilter | None:
     """'creator:12', 'tag:3', 'source:1', 'collection:4', 'mood:2', 'disliked' or
-    'history'. Empty means the main feed."""
+    'history'. Empty means the main feed. extra_kinds: more id kinds this feed takes
+    (the recipe feed: LINK_KINDS)."""
     if not raw:
         return None
     if raw in HISTORY_KINDS:
         return FeedFilter(raw, 0)
     kind, _, value = raw.partition(":")
-    if kind not in ID_KINDS or not value.isdigit() or len(value) > 9:
+    if kind not in (*ID_KINDS, *extra_kinds) or not value.isdigit() or len(value) > 9:
         raise FeedError(f"Unknown filter {raw!r}.")
     return FeedFilter(kind, int(value))
 

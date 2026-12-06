@@ -113,6 +113,7 @@ Core tables (names indicative):
 - `collections`: id, user_id, name, kind (`liked` / `favourites` / `custom`), sort_order. `collection_items`: collection_id, video_id, added_at.
 - `moods`: id, user_id, name, icon, sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
 - `visibility`: subject (`guest` or a user_id), mode (`all` / `all_except` / `only`), plus `visibility_sources` listing source ids (section 8).
+- `account_links`: two linked users (lower id first), created_at, and each side's seen time for new matches. `link_invites`: one short-lived link code per user (SHA-256 only), expires_at (section 18).
 
 Each user gets two built-in collections on creation:
 - **Liked**: every like is added automatically, and removing the like removes it. It can't be edited by hand, renamed or deleted.
@@ -170,6 +171,7 @@ Slides in from the right over the video, and closes when you tap outside it. Ite
 - Moods
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
+- Matches: linked accounts and the recipes you both like (section 18)
 - Settings: change password, sound default, autoplay
 - **Requests** (requesters and admins): the request panel
 - **Admin** (shown only to admins): opens the advanced admin page `/admin`
@@ -233,6 +235,7 @@ Used by the front end (session cookie, CSRF protection on writes) and documented
 - Videos: `GET /videos/{id}`, `PUT /videos/{id}/verdict`, `DELETE /videos/{id}/verdict`, `POST /videos/{id}/view`, `PUT` / `DELETE /videos/{id}/favourite`
 - Collections and moods: CRUD plus items or rules
 - Scores: `GET /scores?type=creator|tag`
+- Linked accounts: `GET /links`, `POST /links/invite`, `DELETE /links/invite`, `POST /links` (`{code}`), `DELETE /links/{user_id}`; `GET /recipes/matches/new`, `POST /recipes/matches/seen`. A recipe like returns `matches` (linked users who like it too).
 - Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
@@ -414,3 +417,13 @@ Text recipes from recipe websites (first: RecipeTin Eats), in a **separate card 
 - **Watches**: a URL watch on a recipe source (usually its sitemap). The first check imports up to `RECIPE_INITIAL_LIMIT` (default 3000, the whole catalogue, spread out by `RECIPE_SLEEP`); later checks import up to `RECIPE_CHECK_LIMIT` (default 100) new recipes and refresh ratings for up to 10 young ones.
 - **Admin**: the Sources tab sets a source's kind ("Imports": Videos or Recipes); a Recipes tab lists, hides and deletes recipes.
 - **Notes (v0.1.19)**: the front end route is `#/recipes` (or `#/recipes/<filter>`, same filter strings as videos). The scraper resolves an author given as an `@id` reference to its Person node and drops a " | Site name" suffix, works out the total time from prep plus cook when `totalTime` is missing, strips "Recipe video above." from descriptions and tidies ingredient text such as "(, toasted)".
+
+## 18. Matches (linked accounts)
+
+Two users link their accounts to compare recipe likes (Joe, 7 Dec 2026):
+
+- **Linking**: burger > Matches. One person shows a code (8 characters from an alphabet without 0, O, 1, I or L, shown as `ABCD-EFGH`, valid 30 minutes, works once, stored as a SHA-256), the other enters it. A new code replaces the old one. At most `MAX_LINKS` (10) links per account. Either side can unlink. Guests can't link.
+- **Shared**: recipe likes only. Dislikes, videos, collections and moods stay private.
+- **Compare**: each link shows how many recipes you both like and how many they like that you haven't judged yet ("new to you"), counted on recipes the viewer can see. Both open as recipe feeds: `match:<user id>` (both like, newest match first) and `partner:<user id>` (their likes you haven't judged, their latest first, paged by exclusion). These filters are recipe feed only; the video feed rejects them.
+- **It's a match**: liking a recipe a linked account already likes returns `matches` and the front end shows a full-screen "It's a match!" (both initials, the recipe photo, floating hearts, a short vibration on phones; still under reduced motion), with Open recipe and Keep swiping. Matches the other person made while you were away (they liked it after you, since your last look) are shown the next time you open Recipes or come back to the app on it (at most once a minute), then marked seen. Matches from before linking aren't "new".
+- Code: `services/links.py` (links and codes), the recipe queries in `services/recipes.py`, `routers/links.py`, `static/js/links.js`.

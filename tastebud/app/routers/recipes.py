@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.deps import DbDep, SettingsDep, UserDep, ViewerDep, csrf_protect
-from app.models import Collection, Creator, Mood, Recipe, Source, Tag, User
+from app.models import LIKE, Collection, Creator, Mood, Recipe, Source, Tag, User
 from app.schemas.feed import VerdictIn
 from app.schemas.recipes import (
+    LinkedUserRef,
+    NewMatchesOut,
+    NewMatchOut,
     RecipeCategoriesOut,
     RecipeCategoryOut,
     RecipeCollectionItemOut,
@@ -16,7 +19,7 @@ from app.schemas.recipes import (
     RecipeOut,
     RecipeVerdictOut,
 )
-from app.services import collections, feed, recipes, visibility
+from app.services import collections, feed, links, recipes, visibility
 
 router = APIRouter(prefix="/api/v1/recipes", tags=["recipes"], dependencies=[Depends(csrf_protect)])
 
@@ -55,10 +58,13 @@ def get_feed(
     """A page of recipe cards. Same filters and paging as the video feed: the main feed
     shows recipes you haven't judged yet (pass exclude = the ids you already have).
     category = a tag id from /categories narrows the main feed to that tag.
-    Collections and moods: sort, new_only and seed as for the video feed."""
+    Collections and moods: sort, new_only and seed as for the video feed.
+    Linked accounts (the id is the other user's): match:<id> = recipes you both like,
+    newest match first; partner:<id> = ones they like that you haven't judged yet
+    (paged by exclusion)."""
     view = None
     try:
-        flt = feed.parse_filter(filter)
+        flt = feed.parse_filter(filter, feed.LINK_KINDS)
         rule = visibility.rule_for(db, viewer.user)
         if flt is None:
             items, next_cursor = recipes.main_feed(
@@ -81,6 +87,14 @@ def get_feed(
         title = tag.name
     elif flt is not None and flt.kind in _HISTORY_TITLES:
         title = _HISTORY_TITLES[flt.kind]
+    elif flt is not None and flt.kind in feed.LINK_KINDS:
+        assert viewer.user is not None
+        _, partner = links.get_partner(db, viewer.user.id, flt.id)
+        title = (
+            f"You and {partner.username} both like"
+            if flt.kind == "match"
+            else f"{partner.username}'s likes"
+        )
     elif flt is not None:
         entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
         title = getattr(entity, "name", None)
@@ -110,6 +124,27 @@ def get_categories(viewer: ViewerDep, db: DbDep) -> RecipeCategoriesOut:
     )
 
 
+@router.get("/matches/new", response_model=NewMatchesOut)
+def get_new_matches(user: UserDep, db: DbDep) -> NewMatchesOut:
+    """Matches made while you were away: a linked account liked a recipe you'd already
+    liked. Shown once; POST /matches/seen when you've seen them."""
+    rows, total = recipes.new_matches(db, user, visibility.rule_for(db, user))
+    out = _out(db, user, [recipe for recipe, _ in rows])
+    return NewMatchesOut(
+        items=[
+            NewMatchOut(recipe=card, user=LinkedUserRef(id=partner.id, username=partner.username))
+            for card, (_, partner) in zip(out, rows, strict=True)
+        ],
+        total=total,
+    )
+
+
+@router.post("/matches/seen", status_code=status.HTTP_204_NO_CONTENT)
+def post_matches_seen(user: UserDep, db: DbDep) -> Response:
+    links.mark_seen(db, user.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 def _recipe_or_404(db: DbDep, user: User | None, recipe_id: int) -> Recipe:
     recipe = recipes.viewable_recipe(db, user, recipe_id)
     if recipe is None:
@@ -128,7 +163,18 @@ def put_verdict(recipe_id: int, body: VerdictIn, user: UserDep, db: DbDep) -> Re
     """Like or dislike. Liking adds the recipe to your Liked collection."""
     recipe = _recipe_or_404(db, user, recipe_id)
     previous = recipes.set_verdict(db, user, recipe, body.value)
-    return RecipeVerdictOut(recipe_id=recipe.id, verdict=body.value, previous=previous)  # type: ignore[arg-type]
+    matches = []
+    if body.value == LIKE and previous != LIKE:
+        matches = [
+            LinkedUserRef(id=u.id, username=u.username)
+            for u in links.matches_for(db, user.id, recipe.id)
+        ]
+    return RecipeVerdictOut(
+        recipe_id=recipe.id,
+        verdict=body.value,  # type: ignore[arg-type]
+        previous=previous,  # type: ignore[arg-type]
+        matches=matches,
+    )
 
 
 @router.delete("/{recipe_id}/verdict", response_model=RecipeVerdictOut)

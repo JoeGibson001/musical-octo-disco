@@ -5,6 +5,7 @@
 //   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
 //   #/feed/history     your watched videos (also: disliked)
 //   #/recipes          the recipe card feed (and #/recipes/tag:3 etc. like the videos)
+//   #/recipes/category:3   the recipe feed narrowed to one category (unjudged only)
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
@@ -12,7 +13,7 @@ import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
-import { RecipeDeck } from "./recipes.js";
+import { RecipeDeck, capitalise, openCategoryPicker } from "./recipes.js";
 import { fetchMore, openRequests } from "./requests.js";
 import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
@@ -29,7 +30,15 @@ const prefs = {
 
 // --- state -----------------------------------------------------------------------
 
-const state = { user: null, version: "", mode: "videos", filter: null, filterTitle: null, lastVerdict: null };
+const state = {
+  user: null,
+  version: "",
+  mode: "videos",
+  filter: null,
+  category: null,
+  filterTitle: null,
+  lastVerdict: null,
+};
 
 // Guests' watched videos live on this device only.
 const GUEST_WATCHED_KEY = "tastebud.watched";
@@ -224,10 +233,10 @@ $("menu-button").addEventListener("click", () => {
 const FILTER = "((?:creator|tag|source|collection|mood):\\d+|history|disliked)";
 
 function routeFromHash() {
-  const recipes = location.hash.match(new RegExp(`^#/recipes(?:/${FILTER})?$`));
-  if (recipes) return { mode: "recipes", filter: recipes[1] || null };
+  const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${FILTER}|category:(\\d+)))?$`));
+  if (recipes) return { mode: "recipes", filter: recipes[1] || null, category: recipes[2] ? Number(recipes[2]) : null };
   const match = location.hash.match(new RegExp(`^#/feed/${FILTER}$`));
-  return { mode: "videos", filter: match ? match[1] : null };
+  return { mode: "videos", filter: match ? match[1] : null, category: null };
 }
 
 function setHash(hash, isHome) {
@@ -249,19 +258,39 @@ function setFilterChip(title) {
   $("filter-title").textContent = title;
 }
 
+// The recipe feed's category button (top left, when no other filter is on).
+function setCategoryChip(title) {
+  const chip = $("category-chip");
+  chip.hidden = state.mode !== "recipes" || Boolean(state.filter);
+  chip.classList.toggle("active", Boolean(state.category));
+  $("category-title").textContent = state.category ? capitalise(title) || "Category" : "All recipes";
+}
+
+function pickCategory() {
+  openCategoryPicker({
+    current: state.category,
+    loggedIn: Boolean(state.user),
+    onPick: (id) => goRecipes(id ? `category:${id}` : null),
+  });
+}
+
+$("category-chip").addEventListener("click", pickCategory);
+
 function route() {
   closeOverlay();
-  const { mode, filter } = routeFromHash();
+  const { mode, filter, category } = routeFromHash();
   state.mode = mode;
   state.filter = filter;
+  state.category = category;
   setFilterChip("");
+  setCategoryChip("");
   const recipes = mode === "recipes";
   document.body.classList.toggle("recipe-mode", recipes);
   $("feed").hidden = recipes;
   $("recipes").hidden = !recipes;
   if (recipes) {
     player.stop();
-    deck.start(filter);
+    deck.start(filter, category);
   } else {
     player.start(filter);
   }
@@ -302,11 +331,20 @@ function openSave(item) {
 const deck = new RecipeDeck($("recipes"), {
   user: () => state.user,
   onTitle: (title) => setFilterChip(title),
+  onCategory: (title) => setCategoryChip(title),
   openFeed: (filter) => openRecipesFiltered(filter),
   openEntity: (kind, entity) => openRecipesFiltered(`${kind}:${entity.id}`),
   openSave: (item) => openAddToCollection(item, "recipe"),
-  emptyMessage: (filter) => {
+  emptyMessage: (filter, category) => {
     if (filter) return el("p", {}, "Nothing here yet.");
+    if (category) {
+      return el(
+        "div",
+        {},
+        el("p", {}, "Nothing new in this category."),
+        el("button", { type: "button", className: "button primary", onClick: pickCategory }, "Choose another"),
+      );
+    }
     if (!state.user) {
       return el(
         "div",
@@ -572,7 +610,7 @@ function openRequestsSheet() {
     onLibraryChanged: () => {
       toast("Import finished.");
       if (state.mode === "recipes") {
-        if (!deck.current) deck.start(state.filter);
+        if (!deck.current) deck.start(state.filter, state.category);
       } else if (!player.items.length) player.start(state.filter);
     },
   });
@@ -583,7 +621,10 @@ function openRequestsSheet() {
 document.addEventListener("keydown", (event) => {
   if (overlayOpen() || event.target.closest?.("input, textarea, select")) return;
   if (state.mode === "recipes") {
-    if (deck.key(event)) event.preventDefault();
+    if (event.key === "c" && !state.filter) {
+      pickCategory();
+      event.preventDefault();
+    } else if (deck.key(event)) event.preventDefault();
     return;
   }
   const actions = {

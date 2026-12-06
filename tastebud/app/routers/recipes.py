@@ -8,6 +8,8 @@ from app.deps import DbDep, SettingsDep, UserDep, ViewerDep, csrf_protect
 from app.models import Collection, Creator, Mood, Recipe, Source, Tag, User
 from app.schemas.feed import VerdictIn
 from app.schemas.recipes import (
+    RecipeCategoriesOut,
+    RecipeCategoryOut,
     RecipeCollectionItemOut,
     RecipeFavouriteOut,
     RecipeFeedOut,
@@ -44,16 +46,18 @@ def get_feed(
     filter: str | None = None,
     cursor: str | None = None,
     exclude: str | None = None,
+    category: int | None = None,
     limit: int = feed.PAGE_SIZE,
 ) -> RecipeFeedOut:
     """A page of recipe cards. Same filters and paging as the video feed: the main feed
-    shows recipes you haven't judged yet (pass exclude = the ids you already have)."""
+    shows recipes you haven't judged yet (pass exclude = the ids you already have).
+    category = a tag id from /categories narrows the main feed to that tag."""
     try:
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
         if flt is None:
             items, next_cursor = recipes.main_feed(
-                db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit
+                db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit, category
             )
         else:
             items, next_cursor = recipes.filtered_feed(db, viewer.user, rule, flt, cursor, limit)
@@ -62,7 +66,12 @@ def get_feed(
     except feed.FeedNotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None
     title = None
-    if flt is not None and flt.kind in _HISTORY_TITLES:
+    if flt is None and category is not None:
+        tag = db.get(Tag, category)
+        if tag is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
+        title = tag.name
+    elif flt is not None and flt.kind in _HISTORY_TITLES:
         title = _HISTORY_TITLES[flt.kind]
     elif flt is not None:
         entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
@@ -76,6 +85,18 @@ def get_feed(
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
+        category=category if flt is None else None,
+    )
+
+
+@router.get("/categories", response_model=RecipeCategoriesOut)
+def get_categories(viewer: ViewerDep, db: DbDep) -> RecipeCategoriesOut:
+    """Tags to pick a category by (course, cuisine, site category, ingredient), with the
+    number of recipes each would show: for a user, the ones they haven't judged yet."""
+    rule = visibility.rule_for(db, viewer.user)
+    rows = recipes.categories(db, viewer.user, rule)
+    return RecipeCategoriesOut(
+        items=[RecipeCategoryOut(id=c.id, name=c.name, kind=c.kind, count=c.count) for c in rows]
     )
 
 

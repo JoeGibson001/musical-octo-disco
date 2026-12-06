@@ -282,6 +282,75 @@ def test_filters(app: FastAPI, admin_client: TestClient, settings: Settings) -> 
     assert ids(feed(admin_client, "?filter=disliked")) == [curry]
 
 
+def categories(client: TestClient) -> dict[tuple[str, str], int]:
+    """(kind, name) -> count."""
+    response = client.get("/api/v1/recipes/categories")
+    assert response.status_code == 200, response.text
+    return {(c["kind"], c["name"]): c["count"] for c in response.json()["items"]}
+
+
+def test_category_picker(app: FastAPI, admin_client: TestClient, settings: Settings) -> None:
+    gratin = add_recipe(admin_client, settings, "gratin")
+    mash = add_recipe(
+        admin_client, settings, "mash", metrics={"rating_value": 4, "rating_count": 3}
+    )
+    curry = add_recipe(
+        admin_client,
+        settings,
+        "curry",
+        ingredient_tags=["chicken"],
+        courses=["Main"],
+        cuisines=["Indian"],
+        categories=["weeknight"],
+    )
+    found = categories(admin_client)
+    assert found[("course", "side dish")] == 2
+    assert found[("course", "main")] == 1
+    assert found[("cuisine", "western")] == 2
+    assert found[("ingredient", "chicken")] == 1
+    assert found[("category", "weeknight")] == 1
+    # Biggest first.
+    counts = list(found.values())
+    assert counts == sorted(counts, reverse=True)
+
+    with app.state.sessionmaker() as db:
+        side = db.scalar(select(Tag.id).where(Tag.name == "side dish"))
+        main = db.scalar(select(Tag.id).where(Tag.name == "main"))
+    # The category narrows the main feed: unjudged only, with paging by exclusion.
+    body = feed(admin_client, f"?category={side}").json()
+    assert [r["id"] for r in body["items"]] == [gratin, mash]
+    assert body["title"] == "side dish"
+    assert body["category"] == side
+    assert body["filter"] is None
+    assert ids(feed(admin_client, f"?category={side}&exclude={gratin}")) == [mash]
+    assert ids(feed(admin_client, f"?category={main}")) == [curry]
+
+    # Judging a recipe takes it out of the counts and the category's feed.
+    verdict(admin_client, gratin, "like")
+    assert categories(admin_client)[("course", "side dish")] == 1
+    assert ids(feed(admin_client, f"?category={side}")) == [mash]
+    verdict(admin_client, curry, "dislike")
+    assert ("course", "main") not in categories(admin_client)
+    assert ids(feed(admin_client, f"?category={main}")) == []
+
+    # A hidden tag isn't offered; an unknown one is a 404.
+    admin_client.patch(
+        f"/api/v1/admin/tags/{side}", json={"is_hidden": True}, headers=csrf(admin_client)
+    )
+    assert ("course", "side dish") not in categories(admin_client)
+    assert feed(admin_client, "?category=99999").status_code == 404
+
+
+def test_guest_categories_follow_visibility(
+    app: FastAPI, admin_client: TestClient, settings: Settings
+) -> None:
+    add_recipe(admin_client, settings, "gratin")
+    guest = TestClient(app)
+    assert categories(guest) == {}
+    set_guest(admin_client, "only", [recipe_source_id(app)])
+    assert categories(guest)[("course", "side dish")] == 1
+
+
 # --- verdicts, scoring and collections ---------------------------------------------------
 
 

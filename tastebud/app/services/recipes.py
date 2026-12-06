@@ -311,6 +311,42 @@ def tag_kinds(db: Session, recipe_ids: Iterable[int]) -> dict[int, dict[int, str
     return result
 
 
+@dataclass
+class Category:
+    """A tag offered in the recipe feed's category picker."""
+
+    id: int
+    name: str
+    kind: str
+    count: int
+
+
+CATEGORY_KINDS = (TAG_COURSE, TAG_CUISINE, TAG_CATEGORY, TAG_INGREDIENT)
+
+
+def categories(db: Session, user: User | None, rule: visibility.Rule) -> list[Category]:
+    """Every course, cuisine, site category and ingredient tag with the number of recipes
+    the viewer would get by picking it: for a user, the ones they haven't judged yet (so
+    the count matches the feed); for a guest, all visible ones. Biggest first."""
+    query = visible_recipes(rule)
+    if user is not None:
+        query = query.where(Recipe.id.not_in(judged_ids(user.id)), not_hidden_by(user.id))
+    ids = query.with_only_columns(Recipe.id)
+    count = func.count(func.distinct(recipe_tags.c.recipe_id))
+    rows = db.execute(
+        select(Tag.id, Tag.name, recipe_tags.c.kind, count)
+        .join(recipe_tags, recipe_tags.c.tag_id == Tag.id)
+        .where(
+            recipe_tags.c.recipe_id.in_(ids),
+            recipe_tags.c.kind.in_(CATEGORY_KINDS),
+            Tag.is_hidden.is_(False),
+        )
+        .group_by(Tag.id, Tag.name, recipe_tags.c.kind)
+        .order_by(count.desc(), Tag.name)
+    )
+    return [Category(id=i, name=n, kind=k, count=c) for i, n, k, c in rows]
+
+
 _POPULAR_FIRST = (Recipe.popularity.desc().nulls_last(), Recipe.id.desc())
 
 
@@ -321,9 +357,14 @@ def main_feed(
     settings: Settings,
     exclude: set[int] | None = None,
     limit: int = PAGE_SIZE,
+    category: int | None = None,
 ) -> tuple[list[Recipe], str | None]:
+    """Unjudged recipes, popular first with the taste lean. category: only recipes with
+    this tag (the category picker)."""
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     query = visible_recipes(rule)
+    if category is not None:
+        query = query.where(Recipe.tags.any(Tag.id == category))
     if exclude:
         query = query.where(Recipe.id.not_in(exclude))
     if user is None:

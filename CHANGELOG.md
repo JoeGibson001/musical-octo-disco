@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.20 - 6 Dec 2026
+
+- Recipes: a category button at the top left of the recipe feed. It opens a picker of courses, cuisines, the site's categories and ingredients, each with how many recipes you haven't judged yet, with a search box. Picking one narrows the feed to that category; "All recipes" goes back.
+
 ## 0.1.19 - 6 Dec 2026
 
 - Recipes (Phase 9): a separate card feed (burger > Recipes) for text recipes from recipe websites, first RecipeTin Eats. Drag a card right to like or left to dislike, or use the buttons; tap for the description, ingredients, times and rating, with "Open recipe" for the method. Guests get a Next button.

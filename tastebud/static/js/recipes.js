@@ -48,6 +48,7 @@ export class RecipeDeck {
    * options:
    *   user(): the logged-in user or null
    *   onTitle(title): a filtered feed's label (for the filter chip)
+   *   onCategory(title): the picked category's name, once the feed knows it
    *   openEntity(kind, entity, item): a creator or tag was tapped in the sheet
    *   openFeed(filter): open another recipe feed ("source:3")
    *   openSave(item): the "save to collection" sheet
@@ -59,6 +60,7 @@ export class RecipeDeck {
     this.items = [];
     this.index = 0;
     this.filter = null;
+    this.category = null;
     this.nextCursor = null;
     this.loading = null;
     this.generation = 0;
@@ -80,11 +82,14 @@ export class RecipeDeck {
 
   // --- loading -------------------------------------------------------------
 
-  async start(filter = null) {
+  /** filter: "tag:3" etc. (every recipe, judged too). category: a tag id that narrows
+   * the main feed (unjudged recipes only). */
+  async start(filter = null, category = null) {
     this.generation += 1;
     this.items = [];
     this.index = 0;
     this.filter = filter;
+    this.category = filter ? null : category;
     this.nextCursor = null;
     this.loading = null;
     this.lastVerdict = null;
@@ -107,6 +112,7 @@ export class RecipeDeck {
       const seen = this.user ? [] : guestSeen.list().slice(-300);
       const exclude = [...new Set([...have, ...seen])].slice(-500);
       if (exclude.length) params.set("exclude", exclude.join(","));
+      if (this.category) params.set("category", this.category);
     }
     const query = params.toString();
     this.loading = api("GET", `/recipes/feed${query ? `?${query}` : ""}`)
@@ -116,6 +122,7 @@ export class RecipeDeck {
         this.items.push(...data.items.filter((r) => !known.has(r.id)));
         this.nextCursor = data.next_cursor;
         if (data.filter) this.options.onTitle?.(data.title || "Filtered");
+        if (data.category) this.options.onCategory?.(data.title);
         return data;
       })
       .catch((err) => {
@@ -126,7 +133,7 @@ export class RecipeDeck {
               "div",
               { className: "deck-status" },
               el("p", {}, errorText(err, "Could not load recipes.")),
-              el("button", { type: "button", className: "button", onClick: () => this.start(this.filter) }, "Try again"),
+              el("button", { type: "button", className: "button", onClick: () => this.start(this.filter, this.category) }, "Try again"),
             ),
           );
         }
@@ -144,7 +151,7 @@ export class RecipeDeck {
     const top = this.items[this.index];
     const under = this.items[this.index + 1];
     if (!top) {
-      this.stack.replaceChildren(el("div", { className: "deck-status" }, this.options.emptyMessage(this.filter)));
+      this.stack.replaceChildren(el("div", { className: "deck-status" }, this.options.emptyMessage(this.filter, this.category)));
       this.renderButtons();
       return;
     }
@@ -475,4 +482,117 @@ export class RecipeDeck {
     action();
     return true;
   }
+}
+
+// --- category picker ---------------------------------------------------------------------
+
+const CATEGORY_SECTIONS = [
+  ["course", "Courses"],
+  ["cuisine", "Cuisines"],
+  ["category", "Categories"],
+  ["ingredient", "Ingredients"],
+];
+const SECTION_PREVIEW = 18; // chips shown per section before "Show all"
+
+export const capitalise = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1) : "");
+
+/**
+ * The recipe feed's category picker: courses, cuisines, the site's categories and
+ * ingredients, each with how many recipes you'd get (for a user, the ones not judged
+ * yet). current: the picked tag id or null. onPick(tagId or null).
+ */
+export function openCategoryPicker({ current = null, loggedIn = false, onPick }) {
+  const search = el("input", {
+    type: "search",
+    className: "category-search",
+    placeholder: "Search, e.g. chicken, pasta, dessert",
+    "aria-label": "Search categories",
+    autocomplete: "off",
+  });
+  const list = el("div", { className: "category-list" }, el("div", { className: "deck-status" }, el("span", { className: "spinner" })));
+  const pick = (id) => {
+    overlay.close();
+    onPick(id);
+  };
+  const all = el(
+    "button",
+    { type: "button", className: `chip pick-chip${current ? "" : " selected"}`, onClick: () => pick(null) },
+    "All recipes",
+  );
+  const body = el(
+    "div",
+    { className: "category-picker" },
+    search,
+    el("div", { className: "chips" }, all),
+    list,
+    el(
+      "p",
+      { className: "muted small" },
+      loggedIn ? "Numbers are recipes you haven't judged yet." : "Numbers are recipes in each category.",
+    ),
+  );
+  const overlay = openOverlay({ title: "Choose a category", body });
+
+  let items = [];
+  const expanded = new Set();
+  const chip = (c) =>
+    el(
+      "button",
+      {
+        type: "button",
+        className: `chip pick-chip${c.id === current ? " selected" : ""}`,
+        onClick: () => pick(c.id),
+      },
+      capitalise(c.name),
+      el("span", { className: "pick-count" }, formatCount(c.count)),
+    );
+  const draw = () => {
+    const term = search.value.trim().toLowerCase();
+    const sections = CATEGORY_SECTIONS.map(([kind, heading]) => {
+      const matches = items.filter((c) => c.kind === kind && (!term || c.name.includes(term)));
+      if (!matches.length) return null;
+      const open = term || expanded.has(kind) || matches.length <= SECTION_PREVIEW;
+      const shown = open ? matches : matches.slice(0, SECTION_PREVIEW);
+      return el(
+        "section",
+        { className: "category-section" },
+        el("h3", {}, heading),
+        el(
+          "div",
+          { className: "chips" },
+          ...shown.map(chip),
+          open
+            ? null
+            : el(
+                "button",
+                {
+                  type: "button",
+                  className: "chip chip-more",
+                  onClick: () => {
+                    expanded.add(kind);
+                    draw();
+                  },
+                },
+                `Show all ${matches.length}`,
+              ),
+        ),
+      );
+    }).filter(Boolean);
+    list.replaceChildren(
+      ...(sections.length
+        ? sections
+        : [el("p", { className: "muted" }, term ? "No category matches that." : "No categories yet.")]),
+    );
+  };
+  search.addEventListener("input", draw);
+
+  api("GET", "/recipes/categories")
+    .then((data) => {
+      items = data.items;
+      draw();
+    })
+    .catch((err) => {
+      list.replaceChildren(el("p", {}, errorText(err, "Could not load the categories.")));
+    });
+  return overlay;
 }

@@ -198,6 +198,18 @@ class RecipeFeedOut(BaseModel):
     next_cursor: str | None
     filter: str | None
     title: str | None = None
+    category: int | None = None
+
+
+class RecipeCategoryOut(BaseModel):
+    id: int
+    name: str
+    kind: str
+    count: int
+
+
+class RecipeCategoriesOut(BaseModel):
+    items: list[RecipeCategoryOut]
 
 
 class RecipeVerdictOut(BaseModel):

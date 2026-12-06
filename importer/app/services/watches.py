@@ -25,6 +25,8 @@ from app.models import (
     JOB_KIND_WATCH,
     JOB_QUEUED,
     JOB_RUNNING,
+    MEDIA_RECIPE,
+    MEDIA_VIDEO,
     SLOT_PENDING,
     WATCH_KINDS,
     Cooldown,
@@ -84,6 +86,7 @@ def create_watch(
     source_id: int | None = None,
     label: str | None = None,
     enabled: bool = True,
+    media: str = MEDIA_VIDEO,
 ) -> Watch:
     if kind not in WATCH_KINDS:
         raise WatchError(f"Unknown watch type {kind!r}.")
@@ -107,6 +110,7 @@ def create_watch(
         source_id=source_id,
         label=label[:255],
         enabled=enabled,
+        media=media if media in (MEDIA_VIDEO, MEDIA_RECIPE) else MEDIA_VIDEO,
         created_at=utcnow(),
     )
     db.add(watch)
@@ -134,11 +138,13 @@ def update_watch(
     label: str | None = None,
     url: str | None = None,
     source: tuple[str | None, int | None] | None = None,
+    media: str | None = None,
 ) -> Watch:
     """Turn a watch on or off, rename it, or point it at another URL.
 
     A new URL starts again like a new watch (the first check takes the initial
-    number of videos); source is its (platform, source id), None to keep them.
+    number of videos); source is its (platform, source id), None to keep them, and
+    media whether the new URL is a video or recipe site (None to keep it).
     """
     if enabled is not None:
         watch.enabled = enabled
@@ -159,6 +165,8 @@ def update_watch(
             watch.initial_done = False
             if source is not None:
                 watch.platform, watch.source_id = source[0] or None, source[1]
+            if media in (MEDIA_VIDEO, MEDIA_RECIPE):
+                watch.media = media
     try:
         db.commit()
     except IntegrityError:
@@ -186,11 +194,17 @@ def create_watch_job(db: Session, watch: Watch, settings: Settings) -> Job:
     """A job that checks this watch. The first check takes INITIAL_IMPORT_LIMIT videos."""
     if active_job(db, watch.id) is not None:
         raise WatchBusyError("This watch is already being checked.")
-    limit = settings.watch_check_limit if watch.initial_done else settings.default_import_limit
+    if watch.media == MEDIA_RECIPE:
+        # The recipe runner picks its own limit (whole catalogue first, then new ones).
+        limit = None
+    else:
+        limit = settings.watch_check_limit if watch.initial_done else settings.default_import_limit
     job = Job(
         kind=JOB_KIND_WATCH,
         url=watch.url,
         max_items=limit,
+        media=watch.media,
+        platform=watch.platform,
         watch_id=watch.id,
         status=JOB_QUEUED,
         created_at=utcnow(),

@@ -50,10 +50,19 @@ def list_sources(db: DbDep, user: RequesterDep) -> list[SourceOut]:
     ]
 
 
+def _recipe_site(db: DbDep, url: str) -> Source | None:
+    """The recipe source a URL is on, if it is on one (its pages are imported as recipes)."""
+    matched = sources.source_for_url(db, url)
+    return matched if matched is not None and matched.kind == "recipe" else None
+
+
 @router.post("/import", status_code=status.HTTP_202_ACCEPTED)
-def start_import(body: ImportIn, importer: ImporterDep) -> Any:
-    """One-off download of a video, channel or playlist URL."""
-    return importer_call(lambda: importer.start_import(body.url, body.limit))
+def start_import(body: ImportIn, db: DbDep, importer: ImporterDep) -> Any:
+    """One-off download of a video, channel or playlist URL, or of recipes from a recipe
+    website (a recipe page, a listing page or a sitemap)."""
+    site = _recipe_site(db, body.url)
+    platform = site.platform if site else None
+    return importer_call(lambda: importer.start_import(body.url, body.limit, platform))
 
 
 @router.post("/fetch", status_code=status.HTTP_202_ACCEPTED)
@@ -132,6 +141,8 @@ def create_watch(body: WatchIn, db: DbDep, user: RequesterDep, importer: Importe
             "source_id": matched.id if matched else None,
             "enabled": body.enabled,
         }
+        if matched is not None and matched.kind == "recipe":
+            payload["media"] = "recipe"
     return importer_call(lambda: importer.create_watch(payload))
 
 
@@ -148,6 +159,7 @@ def update_watch(watch_id: int, body: WatchPatch, db: DbDep, importer: ImporterD
         matched = sources.source_for_url(db, payload["url"])
         payload["platform"] = matched.platform if matched else None
         payload["source_id"] = matched.id if matched else None
+        payload["media"] = "recipe" if matched is not None and matched.kind == "recipe" else "video"
     return importer_call(lambda: importer.update_watch(watch_id, payload))
 
 

@@ -46,6 +46,13 @@ class Settings:
     stop_after_seen: int = 3
     # Metrics are refreshed for videos published within this many days.
     metrics_refresh_days: int = 30
+    # Recipes (services/recipes.py): seconds between page fetches, how many recipes a
+    # recipe watch's first check imports (the whole catalogue), how many later checks
+    # import, and how many young recipes a check re-reads for fresh ratings.
+    recipe_sleep: float = 3.0
+    recipe_initial_limit: int = 3000
+    recipe_check_limit: int = 100
+    recipe_refresh_per_check: int = 10
     # Rate-limit cooldown per source; doubles on each repeat.
     cooldown_hours: float = 2.0
     # How often the scheduler looks for due checks.
@@ -97,6 +104,9 @@ class Settings:
             watch_check_limit=int(_env("WATCH_CHECK_LIMIT", "30") or 30),
             metrics_refresh_days=int(_env("METRICS_REFRESH_DAYS", "30") or 30),
             cooldown_hours=float(_env("RATE_LIMIT_COOLDOWN_HOURS", "2") or 2),
+            recipe_sleep=float(_env("RECIPE_SLEEP", "3") or 3),
+            recipe_initial_limit=int(_env("RECIPE_INITIAL_LIMIT", "3000") or 3000),
+            recipe_check_limit=int(_env("RECIPE_CHECK_LIMIT", "100") or 100),
             proxy_url=_env("PROXY_URL"),
             extra_pip_packages=_env("EXTRA_PIP_PACKAGES"),
             doh_urls=tuple(

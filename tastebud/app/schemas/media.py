@@ -126,6 +126,7 @@ class SourceOut(BaseModel):
     is_enabled: bool
     use_proxy: bool = True
     show_links: bool = True
+    kind: Literal["video", "recipe"] = "video"
 
 
 SOURCE_SUFFIX = r"^(|/.*\{name\}.*)$"
@@ -143,6 +144,8 @@ class SourceIn(BaseModel):
     is_enabled: bool = True
     use_proxy: bool = True
     show_links: bool = True
+    # "recipe": a recipe website; its URLs are imported as recipes (CLAUDE.md section 17).
+    kind: Literal["video", "recipe"] = "video"
 
 
 class SourcePatch(BaseModel):
@@ -155,11 +158,12 @@ class SourcePatch(BaseModel):
     is_enabled: bool | None = None
     use_proxy: bool | None = None
     show_links: bool | None = None
+    kind: Literal["video", "recipe"] | None = None
 
 
 class ImportIn(BaseModel):
     url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
-    limit: int | None = Field(default=None, ge=1, le=500)
+    limit: int | None = Field(default=None, ge=1, le=5000)
 
 
 WatchKind = Literal["creator", "tag"]

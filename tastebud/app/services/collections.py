@@ -19,9 +19,12 @@ from app.models import (
     COLLECTION_CUSTOM,
     COLLECTION_FAVOURITES,
     COLLECTION_LIKED,
+    RECIPE_READY,
     VIDEO_READY,
     Collection,
     CollectionItem,
+    Recipe,
+    RecipeCollectionItem,
     Video,
 )
 from app.services import visibility
@@ -110,6 +113,66 @@ def remove_item(db: Session, collection: Collection, video_id: int) -> None:
     )
 
 
+# --- recipes (Liked, Favourites and custom collections hold both kinds) ---------------
+
+
+def add_recipe(db: Session, collection: Collection, recipe_id: int) -> bool:
+    """Add a recipe (no-op if it's there). No commit. True if added."""
+    if db.get(RecipeCollectionItem, (collection.id, recipe_id)) is not None:
+        return False
+    db.add(RecipeCollectionItem(collection_id=collection.id, recipe_id=recipe_id))
+    db.flush()
+    return True
+
+
+def remove_recipe(db: Session, collection: Collection, recipe_id: int) -> None:
+    db.execute(
+        delete(RecipeCollectionItem).where(
+            RecipeCollectionItem.collection_id == collection.id,
+            RecipeCollectionItem.recipe_id == recipe_id,
+        )
+    )
+
+
+def favourite_recipe_ids(db: Session, user_id: int, recipe_ids: list[int]) -> set[int]:
+    if not recipe_ids:
+        return set()
+    query = (
+        select(RecipeCollectionItem.recipe_id)
+        .join(Collection, Collection.id == RecipeCollectionItem.collection_id)
+        .where(
+            Collection.user_id == user_id,
+            Collection.kind == COLLECTION_FAVOURITES,
+            RecipeCollectionItem.recipe_id.in_(recipe_ids),
+        )
+    )
+    return set(db.scalars(query))
+
+
+def set_recipe_favourite(db: Session, user_id: int, recipe_id: int, on: bool) -> None:
+    favourites = favourites_collection(db, user_id)
+    if on:
+        add_recipe(db, favourites, recipe_id)
+    else:
+        remove_recipe(db, favourites, recipe_id)
+    db.commit()
+
+
+def add_recipe_by_hand(db: Session, collection: Collection, recipe_id: int) -> bool:
+    if collection.kind == COLLECTION_LIKED:
+        raise CollectionError("Like a recipe to add it to Liked.")
+    added = add_recipe(db, collection, recipe_id)
+    db.commit()
+    return added
+
+
+def remove_recipe_by_hand(db: Session, collection: Collection, recipe_id: int) -> None:
+    if collection.kind == COLLECTION_LIKED:
+        raise CollectionError("Remove the like to take a recipe out of Liked.")
+    remove_recipe(db, collection, recipe_id)
+    db.commit()
+
+
 # --- for the API ---------------------------------------------------------------------
 
 
@@ -119,6 +182,8 @@ class CollectionSummary:
     count: int
     cover_video_id: int | None
     contains: bool | None
+    recipe_count: int = 0
+    cover_recipe_id: int | None = None
 
 
 def get_owned(db: Session, user_id: int, collection_id: int) -> Collection:
@@ -129,9 +194,16 @@ def get_owned(db: Session, user_id: int, collection_id: int) -> Collection:
 
 
 def list_collections(
-    db: Session, user_id: int, rule: visibility.Rule, video_id: int | None = None
+    db: Session,
+    user_id: int,
+    rule: visibility.Rule,
+    video_id: int | None = None,
+    recipe_id: int | None = None,
 ) -> list[CollectionSummary]:
-    """The user's collections in order, with counts and a cover (visible videos only)."""
+    """The user's collections in order, with counts and a cover (visible items only).
+
+    With video_id or recipe_id, each says whether it holds that video or recipe.
+    """
     ensure_builtin(db, user_id)
     db.commit()
     rows = list(
@@ -150,6 +222,15 @@ def list_collections(
                 .where(Collection.user_id == user_id, CollectionItem.video_id == video_id)
             )
         )
+    elif recipe_id is not None:
+        containing = set(
+            db.scalars(
+                select(RecipeCollectionItem.collection_id)
+                .join(Collection, Collection.id == RecipeCollectionItem.collection_id)
+                .where(Collection.user_id == user_id, RecipeCollectionItem.recipe_id == recipe_id)
+            )
+        )
+    asked = video_id is not None or recipe_id is not None
     result = []
     for collection in rows:
         visible = (
@@ -163,12 +244,33 @@ def list_collections(
         )
         count = db.scalar(select(func.count()).select_from(visible.subquery())) or 0
         cover = db.scalar(visible.order_by(CollectionItem.added_at.desc()).limit(1))
+        visible_recipes = (
+            select(RecipeCollectionItem.recipe_id)
+            .join(Recipe, Recipe.id == RecipeCollectionItem.recipe_id)
+            .where(
+                RecipeCollectionItem.collection_id == collection.id,
+                Recipe.status == RECIPE_READY,
+                rule.clause(Recipe.source_id),
+            )
+        )
+        recipe_count = db.scalar(select(func.count()).select_from(visible_recipes.subquery())) or 0
+        recipe_cover = (
+            db.scalar(
+                visible_recipes.where(Recipe.thumb_path.is_not(None))
+                .order_by(RecipeCollectionItem.added_at.desc())
+                .limit(1)
+            )
+            if recipe_count
+            else None
+        )
         result.append(
             CollectionSummary(
                 collection=collection,
                 count=count,
                 cover_video_id=cover,
-                contains=(collection.id in containing) if video_id is not None else None,
+                contains=(collection.id in containing) if asked else None,
+                recipe_count=recipe_count,
+                cover_recipe_id=recipe_cover,
             )
         )
     return result

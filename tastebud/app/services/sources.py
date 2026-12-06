@@ -27,6 +27,7 @@ _EDITABLE = (
     "is_enabled",
     "use_proxy",
     "show_links",
+    "kind",
 )
 
 
@@ -72,6 +73,7 @@ def create_source(
     is_enabled: bool = True,
     use_proxy: bool = True,
     show_links: bool = True,
+    kind: str = "video",
 ) -> Source:
     name = name.strip()
     platform = platform.strip().lower()
@@ -90,6 +92,7 @@ def create_source(
         is_enabled=is_enabled,
         use_proxy=use_proxy,
         show_links=show_links,
+        kind=kind,
     )
     db.add(source)
     db.commit()

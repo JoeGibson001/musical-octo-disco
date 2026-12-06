@@ -55,6 +55,8 @@ class Source(Base):
     # Off: the app never links back to this site (no "Open on", no links to it in
     # descriptions), and the API leaves out its video and creator URLs.
     show_links: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # "video" (the default) or "recipe": a recipe website, imported as recipes.
+    kind: Mapped[str] = mapped_column(String(8), default="video", server_default="video")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 

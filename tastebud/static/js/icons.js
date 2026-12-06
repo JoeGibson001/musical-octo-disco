@@ -29,6 +29,7 @@ export const icons = {
   play: svg('<path d="M8 5l11 7-11 7z"/>', ' class="filled"'),
   pause: svg('<path d="M8 5v14M16 5v14"/>'),
   back: svg('<path d="M15 5l-7 7 7 7"/>'),
+  next: svg('<path d="M9 5l7 7-7 7"/>'),
   external: svg('<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
 };
 

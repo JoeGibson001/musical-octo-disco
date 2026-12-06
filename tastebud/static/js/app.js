@@ -4,6 +4,7 @@
 //   #/                 the main feed
 //   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
 //   #/feed/history     your watched videos (also: disliked)
+//   #/recipes          the recipe card feed (and #/recipes/tag:3 etc. like the videos)
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
@@ -11,6 +12,7 @@ import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
+import { RecipeDeck } from "./recipes.js";
 import { fetchMore, openRequests } from "./requests.js";
 import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
@@ -27,7 +29,7 @@ const prefs = {
 
 // --- state -----------------------------------------------------------------------
 
-const state = { user: null, version: "", filter: null, filterTitle: null, lastVerdict: null };
+const state = { user: null, version: "", mode: "videos", filter: null, filterTitle: null, lastVerdict: null };
 
 // Guests' watched videos live on this device only.
 const GUEST_WATCHED_KEY = "tastebud.watched";
@@ -198,7 +200,8 @@ $("menu-button").addEventListener("click", () => {
     user: state.user,
     version: state.version,
     items: [
-      { label: "Feed", current: !state.filter, onSelect: () => go(null) },
+      { label: "Videos", current: state.mode === "videos" && !state.filter, onSelect: () => go(null) },
+      { label: "Recipes", current: state.mode === "recipes", onSelect: () => goRecipes(null) },
       state.user ? { label: "Moods", current: state.filter?.startsWith("mood:"), onSelect: () => openMoods(library) } : null,
       state.user
         ? {
@@ -218,18 +221,26 @@ $("menu-button").addEventListener("click", () => {
 
 // --- routing -------------------------------------------------------------------------
 
-function filterFromHash() {
-  const match = location.hash.match(/^#\/feed\/((?:creator|tag|source|collection|mood):\d+|history|disliked)$/);
-  return match ? match[1] : null;
+const FILTER = "((?:creator|tag|source|collection|mood):\\d+|history|disliked)";
+
+function routeFromHash() {
+  const recipes = location.hash.match(new RegExp(`^#/recipes(?:/${FILTER})?$`));
+  if (recipes) return { mode: "recipes", filter: recipes[1] || null };
+  const match = location.hash.match(new RegExp(`^#/feed/${FILTER}$`));
+  return { mode: "videos", filter: match ? match[1] : null };
+}
+
+function setHash(hash, isHome) {
+  if (location.hash === hash || (isHome && !location.hash && hash === "#/")) route();
+  else location.hash = hash;
 }
 
 function go(filter) {
-  const hash = filter ? `#/feed/${filter}` : "#/";
-  if (location.hash === hash || (!filter && !location.hash)) {
-    route();
-  } else {
-    location.hash = hash;
-  }
+  setHash(filter ? `#/feed/${filter}` : "#/", !filter);
+}
+
+function goRecipes(filter) {
+  setHash(filter ? `#/recipes/${filter}` : "#/recipes", false);
 }
 
 function setFilterChip(title) {
@@ -240,15 +251,27 @@ function setFilterChip(title) {
 
 function route() {
   closeOverlay();
-  state.filter = filterFromHash();
+  const { mode, filter } = routeFromHash();
+  state.mode = mode;
+  state.filter = filter;
   setFilterChip("");
-  player.start(state.filter);
+  const recipes = mode === "recipes";
+  document.body.classList.toggle("recipe-mode", recipes);
+  $("feed").hidden = recipes;
+  $("recipes").hidden = !recipes;
+  if (recipes) {
+    player.stop();
+    deck.start(filter);
+  } else {
+    player.start(filter);
+  }
 }
 
 window.addEventListener("hashchange", route);
 
 $("filter-chip").addEventListener("click", () => {
   if (history.length > 1 && state.cameFromMain) history.back();
+  else if (state.mode === "recipes") goRecipes(null);
   else go(null);
 });
 
@@ -257,12 +280,56 @@ function openFiltered(filter) {
   go(filter);
 }
 
-const library = { openFeed: openFiltered };
+function openRecipesFiltered(filter) {
+  state.cameFromMain = state.mode === "recipes" && !state.filter;
+  goRecipes(filter);
+}
+
+// Moods hold videos and recipes: open the one that matches the feed you're on.
+const library = {
+  openFeed: (filter) =>
+    state.mode === "recipes" && filter.startsWith("mood:") ? openRecipesFiltered(filter) : openFiltered(filter),
+  openRecipes: openRecipesFiltered,
+};
 
 function openSave(item) {
   player.hideControls();
   openAddToCollection(item);
 }
+
+// --- recipes -----------------------------------------------------------------------------
+
+const deck = new RecipeDeck($("recipes"), {
+  user: () => state.user,
+  onTitle: (title) => setFilterChip(title),
+  openFeed: (filter) => openRecipesFiltered(filter),
+  openEntity: (kind, entity) => openRecipesFiltered(`${kind}:${entity.id}`),
+  openSave: (item) => openAddToCollection(item, "recipe"),
+  emptyMessage: (filter) => {
+    if (filter) return el("p", {}, "Nothing here yet.");
+    if (!state.user) {
+      return el(
+        "div",
+        {},
+        el("p", {}, "No recipes to show yet."),
+        el("button", { type: "button", className: "button primary", onClick: openLogin }, "Log in"),
+      );
+    }
+    return el(
+      "div",
+      {},
+      el("p", {}, "No new recipes right now."),
+      el("p", { className: "muted small" }, "Recipes you've judged are in Collections."),
+      canRequest()
+        ? el(
+            "button",
+            { type: "button", className: "button primary", onClick: () => openRequestsSheet() },
+            "Import some",
+          )
+        : null,
+    );
+  },
+});
 
 // --- creators and tags -----------------------------------------------------------------
 //
@@ -419,7 +486,7 @@ function openLogin() {
       setMe(me);
       overlay.close();
       toast(`Welcome, ${me.user.username}.`);
-      player.start(state.filter);
+      route();
     } catch (err) {
       error.textContent = err instanceof ApiError ? err.message : "Could not reach Tastebud.";
     } finally {
@@ -504,7 +571,9 @@ function openRequestsSheet() {
     isAdmin: isAdmin(),
     onLibraryChanged: () => {
       toast("Import finished.");
-      if (!player.items.length) player.start(state.filter);
+      if (state.mode === "recipes") {
+        if (!deck.current) deck.start(state.filter);
+      } else if (!player.items.length) player.start(state.filter);
     },
   });
 }
@@ -513,6 +582,10 @@ function openRequestsSheet() {
 
 document.addEventListener("keydown", (event) => {
   if (overlayOpen() || event.target.closest?.("input, textarea, select")) return;
+  if (state.mode === "recipes") {
+    if (deck.key(event)) event.preventDefault();
+    return;
+  }
   const actions = {
     ArrowDown: () => player.next(),
     PageDown: () => player.next(),

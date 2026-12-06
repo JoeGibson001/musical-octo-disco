@@ -21,8 +21,11 @@ class CollectionOut(BaseModel):
     can_add: bool
     # Can it be renamed and deleted? (Custom ones only.)
     editable: bool
-    # Whether it holds the video asked about (GET /collections?video_id=...).
+    # Whether it holds the video or recipe asked about (GET /collections?video_id=...
+    # or ?recipe_id=...).
     contains: bool | None = None
+    # Recipes in it (count is videos).
+    recipe_count: int = 0
 
 
 class CollectionIn(BaseModel):

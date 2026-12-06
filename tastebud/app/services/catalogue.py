@@ -31,11 +31,13 @@ from app.models import (
     Creator,
     HiddenEntity,
     MoodRule,
+    Recipe,
     Score,
     Source,
     Tag,
     Verdict,
     Video,
+    recipe_tags,
 )
 from app.models.media import video_tags
 from app.services import scoring
@@ -400,6 +402,25 @@ def _forget(db: Session, entity_type: str, ids: Iterable[int]) -> None:
         db.execute(delete(model).where(model.entity_type == entity_type, model.entity_id.in_(ids)))
 
 
+def _move_recipe_tags(db: Session, target_id: int, source_ids: set[int]) -> None:
+    """Recipes with a merged tag get the target tag (keeping why they had it)."""
+    have = set(db.scalars(select(recipe_tags.c.recipe_id).where(recipe_tags.c.tag_id == target_id)))
+    add: dict[int, str] = {}
+    for recipe_id, kind in db.execute(
+        select(recipe_tags.c.recipe_id, recipe_tags.c.kind).where(
+            recipe_tags.c.tag_id.in_(source_ids)
+        )
+    ):
+        if recipe_id not in have:
+            add.setdefault(recipe_id, kind)
+    if add:
+        db.execute(
+            insert(recipe_tags),
+            [{"recipe_id": r, "tag_id": target_id, "kind": k} for r, k in add.items()],
+        )
+    db.execute(delete(recipe_tags).where(recipe_tags.c.tag_id.in_(source_ids)))
+
+
 def merge_tags(db: Session, target: Tag, source_ids: Iterable[int]) -> Tag:
     """Fold other tags into the target: their videos get the target tag, then they go."""
     ids = {i for i in source_ids if i != target.id}
@@ -413,6 +434,7 @@ def merge_tags(db: Session, target: Tag, source_ids: Iterable[int]) -> Tag:
     new = sorted(video_ids - already)
     if new:
         db.execute(insert(video_tags), [{"video_id": v, "tag_id": target.id} for v in new])
+    _move_recipe_tags(db, target.id, ids)
     db.execute(delete(video_tags).where(video_tags.c.tag_id.in_(ids)))
     _move_user_rows(db, ENTITY_TAG, target.id, ids)
     _forget(db, ENTITY_TAG, ids)
@@ -555,6 +577,7 @@ def merge_creators(db: Session, target: Creator, source_ids: Iterable[int]) -> C
             .limit(1)
         )
     db.execute(update(Video).where(Video.creator_id.in_(ids)).values(creator_id=target.id))
+    db.execute(update(Recipe).where(Recipe.creator_id.in_(ids)).values(creator_id=target.id))
     _move_user_rows(db, ENTITY_CREATOR, target.id, ids)
     _forget(db, ENTITY_CREATOR, ids)
     db.execute(delete(Creator).where(Creator.id.in_(ids)))

@@ -36,6 +36,14 @@ def _not_found(what: str) -> HTTPException:
 # --- collections -----------------------------------------------------------------------
 
 
+def _cover(summary: collections.CollectionSummary) -> str | None:
+    if summary.cover_video_id:
+        return f"/media/thumbs/{summary.cover_video_id}"
+    if summary.cover_recipe_id:
+        return f"/media/recipe-thumbs/{summary.cover_recipe_id}"
+    return None
+
+
 def _collection_out(summary: collections.CollectionSummary) -> CollectionOut:
     c = summary.collection
     return CollectionOut(
@@ -44,10 +52,11 @@ def _collection_out(summary: collections.CollectionSummary) -> CollectionOut:
         kind=c.kind,  # type: ignore[arg-type]
         sort_order=c.sort_order,
         count=summary.count,
-        cover_url=f"/media/thumbs/{summary.cover_video_id}" if summary.cover_video_id else None,
+        cover_url=_cover(summary),
         can_add=c.kind != COLLECTION_LIKED,
         editable=c.kind == COLLECTION_CUSTOM,
         contains=summary.contains,
+        recipe_count=summary.recipe_count,
     )
 
 
@@ -67,10 +76,13 @@ def _summary(db: DbDep, user: User, collection_id: int) -> CollectionOut:
 
 
 @router.get("/collections", response_model=list[CollectionOut], tags=["collections"])
-def list_collections(user: UserDep, db: DbDep, video_id: int | None = None) -> list[CollectionOut]:
-    """Your collections. With video_id, each one says whether it holds that video."""
+def list_collections(
+    user: UserDep, db: DbDep, video_id: int | None = None, recipe_id: int | None = None
+) -> list[CollectionOut]:
+    """Your collections. With video_id or recipe_id, each says whether it holds it."""
     rule = visibility.rule_for(db, user)
-    return [_collection_out(s) for s in collections.list_collections(db, user.id, rule, video_id)]
+    summaries = collections.list_collections(db, user.id, rule, video_id, recipe_id)
+    return [_collection_out(s) for s in summaries]
 
 
 @router.post(

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 from app.deps import DbDep, SettingsDep, ViewerDep
 from app.models import Creator
-from app.services import feed, media, visibility
+from app.services import feed, media, recipes, visibility
 
 router = APIRouter(prefix="/media", include_in_schema=False)
 
@@ -73,3 +73,15 @@ def avatar_file(
     thumb = media.fallback_avatar_thumb(db, creator.id)
     path = _resolve(settings.media_dir, thumb)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": FALLBACK_CACHE})
+
+
+@router.get("/recipe-thumbs/{recipe_id}")
+def recipe_thumb_file(
+    recipe_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDep
+) -> FileResponse:
+    """A recipe's photo, for viewers who can see the recipe."""
+    recipe = recipes.viewable_recipe(db, viewer.user, recipe_id)
+    if recipe is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    path = _resolve(settings.media_dir, recipe.thumb_path)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": CACHE_CONTROL})

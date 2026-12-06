@@ -39,12 +39,16 @@ from app.models import (
     JOB_KIND_WATCH,
     JOB_QUEUED,
     JOB_RUNNING,
+    MEDIA_RECIPE,
+    MEDIA_VIDEO,
     Download,
     Job,
     Watch,
 )
 from app.services import avatars, metadata, netguard, watches
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
+from app.services.recipe_jobs import FetcherFactory, RecipeJobsMixin
+from app.services.recipes import YtDlpFetcher
 from app.services.tastebud_client import TastebudClient, TastebudError
 from app.services.transcode import ProbeResult, TranscodeError, finalise_mp4, frame_thumbnail
 
@@ -76,9 +80,21 @@ class _JobLog:
         self.job.log = text[-MAX_LOG_CHARS:]
 
 
-def create_import_job(db: Session, url: str, max_items: int | None) -> Job:
+def create_import_job(
+    db: Session,
+    url: str,
+    max_items: int | None,
+    media: str = MEDIA_VIDEO,
+    platform: str | None = None,
+) -> Job:
     job = Job(
-        kind=JOB_KIND_IMPORT, url=url, max_items=max_items, status=JOB_QUEUED, created_at=utcnow()
+        kind=JOB_KIND_IMPORT,
+        url=url,
+        max_items=max_items,
+        media=media,
+        platform=platform,
+        status=JOB_QUEUED,
+        created_at=utcnow(),
     )
     db.add(job)
     db.commit()
@@ -89,7 +105,7 @@ def list_jobs(db: Session, limit: int = 50) -> list[Job]:
     return list(db.scalars(select(Job).order_by(Job.id.desc()).limit(limit)))
 
 
-class JobRunner:
+class JobRunner(RecipeJobsMixin):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
@@ -98,6 +114,7 @@ class JobRunner:
         downloader_factory: DownloaderFactory = YtDlpDownloader,
         finaliser: Finaliser = finalise_mp4,
         thumbnailer: Thumbnailer = frame_thumbnail,
+        fetcher_factory: FetcherFactory = YtDlpFetcher,
         on_restart: Callable[[], None] | None = None,
     ) -> None:
         self.session_factory = session_factory
@@ -106,6 +123,7 @@ class JobRunner:
         self.downloader_factory = downloader_factory
         self.finaliser = finaliser
         self.thumbnailer = thumbnailer
+        self.fetcher_factory = fetcher_factory
         # Videos imported before frame thumbnails existed get one, once per start.
         self._thumbs_backfilled = False
         self._queue: queue.Queue[int | None] = queue.Queue()
@@ -194,36 +212,10 @@ class JobRunner:
                 if not self._use_proxy(db, job, write_log):
                     network.enter_context(netguard.direct())
                     settings = replace(settings, proxy_url="")
-                downloader = self.downloader_factory(settings, write_log)
-                self._retry_unregistered(db, write_log)
-                self._backfill_thumbs(db, write_log)
-                limit = job.max_items or self.settings.default_import_limit
-                listing = downloader.list(job.url, limit)
-                job.found = len(listing.entries)
-                write_log(f"Found {job.found} video(s).")
-                stop_after = self._stop_after(db, job)
-                refresh: list[tuple[Download, dict[str, int | None]]] = []
-                seen_in_a_row = 0
-                looking = True
-                already_had: list[Download] = []
-                for entry in listing.entries:
-                    seen = self._handle_entry(
-                        db,
-                        job,
-                        downloader,
-                        entry,
-                        refresh,
-                        write_log,
-                        download=looking,
-                        already_had=already_had,
-                    )
-                    seen_in_a_row = seen_in_a_row + 1 if seen else 0
-                    if looking and stop_after and seen_in_a_row >= stop_after:
-                        looking = False
-                        write_log("Reached videos already imported; only refreshing metrics now.")
-                self._backfill_avatars(db, job, downloader, already_had, write_log)
-                if refresh:
-                    self._send_metrics(db, job, refresh, write_log)
+                if job.media == MEDIA_RECIPE:
+                    self._run_recipes(db, job, settings, write_log)
+                else:
+                    self._run_videos(db, job, settings, write_log)
                 job.status = JOB_DONE
                 write_log(f"Done: {job.new} new, {job.skipped} already had, {job.failed} failed.")
             except DownloadError as exc:
@@ -255,6 +247,38 @@ class JobRunner:
                         log.exception("Could not record the result of job %s", job.id)
                 db.commit()
                 shutil.rmtree(self.settings.incoming_dir / f"job{job.id}", ignore_errors=True)
+
+    def _run_videos(self, db: Session, job: Job, settings: Settings, write_log: LogFn) -> None:
+        downloader = self.downloader_factory(settings, write_log)
+        self._retry_unregistered(db, write_log)
+        self._backfill_thumbs(db, write_log)
+        limit = job.max_items or self.settings.default_import_limit
+        listing = downloader.list(job.url, limit)
+        job.found = len(listing.entries)
+        write_log(f"Found {job.found} video(s).")
+        stop_after = self._stop_after(db, job)
+        refresh: list[tuple[Download, dict[str, int | None]]] = []
+        seen_in_a_row = 0
+        looking = True
+        already_had: list[Download] = []
+        for entry in listing.entries:
+            seen = self._handle_entry(
+                db,
+                job,
+                downloader,
+                entry,
+                refresh,
+                write_log,
+                download=looking,
+                already_had=already_had,
+            )
+            seen_in_a_row = seen_in_a_row + 1 if seen else 0
+            if looking and stop_after and seen_in_a_row >= stop_after:
+                looking = False
+                write_log("Reached videos already imported; only refreshing metrics now.")
+        self._backfill_avatars(db, job, downloader, already_had, write_log)
+        if refresh:
+            self._send_metrics(db, job, refresh, write_log)
 
     def _use_proxy(self, db: Session, job: Job, write_log: LogFn) -> bool:
         """Through the proxy unless this job's source is set to skip it (tastebud's admin).
@@ -541,7 +565,10 @@ class JobRunner:
         self._thumbs_backfilled = True
         root = self.settings.media_dir
         made: list[tuple[Path, dict[str, str]]] = []
-        for record in db.scalars(select(Download).where(Download.status == DOWNLOAD_OK)):
+        videos = select(Download).where(
+            Download.status == DOWNLOAD_OK, Download.media == MEDIA_VIDEO
+        )
+        for record in db.scalars(videos):
             paths = metadata.media_paths(record.platform, record.external_id)
             thumb, video = root / paths.thumb, root / paths.video
             if thumb.exists() or not video.is_file():
@@ -570,7 +597,9 @@ class JobRunner:
         pending = list(
             db.scalars(
                 select(Download).where(
-                    Download.registered.is_(False), Download.status == DOWNLOAD_OK
+                    Download.registered.is_(False),
+                    Download.status == DOWNLOAD_OK,
+                    Download.media == MEDIA_VIDEO,
                 )
             )
         )

@@ -17,6 +17,11 @@ JOB_FAILED = "failed"
 JOB_KIND_IMPORT = "import"
 JOB_KIND_WATCH = "watch"
 
+# What a job, watch or download is about. Recipes come from recipe websites
+# (services/recipes.py), not yt-dlp.
+MEDIA_VIDEO = "video"
+MEDIA_RECIPE = "recipe"
+
 WATCH_KINDS = ("creator", "tag", "url")
 
 SLOT_PENDING = "pending"
@@ -27,6 +32,8 @@ SLOT_SKIPPED = "skipped"
 
 DOWNLOAD_OK = "ok"
 DOWNLOAD_DELETED = "deleted"
+# A page that turned out not to be a recipe: remembered so it is never fetched again.
+DOWNLOAD_NOT_RECIPE = "not_recipe"
 
 
 class Job(Base):
@@ -37,6 +44,9 @@ class Job(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(16), default="import")
     url: Mapped[str] = mapped_column(String(2048))
+    media: Mapped[str] = mapped_column(String(16), default=MEDIA_VIDEO, server_default=MEDIA_VIDEO)
+    # The tastebud source's platform key, when tastebud knows it (recipe imports).
+    platform: Mapped[str | None] = mapped_column(String(64))
     max_items: Mapped[int | None] = mapped_column(Integer)
     watch_id: Mapped[int | None] = mapped_column(Integer, index=True)
     status: Mapped[str] = mapped_column(String(16), default=JOB_QUEUED, index=True)
@@ -62,6 +72,7 @@ class Download(Base):
     platform: Mapped[str] = mapped_column(String(64))
     external_id: Mapped[str] = mapped_column(String(255))
     job_id: Mapped[int | None] = mapped_column(Integer)
+    media: Mapped[str] = mapped_column(String(16), default=MEDIA_VIDEO, server_default=MEDIA_VIDEO)
     title: Mapped[str] = mapped_column(String(1024), default="")
     file_path: Mapped[str] = mapped_column(String(1024))
     metadata_path: Mapped[str] = mapped_column(String(1024))
@@ -81,6 +92,7 @@ class Watch(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[str] = mapped_column(String(16))
     url: Mapped[str] = mapped_column(String(2048), unique=True)
+    media: Mapped[str] = mapped_column(String(16), default=MEDIA_VIDEO, server_default=MEDIA_VIDEO)
     # The creator handle or tag (creator and tag watches).
     name: Mapped[str | None] = mapped_column(String(255))
     # The tastebud source (platform key and id), when known. Rate-limit cooldowns
@@ -129,6 +141,7 @@ class Cooldown(Base):
 
 __all__ = [
     "DOWNLOAD_DELETED",
+    "DOWNLOAD_NOT_RECIPE",
     "DOWNLOAD_OK",
     "JOB_DONE",
     "JOB_FAILED",
@@ -136,6 +149,8 @@ __all__ = [
     "JOB_KIND_WATCH",
     "JOB_QUEUED",
     "JOB_RUNNING",
+    "MEDIA_RECIPE",
+    "MEDIA_VIDEO",
     "SLOT_DONE",
     "SLOT_FAILED",
     "SLOT_PENDING",

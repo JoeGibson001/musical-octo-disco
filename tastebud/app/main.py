@@ -23,6 +23,7 @@ from app.routers import (
     internal,
     library,
     media,
+    recipes,
     requests,
     web,
 )
@@ -75,6 +76,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         def refresh() -> None:
             with session_factory() as db:
                 ranking.recompute_popularity(db)
+                ranking.recompute_recipe_popularity(db)
                 auth.prune(db, settings)
 
         async def refresher() -> None:
@@ -125,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(api_v1.router)
     app.include_router(library.router)
+    app.include_router(recipes.router)
     app.include_router(requests.router)
     app.include_router(admin.router)
     app.include_router(admin_catalogue.router)

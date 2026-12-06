@@ -106,6 +106,19 @@ export class Player {
 
   // --- loading -------------------------------------------------------------
 
+  /** Stop and empty the feed (the recipe feed is showing instead). */
+  stop() {
+    this.generation += 1;
+    for (const slide of this.slides) this.unload(slide);
+    this.root.replaceChildren();
+    this.items = [];
+    this.slides = [];
+    this.active = -1;
+    this.nextCursor = null;
+    this.loading = null;
+    this.hideControls();
+  }
+
   /** (Re)start the feed, optionally filtered ("creator:12", "tag:3", "source:1"). */
   async start(filter = null) {
     this.generation += 1;

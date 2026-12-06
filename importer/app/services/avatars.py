@@ -68,9 +68,9 @@ def url_from_channel(channel: dict[str, Any]) -> str | None:
     return None
 
 
-def to_jpeg(src: Path, dst: Path) -> None:
-    """Convert any image to a JPEG, shrinking it to AVATAR_SIZE on the long side."""
-    size = f"'min({AVATAR_SIZE},iw)':'min({AVATAR_SIZE},ih)'"
+def to_jpeg(src: Path, dst: Path, max_side: int = AVATAR_SIZE) -> None:
+    """Convert any image to a JPEG, shrinking it to max_side on the long side."""
+    size = f"'min({max_side},iw)':'min({max_side},ih)'"
     scale = f"scale={size}:force_original_aspect_ratio=decrease"
     cmd = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(src)]
     cmd += ["-vf", scale, "-frames:v", "1", "-q:v", "3", "-f", "image2", str(dst)]

@@ -11,6 +11,7 @@ const TABS = [
   ["videos", "Videos"],
   ["tags", "Tags"],
   ["creators", "Creators"],
+  ["recipes", "Recipes"],
   ["users", "Users and access"],
   ["sources", "Sources"],
   ["importer", "Importer"],
@@ -196,6 +197,7 @@ function show() {
   if (tab === "videos") renderVideos();
   else if (tab === "tags") renderTags();
   else if (tab === "creators") renderCreators();
+  else if (tab === "recipes") renderRecipes();
   else if (tab === "sources") renderSources();
   else if (tab === "importer") renderImporter();
   else renderUsers();
@@ -457,6 +459,192 @@ function renderVideos() {
     orderButton(state, () => load()),
   );
   panel.replaceChildren(bar, filters, count, list, more);
+  load();
+}
+
+// --- recipes (CLAUDE.md section 17) ------------------------------------------------------------
+
+const recipeState = { q: "", source_id: "", status: "", sort: "imported", order: "desc" };
+
+function renderRecipes() {
+  const state = recipeState;
+  const list = el("div", { className: "ap-list" });
+  const count = el("p", { className: "ap-count" });
+  const more = el("div", { className: "ap-more" });
+  let offset = 0;
+  let total = 0;
+  const showCount = () => {
+    count.textContent = plural(total, "recipe");
+  };
+
+  async function load(reset = true) {
+    if (reset) {
+      offset = 0;
+      list.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+    }
+    try {
+      const page = await api(
+        "GET",
+        `/admin/recipes${query({
+          q: state.q,
+          source_id: state.source_id,
+          status: state.status,
+          sort: state.sort,
+          order: state.order,
+          offset,
+          limit: PAGE,
+        })}`,
+      );
+      if (reset) list.replaceChildren();
+      list.append(...page.items.map(recipeRow));
+      offset += page.items.length;
+      total = page.total;
+      showCount();
+      more.replaceChildren(
+        offset < page.total
+          ? el("button", { type: "button", className: "button", onClick: () => load(false) }, "Load more")
+          : "",
+      );
+      if (!page.total) {
+        list.replaceChildren(
+          el(
+            "p",
+            { className: "muted" },
+            "No recipes match. Add a recipe website in Sources (Imports: Recipes), then watch its sitemap from the app's Requests panel.",
+          ),
+        );
+      }
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, message(err, "Could not load recipes.")));
+    }
+  }
+
+  function recipeRow(r) {
+    const row = el("div", { className: "ap-row" });
+    const body = el("div", { className: "ap-body" });
+    const actions = el("div", { className: "ap-actions" });
+
+    function fill(recipe) {
+      row.className = `ap-row${recipe.status === "hidden" ? " is-hidden" : ""}`;
+      const rating = recipe.rating_value
+        ? `★ ${recipe.rating_value.toFixed(1)} (${formatCount(recipe.rating_count || 0)})`
+        : "-";
+      body.replaceChildren(
+        el("div", { className: "ap-name" }, recipe.title || "(no title)"),
+        el(
+          "div",
+          { className: "ap-meta" },
+          el("span", {}, recipe.creator_name || "No author"),
+          el("span", {}, recipe.source_name),
+          recipe.published_at ? el("span", {}, `Published ${formatDate(recipe.published_at)}`) : null,
+          el("span", {}, `Imported ${formatDate(recipe.imported_at)}`),
+          recipe.status !== "ready" ? el("span", { className: "badge" }, recipe.status) : null,
+        ),
+        el(
+          "div",
+          { className: "ap-chips" },
+          ...(recipe.tags.length
+            ? recipe.tags.map((t) => el("span", { className: "ap-chip", title: t.kind }, `#${t.name}`))
+            : [el("span", { className: "muted small" }, "No tags")]),
+        ),
+        el(
+          "div",
+          { className: "ap-stats" },
+          stat("User likes", recipe.user_likes),
+          stat("User dislikes", recipe.user_dislikes),
+          stat("Rating", rating),
+          stat("Comments", formatCount(recipe.comment_count) || "-"),
+          stat("Popularity", recipe.popularity === null ? "-" : recipe.popularity.toFixed(2)),
+        ),
+      );
+      actions.replaceChildren(
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button small",
+            onClick: async () => {
+              try {
+                const next = recipe.status === "hidden" ? "ready" : "hidden";
+                const saved = await api("PATCH", `/admin/recipes/${recipe.id}`, { status: next });
+                toast(next === "hidden" ? "Hidden from every feed." : "Back in the feeds.");
+                fill(saved);
+              } catch (err) {
+                toast(message(err, "Could not change it."));
+              }
+            },
+          },
+          recipe.status === "hidden" ? "Unhide" : "Hide",
+        ),
+        confirmButton("Delete", "Delete for good?", async () => {
+          try {
+            await api("DELETE", `/admin/recipes/${recipe.id}`);
+            toast("Deleted, with its photo. Watches won't fetch it again.");
+            row.remove();
+            total -= 1;
+            offset -= 1;
+            showCount();
+          } catch (err) {
+            toast(message(err, "Could not delete it."));
+          }
+        }),
+      );
+    }
+
+    const thumb = r.thumb_url
+      ? el("img", { className: "ap-thumb ap-thumb-wide", src: r.thumb_url, alt: "", loading: "lazy" })
+      : el("div", { className: "ap-thumb ap-thumb-wide" });
+    row.append(thumb, body, actions);
+    fill(r);
+    return row;
+  }
+
+  const recipeSources = sources.filter((s) => s.kind === "recipe");
+  const bar = el(
+    "div",
+    { className: "ap-bar" },
+    searchBox(state, "Search titles", () => load()),
+    select(
+      [["", "All recipe sites"], ...recipeSources.map((s) => [String(s.id), s.name])],
+      state.source_id,
+      (v) => {
+        state.source_id = v;
+        load();
+      },
+      "Source",
+    ),
+    select(
+      [
+        ["", "Any status"],
+        ["ready", "Ready"],
+        ["hidden", "Hidden"],
+      ],
+      state.status,
+      (v) => {
+        state.status = v;
+        load();
+      },
+      "Status",
+    ),
+    select(
+      [
+        ["imported", "Sort: imported"],
+        ["popularity", "Sort: popularity"],
+        ["rating", "Sort: site rating"],
+        ["likes", "Sort: user likes"],
+        ["dislikes", "Sort: user dislikes"],
+        ["title", "Sort: title"],
+      ],
+      state.sort,
+      (v) => {
+        state.sort = v;
+        load();
+      },
+      "Sort",
+    ),
+    orderButton(state, () => load()),
+  );
+  panel.replaceChildren(bar, count, list, more);
   load();
 }
 
@@ -812,6 +1000,14 @@ function sourceFields(s) {
     placeholder: "/@{name}/shorts",
   });
   const [tagLabel, tag] = field("Tag suffix", s.tag_url_suffix, { placeholder: "/hashtag/{name}/shorts" });
+  const kind = el(
+    "select",
+    {},
+    el("option", { value: "video" }, "Videos"),
+    el("option", { value: "recipe" }, "Recipes (a recipe website)"),
+  );
+  kind.value = s.kind || "video";
+  const kindLabel = el("label", {}, "Imports", kind);
   const creatorPreview = el("p", { className: "muted small" });
   const tagPreview = el("p", { className: "muted small" });
   const sync = () => {
@@ -823,6 +1019,7 @@ function sourceFields(s) {
   return {
     nodes: [
       el("div", { className: "ap-columns" }, nameLabel, baseLabel),
+      el("div", { className: "ap-columns" }, kindLabel, el("span")),
       el("div", { className: "ap-columns" }, creatorLabel, tagLabel),
       creatorPreview,
       tagPreview,
@@ -832,6 +1029,7 @@ function sourceFields(s) {
       base_url: base.value.trim(),
       creator_url_suffix: creator.value.trim(),
       tag_url_suffix: tag.value.trim(),
+      kind: kind.value,
     }),
   };
 }
@@ -879,6 +1077,7 @@ function sourceCard(s) {
       { className: "ap-user-head" },
       el("span", { className: "ap-name" }, s.name),
       el("span", { className: "badge" }, s.platform),
+      s.kind === "recipe" ? el("span", { className: "badge" }, "recipes") : null,
       el(
         "span",
         { className: "ap-meta" },
@@ -939,7 +1138,7 @@ function newSourceForm() {
   const form = el(
     "form",
     { className: "form ap-panel" },
-    el("label", {}, "Platform (yt-dlp's extractor name, lower case)", platform),
+    el("label", {}, "Platform (yt-dlp's extractor name, lower case; any short name for a recipe site)", platform),
     ...fields.nodes,
     error,
     el("div", {}, el("button", { type: "submit", className: "button primary" }, "Add source")),

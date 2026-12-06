@@ -57,13 +57,15 @@ function cover(url, fallback) {
   return img;
 }
 
-export function openCollections({ openFeed }) {
+export function openCollections({ openFeed, openRecipes }) {
   const grid = el("div", { className: "tiles" }, loading());
   const history = el(
     "div",
     { className: "row-links" },
     el("button", { type: "button", className: "button small", onClick: () => go("history") }, "History"),
     el("button", { type: "button", className: "button small", onClick: () => go("disliked") }, "Disliked"),
+    el("button", { type: "button", className: "button small", onClick: () => goRecipes("history") }, "Recipes judged"),
+    el("button", { type: "button", className: "button small", onClick: () => goRecipes("disliked") }, "Disliked recipes"),
   );
   const create = nameForm({
     placeholder: "New collection",
@@ -82,6 +84,11 @@ export function openCollections({ openFeed }) {
     openFeed(filter);
   }
 
+  function goRecipes(filter) {
+    overlay.close();
+    openRecipes(filter);
+  }
+
   async function load() {
     try {
       const list = await api("GET", "/collections");
@@ -92,14 +99,31 @@ export function openCollections({ openFeed }) {
   }
 
   function tile(c) {
+    // Collections hold videos and recipes: the tile opens the videos (or the recipes
+    // if there are only recipes), and a second button opens the recipes.
+    const recipesOnly = !c.count && c.recipe_count;
+    const filter = `collection:${c.id}`;
+    const counts = [
+      c.count || !c.recipe_count ? plural(c.count, "video") : null,
+      c.recipe_count ? plural(c.recipe_count, "recipe") : null,
+    ].filter(Boolean);
     const open = el(
       "button",
-      { type: "button", className: "tile-open", onClick: () => go(`collection:${c.id}`) },
+      { type: "button", className: "tile-open", onClick: () => (recipesOnly ? goRecipes(filter) : go(filter)) },
       cover(c.cover_url, c.kind === "liked" ? "♥" : c.kind === "favourites" ? "★" : "□"),
       el("span", { className: "tile-name" }, c.name),
-      el("span", { className: "muted small" }, plural(c.count, "video")),
+      el("span", { className: "muted small" }, counts.join(" · ")),
     );
     const node = el("div", { className: "tile" }, open);
+    if (c.count && c.recipe_count) {
+      node.append(
+        el(
+          "button",
+          { type: "button", className: "button small tile-recipes", onClick: () => goRecipes(filter) },
+          `${plural(c.recipe_count, "recipe")}`,
+        ),
+      );
+    }
     if (c.editable) {
       node.append(
         el(
@@ -161,14 +185,17 @@ function confirmTwice(button, question) {
   return false;
 }
 
-export function openAddToCollection(item) {
+/** kind: "video" or "recipe" (collections hold both). */
+export function openAddToCollection(item, kind = "video") {
+  const itemPath = (collectionId) =>
+    kind === "recipe" ? `/recipes/${item.id}/collections/${collectionId}` : `/collections/${collectionId}/items/${item.id}`;
   const list = el("div", { className: "checks" }, loading());
   const create = nameForm({
     placeholder: "New collection",
     button: "Create",
     onSubmit: async (name) => {
       const made = await api("POST", "/collections", { name });
-      await api("PUT", `/collections/${made.id}/items/${item.id}`);
+      await api("PUT", itemPath(made.id));
       toast(`Saved to ${made.name}.`);
       await load();
     },
@@ -184,7 +211,7 @@ export function openAddToCollection(item) {
 
   async function load() {
     try {
-      const collections = await api("GET", `/collections?video_id=${item.id}`);
+      const collections = await api("GET", `/collections?${kind}_id=${item.id}`);
       list.replaceChildren(...collections.map(row));
     } catch (err) {
       list.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your collections.")));
@@ -197,7 +224,7 @@ export function openAddToCollection(item) {
       const on = box.checked;
       box.disabled = true;
       try {
-        await api(on ? "PUT" : "DELETE", `/collections/${c.id}/items/${item.id}`);
+        await api(on ? "PUT" : "DELETE", itemPath(c.id));
         if (c.kind === "favourites") {
           item.favourite = on;
           item.syncHeart?.();
@@ -215,7 +242,15 @@ export function openAddToCollection(item) {
       { className: "check" },
       box,
       el("span", {}, c.name),
-      el("span", { className: "muted small" }, c.can_add ? plural(c.count, "video") : "Like a video to add it"),
+      el(
+        "span",
+        { className: "muted small" },
+        c.can_add
+          ? kind === "recipe"
+            ? plural(c.recipe_count, "recipe")
+            : plural(c.count, "video")
+          : `Like a ${kind} to add it`,
+      ),
     );
   }
 

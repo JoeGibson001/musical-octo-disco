@@ -158,6 +158,11 @@ body.admin-page {
   background: var(--surface-2);
 }
 
+.ap-thumb-wide {
+  width: 96px;
+  height: 72px;
+}
+
 .ap-body {
   min-width: 0;
   display: flex;

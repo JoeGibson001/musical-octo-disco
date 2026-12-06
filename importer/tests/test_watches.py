@@ -489,3 +489,17 @@ def test_automatic_name_follows_a_new_url(client: TestClient, auth: dict[str, st
     client.patch(path, json={"label": "Mine"}, headers=auth)
     kept = client.patch(path, json={"url": "https://example.com/c"}, headers=auth).json()
     assert kept["label"] == "Mine"
+
+
+def test_a_new_url_on_a_recipe_site_switches_the_watch_to_recipes(
+    client: TestClient, auth: dict[str, str]
+) -> None:
+    client.app.state.runner = NoRunner()
+    body = {"kind": "url", "url": "https://example.com/a"}
+    made = client.post("/api/watches", json=body, headers=auth).json()
+    assert made["media"] == "video"
+    path = f"/api/watches/{made['id']}"
+    change = {"url": "https://recipes.example/sitemap_index.xml", "media": "recipe"}
+    assert client.patch(path, json=change, headers=auth).json()["media"] == "recipe"
+    # Renaming alone keeps it.
+    assert client.patch(path, json={"label": "Recipes"}, headers=auth).json()["media"] == "recipe"

@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.19 - 6 Dec 2026
+
+- Recipes (Phase 9): a separate card feed (burger > Recipes) for text recipes from recipe websites, first RecipeTin Eats. Drag a card right to like or left to dislike, or use the buttons; tap for the description, ingredients, times and rating, with "Open recipe" for the method. Guests get a Next button.
+- The importer scrapes schema.org Recipe data from a site's sitemap or any listing page, through the proxy, a few seconds apart, and remembers pages that aren't recipes. It saves a photo and the full metadata JSON, and tags each recipe by ingredient, course, cuisine and the site's categories.
+- Tags and creators are shared with videos, so taste carries across both feeds. A recipe dislike counts lightly against its course and cuisine. Liked, Favourites and custom collections hold recipes too.
+- Admin: a source's kind (Videos or Recipes) in Sources, and a Recipes tab to list, hide and delete recipes. Requests send recipe-site URLs to the recipe scraper.
+
 ## 0.1.18 - 6 Dec 2026
 
 - Watches can be edited in the request panel: change the name, see the URL and change it. A new URL is matched to its source again and starts like a new watch.

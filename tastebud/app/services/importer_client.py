@@ -51,8 +51,14 @@ class ImporterClient:
     def status(self) -> dict[str, Any]:
         return self._request("GET", "/api/status")
 
-    def start_import(self, url: str, limit: int | None = None) -> dict[str, Any]:
-        return self._request("POST", "/api/import", json={"url": url, "limit": limit})
+    def start_import(
+        self, url: str, limit: int | None = None, recipe_platform: str | None = None
+    ) -> dict[str, Any]:
+        """recipe_platform: the URL is on a recipe website (import recipes, not videos)."""
+        body: dict[str, Any] = {"url": url, "limit": limit}
+        if recipe_platform:
+            body.update(media="recipe", platform=recipe_platform)
+        return self._request("POST", "/api/import", json=body)
 
     def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
         return self._request("GET", "/api/jobs", params={"limit": limit})

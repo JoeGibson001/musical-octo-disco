@@ -18,7 +18,10 @@ router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_ap
 
 class ImportIn(BaseModel):
     url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
-    limit: int | None = Field(default=None, ge=1, le=500)
+    limit: int | None = Field(default=None, ge=1, le=5000)
+    # "recipe" for a recipe website (tastebud knows from the source's kind).
+    media: Literal["video", "recipe"] = "video"
+    platform: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
 
 
 class JobOut(BaseModel):
@@ -26,6 +29,7 @@ class JobOut(BaseModel):
 
     id: int
     kind: str
+    media: str
     url: str
     max_items: int | None
     watch_id: int | None
@@ -64,7 +68,7 @@ def get_status(settings: SettingsDep) -> dict[str, object]:
 @router.post("/import", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
 def start_import(body: ImportIn, request: Request, db: DbDep) -> JobOut:
     """One-off download of a single video, channel or playlist."""
-    job = jobs.create_import_job(db, body.url, body.limit)
+    job = jobs.create_import_job(db, body.url, body.limit, body.media, body.platform)
     request.app.state.runner.submit(job.id)
     return JobOut.model_validate(job)
 
@@ -87,6 +91,7 @@ def get_job(job_id: int, db: DbDep) -> JobDetailOut:
 
 class WatchIn(BaseModel):
     kind: Literal["creator", "tag", "url"]
+    media: Literal["video", "recipe"] = "video"
     url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
     name: str | None = Field(default=None, max_length=255)
     platform: str | None = Field(default=None, max_length=64)
@@ -102,11 +107,14 @@ class WatchPatch(BaseModel):
     # With url: the source it belongs to (both may be null for an unknown site).
     platform: str | None = Field(default=None, max_length=64)
     source_id: int | None = None
+    # With url: "recipe" when the new URL is on a recipe website.
+    media: Literal["video", "recipe"] | None = None
 
 
 class WatchOut(BaseModel):
     id: int
     kind: str
+    media: str
     url: str
     name: str | None
     platform: str | None
@@ -135,6 +143,7 @@ def _watch_out(db: DbDep, watch: Watch) -> WatchOut:
     return WatchOut(
         id=watch.id,
         kind=watch.kind,
+        media=watch.media,
         url=watch.url,
         name=watch.name,
         platform=watch.platform,
@@ -183,6 +192,7 @@ def create_watch(body: WatchIn, db: DbDep, settings: SettingsDep) -> WatchOut:
             source_id=body.source_id,
             label=body.label,
             enabled=body.enabled,
+            media=body.media,
         )
     except watches.WatchError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
@@ -199,7 +209,13 @@ def update_watch(watch_id: int, body: WatchPatch, db: DbDep, settings: SettingsD
     source = (body.platform, body.source_id) if {"platform", "source_id"} & given else None
     try:
         watches.update_watch(
-            db, watch, enabled=body.enabled, label=body.label, url=body.url, source=source
+            db,
+            watch,
+            enabled=body.enabled,
+            label=body.label,
+            url=body.url,
+            source=source,
+            media=body.media,
         )
     except watches.WatchError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None

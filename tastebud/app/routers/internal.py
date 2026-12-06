@@ -19,7 +19,8 @@ from app.schemas.media import (
     VideoIn,
     VideoRegisteredOut,
 )
-from app.services import media, sources
+from app.schemas.recipes import RecipeIn, RecipeMetricsBulkIn, RecipeRegisteredOut
+from app.services import media, recipes, sources
 
 router = APIRouter(
     prefix="/internal", tags=["internal"], dependencies=[Depends(require_importer_token)]
@@ -71,3 +72,20 @@ def set_thumbs(body: ThumbsIn, db: DbDep) -> ThumbsOut:
     except media.MediaError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     return ThumbsOut(updated=updated)
+
+
+@router.post("/recipes", response_model=RecipeRegisteredOut)
+def register_recipe(body: RecipeIn, db: DbDep) -> RecipeRegisteredOut:
+    """A scraped recipe (CLAUDE.md section 17). Idempotent on platform + external_id."""
+    try:
+        recipe, created = recipes.register_recipe(db, body)
+    except media.MediaError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return RecipeRegisteredOut(id=recipe.id, created=created)
+
+
+@router.post("/recipes/metrics", response_model=MetricsBulkOut)
+def update_recipe_metrics(body: RecipeMetricsBulkIn, db: DbDep) -> MetricsBulkOut:
+    """Fresh ratings and comment counts for recipes registered earlier."""
+    updated, missing = recipes.update_metrics(db, body.items)
+    return MetricsBulkOut(updated=updated, missing=missing)

@@ -60,13 +60,13 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
     autocomplete: "off",
     inputMode: "url",
   });
-  const limit = el("input", { type: "number", name: "limit", min: 1, max: 500, value: 10 });
+  const limit = el("input", { type: "number", name: "limit", min: 1, max: 5000, value: 10 });
   const importError = el("p", { className: "error", role: "alert" });
   const importForm = el(
     "form",
     { className: "form" },
-    el("label", {}, "Video, channel or playlist URL", url),
-    el("label", {}, "Most recent videos to fetch", limit),
+    el("label", {}, "Video, channel or playlist URL, or a page or sitemap on a recipe site", url),
+    el("label", {}, "Most recent videos (or new recipes) to fetch", limit),
     el("button", { type: "submit", className: "button primary" }, "Import"),
     importError,
   );
@@ -115,6 +115,7 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
         "summary",
         {},
         el("span", { className: `badge badge-${job.status}` }, job.status),
+        job.media === "recipe" ? el("span", { className: "badge" }, "recipes") : null,
         el("span", { className: "job-url" }, job.url),
       ),
       el("p", { className: "muted small" }, `${formatDateTime(job.created_at)} · ${counts}`),
@@ -288,7 +289,7 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
       el(
         "div",
         { className: "watch-head" },
-        el("span", { className: "badge" }, w.kind),
+        el("span", { className: "badge" }, w.media === "recipe" ? "recipes" : w.kind),
         el("span", { className: "job-url" }, w.label),
         el("label", { className: "toggle mini" }, toggle),
       ),

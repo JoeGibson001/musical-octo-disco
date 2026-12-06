@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from app.deps import DbDep, csrf_protect, require_admin
+from app.models import Recipe
 from app.schemas.catalogue import (
     CreatorAdminOut,
     CreatorPage,
@@ -24,7 +25,8 @@ from app.schemas.catalogue import (
     VideoPage,
     VideoPatch,
 )
-from app.services import catalogue
+from app.schemas.recipes import RecipeAdminOut, RecipePage, RecipePatch, RecipeTagRef
+from app.services import catalogue, recipes
 from app.services.catalogue import VideoRow
 from app.services.importer_client import ImporterClient, ImporterError
 
@@ -223,3 +225,96 @@ def merge_creators(body: MergeIn, db: DbDep) -> CreatorAdminOut:
     target = _call(lambda: catalogue.get_creator(db, body.target_id))
     _call(lambda: catalogue.merge_creators(db, target, body.source_ids))
     return CreatorAdminOut.build(catalogue.creator_row(db, target))
+
+
+# --- recipes (CLAUDE.md section 17) ------------------------------------------------------
+
+
+def _recipe_out(db: DbDep, row: recipes.RecipeRow) -> RecipeAdminOut:
+    recipe = row.recipe
+    kinds = recipes.tag_kinds(db, [recipe.id])[recipe.id]
+    return RecipeAdminOut(
+        id=recipe.id,
+        title=recipe.title,
+        source_id=recipe.source_id,
+        source_name=recipe.source.name,
+        creator_id=recipe.creator_id,
+        creator_name=recipe.creator.name if recipe.creator else None,
+        status=recipe.status,
+        thumb_url=f"/media/recipe-thumbs/{recipe.id}" if recipe.thumb_path else None,
+        rating_value=recipe.rating_value,
+        rating_count=recipe.rating_count,
+        comment_count=recipe.comment_count,
+        popularity=recipe.popularity,
+        published_at=recipe.published_at,
+        imported_at=recipe.imported_at,
+        user_likes=row.user_likes,
+        user_dislikes=row.user_dislikes,
+        tags=sorted(
+            (
+                RecipeTagRef(id=t.id, name=t.name, kind=kinds.get(t.id, "ingredient"))
+                for t in recipe.tags
+            ),
+            key=lambda t: (t.kind, t.name),
+        ),
+    )
+
+
+def _recipe_or_404(db: DbDep, recipe_id: int) -> Recipe:
+    recipe = db.get(Recipe, recipe_id)
+    if recipe is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
+    return recipe
+
+
+@router.get("/recipes", response_model=RecipePage)
+def list_recipes(
+    db: DbDep,
+    q: Search = "",
+    source_id: int | None = None,
+    status_: Annotated[str | None, Query(alias="status")] = None,
+    sort: str = "imported",
+    order: str = "desc",
+    offset: Offset = 0,
+    limit: Limit = 50,
+) -> RecipePage:
+    """Every recipe (any source, any status) with Tastebud users' likes and dislikes."""
+    rows, total = recipes.list_recipes(
+        db,
+        q=q,
+        status=status_,
+        source_id=source_id,
+        sort=sort,
+        descending=order != "asc",
+        offset=offset,
+        limit=limit,
+    )
+    return RecipePage(total=total, items=[_recipe_out(db, r) for r in rows])
+
+
+@router.patch("/recipes/{recipe_id}", response_model=RecipeAdminOut)
+def update_recipe(recipe_id: int, body: RecipePatch, db: DbDep) -> RecipeAdminOut:
+    """Hide or unhide, or fix the title."""
+    recipe = _recipe_or_404(db, recipe_id)
+    try:
+        recipes.update_recipe(db, recipe, status=body.status, title=body.title)
+    except recipes.RecipeError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    likes, dislikes = recipes.user_counts(db, recipe.id)
+    return _recipe_out(db, recipes.RecipeRow(recipe, likes, dislikes))
+
+
+@router.delete("/recipes/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_recipe(recipe_id: int, db: DbDep, request: Request) -> Response:
+    """Delete the recipe: the importer removes its photo and metadata (and won't fetch the
+    page again), then its rows go. If the importer can't be reached, nothing is deleted."""
+    recipe = _recipe_or_404(db, recipe_id)
+    importer: ImporterClient = request.app.state.importer
+    try:
+        importer.delete_video_files(recipe.platform, recipe.external_id)
+    except ImporterError as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"Importer: {exc.detail}. Nothing was deleted."
+        ) from None
+    recipes.delete_recipe(db, recipe)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -165,7 +165,8 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 ### Burger menu
 
 Slides in from the right over the video, and closes when you tap outside it. Items:
-- Feed
+- Videos (the video feed)
+- Recipes (the recipe card feed, section 17)
 - Moods
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
@@ -369,6 +370,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
 - [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11; request panel, requester role and Sources / Importer tabs in v0.1.16): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
+- [ ] **Phase 9: Recipes** (code complete in v0.1.19; waiting on Joe's test before ticking) (Joe, 6 Dec 2026; see section 17): recipe sources and scraper, recipe data and tags, card feed, verdicts and scoring, collections, recipe watches, admin.
 - [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends, passkey login (Joe, 6 Dec 2026: WebAuthn via the `webauthn` library, needs his OK to add it; passwords stay as a fallback; works only on the HTTPS domain through SWAG, not the bare IP).
 
 ## 15. Testing
@@ -395,3 +397,20 @@ Work through these in order. Finish, test and commit each phase before starting 
 - Type hints everywhere. Format with `ruff format`, lint with `ruff check`. Run `pytest` before each commit.
 - Never log tokens, passwords or cookies.
 - Ask before adding a new dependency that is not listed in section 3.
+
+## 17. Recipes (Phase 9)
+
+Text recipes from recipe websites (first: RecipeTin Eats), in a **separate card feed**. The video feed stays as it is. Decisions (Joe, 6 Dec 2026):
+
+- **Sources** have a `kind`: `video` (default) or `recipe`. Visibility, hiding, proxy and the "Link to the site" switch work as for videos. A URL on a recipe source's host is imported as recipes (tastebud tells the importer `media: recipe`).
+- **Scraper** (importer, `services/recipes.py`): no new dependencies. Pages are fetched through yt-dlp's networking (same proxy, network guard and DoH) with a few seconds between requests (`RECIPE_SLEEP`, default 3 s) and an honest user agent. It reads the schema.org `Recipe` JSON-LD on each page (plus the `Article` node for site categories and comment count). Listings are a sitemap (`sitemap_index.xml` and its sub-sitemaps, newest `lastmod` first) or any HTML page (its same-site links). Pages without a `Recipe` are remembered as not recipes and never fetched again.
+- **Stored per recipe**: a JPEG thumbnail (max 900 px wide) at `/media/thumbs/<platform>/<slug>.jpg` and metadata JSON at `/media/metadata/<platform>/<slug>.json` with the raw `Recipe` node, the parsed fields and a `tastebud` block. The method stays on the site: the app shows the description, ingredient list, times, servings and rating, and links to the recipe.
+- **Tags** are shared with videos (one `tags` table), so taste carries across both feeds. `recipe_tags` has a kind: `ingredient` (parsed from the ingredient lines against a vocabulary with synonyms in `services/ingredients.py`; staples such as salt, pepper, oil, water, sugar and flour are left out), `course` (`recipeCategory`), `cuisine` (`recipeCuisine`) and `category` (the site's categories). The site's `keywords` are ignored.
+- **Creator** = the recipe's author.
+- **Popularity**: per source, from log rating count and log comment count per day since publishing, times the star rating. Same `PREFERENCE_WEIGHT` lean as videos; guests get popularity only.
+- **Scoring**: a like adds to the author and every tag. A dislike counts against the author and, lightly (`RECIPE_DISLIKE_WEIGHT`, 0.5), against the recipe's course and cuisine tags. That light dislike is recipes only; video dislikes still never touch tags.
+- **Feed**: burger > Recipes. A stack of cards (photo, title, time, rating, a few ingredient chips): drag right to like, left to dislike, with like, dislike, undo and info buttons underneath. Tap opens a sheet with the description, ingredients and "Open recipe". A recipe is seen once it has a verdict. Guests get a Next button instead of verdicts (seen list in localStorage).
+- **Collections**: Liked and Favourites (and custom collections) hold both videos and recipes (`recipe_collection_items`). Moods match recipes by the same tag and creator rules.
+- **Watches**: a URL watch on a recipe source (usually its sitemap). The first check imports up to `RECIPE_INITIAL_LIMIT` (default 3000, the whole catalogue, spread out by `RECIPE_SLEEP`); later checks import up to `RECIPE_CHECK_LIMIT` (default 100) new recipes and refresh ratings for up to 10 young ones.
+- **Admin**: the Sources tab sets a source's kind ("Imports": Videos or Recipes); a Recipes tab lists, hides and deletes recipes.
+- **Notes (v0.1.19)**: the front end route is `#/recipes` (or `#/recipes/<filter>`, same filter strings as videos). The scraper resolves an author given as an `@id` reference to its Person node and drops a " | Site name" suffix, works out the total time from prep plus cook when `totalTime` is missing, strips "Recipe video above." from descriptions and tidies ingredient text such as "(, toasted)".

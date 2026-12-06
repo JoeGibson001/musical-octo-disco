@@ -83,3 +83,10 @@ class TastebudClient:
     def set_thumbs(self, items: list[dict[str, str]]) -> dict[str, Any]:
         """Thumbnails made for videos that had none (platform, external_id, thumb_path)."""
         return self._post("/internal/thumbs", {"items": items})
+
+    def register_recipe(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._post("/internal/recipes", payload)
+
+    def update_recipe_metrics(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Fresh ratings and comment counts (platform, external_id, metrics, fetched_at)."""
+        return self._post("/internal/recipes/metrics", {"items": items})

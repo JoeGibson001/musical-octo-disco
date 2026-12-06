@@ -369,7 +369,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
 - [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11; request panel, requester role and Sources / Importer tabs in v0.1.16): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
-- [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends.
+- [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends, passkey login (Joe, 6 Dec 2026: WebAuthn via the `webauthn` library, needs his OK to add it; passwords stay as a fallback; works only on the HTTPS domain through SWAG, not the bare IP).
 
 ## 15. Testing
 

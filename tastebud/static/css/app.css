@@ -1621,3 +1621,34 @@ body.recipe-mode #mute {
   background: transparent;
   color: var(--muted);
 }
+
+/* How a collection or mood feed is shown: sort and only-new. */
+.feed-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+}
+
+.feed-settings label:not(.toggle) {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+}
+
+.feed-settings .toggle {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.3rem 0;
+  font-size: 0.9rem;
+}
+
+.tile-view {
+  color: var(--accent);
+}
+
+.tile.editing {
+  grid-column: 1 / -1;
+}

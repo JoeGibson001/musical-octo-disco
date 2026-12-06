@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 
 from app.deps import (
@@ -131,6 +131,9 @@ def get_feed(
     filter: str | None = None,
     cursor: str | None = None,
     exclude: str | None = None,
+    sort: str | None = None,
+    new_only: bool | None = None,
+    seed: int = Query(default=0, ge=0, le=2_000_000_000),
     limit: int = feed.PAGE_SIZE,
 ) -> FeedOut:
     """A page of the feed.
@@ -140,7 +143,11 @@ def get_feed(
     Filtered feeds include watched videos; pass next_cursor back for the next page.
     filter = 'creator:<id>', 'tag:<id>', 'source:<id>', or for logged-in users
     'collection:<id>', 'mood:<id>', 'disliked' or 'history'.
+    Collections and moods use their stored sort and only-new switch; sort, new_only and
+    seed (for shuffle) override them. Only-new feeds page by exclusion (next_cursor
+    'more': send exclude like the main feed).
     """
+    view = None
     try:
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
@@ -149,8 +156,17 @@ def get_feed(
                 db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit
             )
         else:
+            view = feed.view_for_filter(db, viewer.user, flt, sort, new_only, seed)
             videos, next_cursor = feed.filtered_feed(
-                db, viewer.user, rule, flt, settings, cursor, limit
+                db,
+                viewer.user,
+                rule,
+                flt,
+                settings,
+                cursor,
+                limit,
+                view,
+                feed.parse_exclude(exclude),
             )
     except feed.FeedError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
@@ -174,6 +190,8 @@ def get_feed(
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
+        sort=view.sort if view else None,
+        new_only=view.new_only if view else None,
     )
 
 

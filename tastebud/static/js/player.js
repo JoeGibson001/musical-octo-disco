@@ -129,6 +129,8 @@ export class Player {
     this.active = -1;
     this.nextCursor = null;
     this.filter = filter;
+    // A fresh shuffle order each visit, kept while paging.
+    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
     this.loading = null;
     this.hideControls();
     this.root.scrollTop = 0;
@@ -143,7 +145,10 @@ export class Player {
     const params = new URLSearchParams();
     if (this.filter) {
       params.set("filter", this.filter);
-      if (this.nextCursor) params.set("cursor", this.nextCursor);
+      params.set("seed", this.seed);
+      // "more": an only-new collection or mood, paged by exclusion like the main feed.
+      if (this.nextCursor === "more") params.set("exclude", this.items.map((i) => i.id).slice(-450).join(","));
+      else if (this.nextCursor) params.set("cursor", this.nextCursor);
     } else {
       // Main feed pages by exclusion: the ids we already have (plus, for
       // guests, what they've watched recently on this device).

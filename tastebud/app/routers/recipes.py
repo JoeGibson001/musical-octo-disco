@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.deps import DbDep, SettingsDep, UserDep, ViewerDep, csrf_protect
 from app.models import Collection, Creator, Mood, Recipe, Source, Tag, User
@@ -47,11 +47,16 @@ def get_feed(
     cursor: str | None = None,
     exclude: str | None = None,
     category: int | None = None,
+    sort: str | None = None,
+    new_only: bool | None = None,
+    seed: int = Query(default=0, ge=0, le=2_000_000_000),
     limit: int = feed.PAGE_SIZE,
 ) -> RecipeFeedOut:
     """A page of recipe cards. Same filters and paging as the video feed: the main feed
     shows recipes you haven't judged yet (pass exclude = the ids you already have).
-    category = a tag id from /categories narrows the main feed to that tag."""
+    category = a tag id from /categories narrows the main feed to that tag.
+    Collections and moods: sort, new_only and seed as for the video feed."""
+    view = None
     try:
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
@@ -60,7 +65,10 @@ def get_feed(
                 db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit, category
             )
         else:
-            items, next_cursor = recipes.filtered_feed(db, viewer.user, rule, flt, cursor, limit)
+            view = feed.view_for_filter(db, viewer.user, flt, sort, new_only, seed)
+            items, next_cursor = recipes.filtered_feed(
+                db, viewer.user, rule, flt, cursor, limit, view, feed.parse_exclude(exclude)
+            )
     except feed.FeedError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     except feed.FeedNotFoundError:
@@ -86,6 +94,8 @@ def get_feed(
         filter=str(flt) if flt else None,
         title=title,
         category=category if flt is None else None,
+        sort=view.sort if view else None,
+        new_only=view.new_only if view else None,
     )
 
 

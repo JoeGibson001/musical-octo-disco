@@ -199,6 +199,8 @@ class RecipeFeedOut(BaseModel):
     filter: str | None
     title: str | None = None
     category: int | None = None
+    sort: str | None = None
+    new_only: bool | None = None
 
 
 class RecipeCategoryOut(BaseModel):

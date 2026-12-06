@@ -128,6 +128,9 @@ class FeedOut(BaseModel):
     filter: str | None
     # A short label for a filtered feed, e.g. the creator's or tag's name.
     title: str | None = None
+    # Collections and moods: the sort in use and whether it shows only new ones.
+    sort: str | None = None
+    new_only: bool | None = None
 
 
 VisibilityMode = Literal["all", "all_except", "only"]

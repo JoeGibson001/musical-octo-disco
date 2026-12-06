@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.21 - 6 Dec 2026
+
+- Collections and moods each have a sort order (recently added for collections, most popular, newest first, oldest first or shuffle) and an "Only new" switch that hides videos you've watched and recipes you've judged. Set them with the '⋯' on a collection tile (every collection, Liked and Favourites too) or in the mood editor. Applies to both the video and recipe feeds.
+
 ## 0.1.20 - 6 Dec 2026
 
 - Recipes: a category button at the top left of the recipe feed. It opens a picker of courses, cuisines, the site's categories and ingredients, each with how many recipes you haven't judged yet, with a search box. Picking one narrows the feed to that category; "All recipes" goes back.

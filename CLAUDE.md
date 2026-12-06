@@ -142,7 +142,7 @@ Each user gets two built-in collections on creation:
   - Videos with missing metrics get the source's median.
   - Keep this in `services/ranking.py`, with the weights in config.
 - **Guests** get the popularity order only (`w = 0`). Their watched list is kept in the browser's localStorage so they don't see repeats.
-- Feed filters: mood, collection, creator, tag, source, plus liked and disliked history. Filtered views use the same player but show watched videos too. Filter strings: `creator:<id>`, `tag:<id>`, `source:<id>`, `collection:<id>`, `mood:<id>`, `history` (watched) and `disliked`; Liked is a collection.
+- Feed filters: mood, collection, creator, tag, source, plus liked and disliked history. Filtered views use the same player but show watched videos too. Each collection and mood stores a sort (`feed_sort`: `added` (collections only, the collection default), `popular` (the mood default), `newest`, `oldest`, `shuffle`) and an "Only new" switch (`new_only`) that leaves out watched videos and judged recipes (Joe, 6 Dec 2026). Only-new feeds page by exclusion like the main feed (`next_cursor` `more`); shuffle uses a `seed` the client picks per visit. The feed request can override both (`sort`, `new_only`). Filter strings: `creator:<id>`, `tag:<id>`, `source:<id>`, `collection:<id>`, `mood:<id>`, `history` (watched) and `disliked`; Liked is a collection.
 - Taste screen hiding (`user_hidden` table) is per user: it removes the creator or tag from that user's main feed and moods only, not from collections, history or a feed opened on purpose.
 - The API returns the feed in pages (e.g. 10 at a time) and the front end requests the next page before running out.
 

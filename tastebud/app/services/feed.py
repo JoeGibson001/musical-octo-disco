@@ -20,6 +20,7 @@ moods, but not their lists or a feed they opened on purpose.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
@@ -28,8 +29,10 @@ from app.config import Settings
 from app.models import (
     DISLIKE,
     VIDEO_READY,
+    Collection,
     CollectionItem,
     Creator,
+    Mood,
     Tag,
     User,
     Verdict,
@@ -66,6 +69,68 @@ class FeedFilter:
 
     def __str__(self) -> str:
         return self.kind if self.kind in HISTORY_KINDS else f"{self.kind}:{self.id}"
+
+
+# How a collection or mood feed is shown (stored on it, or overridden per request).
+SORT_ADDED = "added"  # collections only: recently added first
+SORT_POPULAR = "popular"
+SORT_NEWEST = "newest"  # published on the source site, newest first
+SORT_OLDEST = "oldest"
+SORT_SHUFFLE = "shuffle"
+SORTS = (SORT_ADDED, SORT_POPULAR, SORT_NEWEST, SORT_OLDEST, SORT_SHUFFLE)
+VIEW_KINDS = ("collection", "mood")
+DEFAULT_SORT = {"collection": SORT_ADDED, "mood": SORT_POPULAR}
+_SHUFFLE_MULTIPLIER = 2654435761
+_SHUFFLE_MODULUS = 4294967291
+
+
+@dataclass(frozen=True)
+class FeedView:
+    """sort: one of SORTS. new_only: only unwatched videos (unjudged recipes), paged by
+    exclusion like the main feed. seed: the shuffle order (the client picks one per
+    visit, so the order stays put while paging)."""
+
+    sort: str
+    new_only: bool = False
+    seed: int = 0
+
+
+def resolve_view(
+    kind: str,
+    stored_sort: str | None,
+    stored_new_only: bool,
+    sort: str | None = None,
+    new_only: bool | None = None,
+    seed: int = 0,
+) -> FeedView:
+    """The view for a collection or mood feed: request values win over stored ones."""
+    chosen = sort or stored_sort or DEFAULT_SORT[kind]
+    if chosen not in SORTS:
+        raise FeedError(f"Unknown sort {chosen!r}.")
+    if chosen == SORT_ADDED and kind != "collection":
+        chosen = SORT_POPULAR
+    return FeedView(chosen, stored_new_only if new_only is None else new_only, seed)
+
+
+def view_order(
+    view: FeedView,
+    id_column: Any,
+    popularity: Any,
+    published: Any,
+    added: Any = None,
+) -> tuple[Any, ...]:
+    """ORDER BY for a view, on the given columns (videos or recipes)."""
+    if view.sort == SORT_ADDED and added is not None:
+        return (added.desc(), id_column.desc())
+    if view.sort == SORT_NEWEST:
+        return (published.desc().nulls_last(), id_column.desc())
+    if view.sort == SORT_OLDEST:
+        return (published.asc().nulls_last(), id_column.asc())
+    if view.sort == SORT_SHUFFLE:
+        seed = abs(view.seed) % _SHUFFLE_MODULUS
+        mixed = ((id_column + seed) * _SHUFFLE_MULTIPLIER) % _SHUFFLE_MODULUS
+        return (mixed, id_column)
+    return (popularity.desc().nulls_last(), id_column.desc())
 
 
 def parse_filter(raw: str | None) -> FeedFilter | None:
@@ -164,13 +229,19 @@ def filtered_feed(
     settings: Settings,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
+    view: FeedView | None = None,
+    exclude: set[int] | None = None,
 ) -> tuple[list[Video], str | None]:
+    """view (collections and moods): its sort, and with new_only just unwatched videos,
+    paged by exclusion (next_cursor MORE: send the ids you have as exclude)."""
     offset = decode_cursor(cursor)
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     if flt.kind in PERSONAL_KINDS and user is None:
         raise FeedNotFoundError
     query = visible_videos(rule)
-    order = _POPULAR_FIRST
+    order: tuple[Any, ...] = _POPULAR_FIRST
+    if view is not None:
+        order = view_order(view, Video.id, Video.popularity, Video.published_at)
     if flt.kind == "creator":
         query = query.where(Video.creator_id == flt.id)
     elif flt.kind == "tag":
@@ -186,7 +257,12 @@ def filtered_feed(
         query = query.join(CollectionItem, CollectionItem.video_id == Video.id).where(
             CollectionItem.collection_id == collection.id
         )
-        order = (CollectionItem.added_at.desc(), Video.id.desc())
+        if view is None:
+            order = (CollectionItem.added_at.desc(), Video.id.desc())
+        else:
+            order = view_order(
+                view, Video.id, Video.popularity, Video.published_at, CollectionItem.added_at
+            )
     elif flt.kind == "mood":
         assert user is not None
         try:
@@ -212,6 +288,12 @@ def filtered_feed(
             func.coalesce(Verdict.updated_at, View.last_viewed_at),
         )
         order = (seen.desc(), Video.id.desc())
+    if view is not None and view.new_only and user is not None:
+        query = query.where(Video.id.not_in(verdicts.watched_video_ids(user.id, settings)))
+        if exclude:
+            query = query.where(Video.id.not_in(exclude))
+        rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))
+        return rows[:limit], MORE if len(rows) > limit else None
     rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit + 1)))
     next_cursor = str(offset + limit) if len(rows) > limit else None
     return rows[:limit], next_cursor
@@ -233,3 +315,25 @@ def viewable_video(db: Session, user: User | None, video_id: int) -> Video | Non
     if not visibility.rule_for(db, user).allows(video.source_id):
         return None
     return video
+
+
+def view_for_filter(
+    db: Session,
+    user: User | None,
+    flt: FeedFilter | None,
+    sort: str | None = None,
+    new_only: bool | None = None,
+    seed: int = 0,
+) -> FeedView | None:
+    """The view for a collection or mood feed (its stored settings, with any request
+    overrides). None for other feeds. Raises FeedNotFoundError if it isn't yours."""
+    if flt is None or flt.kind not in VIEW_KINDS:
+        return None
+    if user is None:
+        raise FeedNotFoundError
+    entity: Collection | Mood | None = db.get(
+        Collection if flt.kind == "collection" else Mood, flt.id
+    )
+    if entity is None or entity.user_id != user.id:
+        raise FeedNotFoundError
+    return resolve_view(flt.kind, entity.feed_sort, entity.new_only, sort, new_only, seed)

@@ -97,9 +97,21 @@ def _name_taken(db: Session, user_id: int, name: str, except_id: int | None = No
     return db.scalar(query) is not None
 
 
+def _check_sort(feed_sort: str | None) -> None:
+    if feed_sort == "added":
+        raise MoodError("Moods can't be sorted by date added.")
+
+
 def create_mood(
-    db: Session, user_id: int, name: str, icon: str = "", rules: Iterable[tuple[str, int]] = ()
+    db: Session,
+    user_id: int,
+    name: str,
+    icon: str = "",
+    rules: Iterable[tuple[str, int]] = (),
+    feed_sort: str | None = None,
+    new_only: bool = False,
 ) -> Mood:
+    _check_sort(feed_sort)
     clean_name, clean_icon = _clean(name, icon)
     assert clean_name is not None
     if _name_taken(db, user_id, clean_name):
@@ -114,6 +126,8 @@ def create_mood(
         icon=clean_icon or "",
         sort_order=(last if last is not None else -1) + 1,
         rules=[MoodRule(entity_type=kind, entity_id=entity_id) for kind, entity_id in wanted],
+        feed_sort=feed_sort,
+        new_only=new_only,
     )
     db.add(mood)
     try:
@@ -132,7 +146,10 @@ def update_mood(
     icon: str | None = None,
     sort_order: int | None = None,
     rules: Iterable[tuple[str, int]] | None = None,
+    feed_sort: str | None = None,
+    new_only: bool | None = None,
 ) -> Mood:
+    _check_sort(feed_sort)
     clean_name, clean_icon = _clean(name, icon)
     if clean_name is not None and clean_name != mood.name:
         if _name_taken(db, mood.user_id, clean_name, except_id=mood.id):
@@ -142,6 +159,10 @@ def update_mood(
         mood.icon = clean_icon
     if sort_order is not None:
         mood.sort_order = sort_order
+    if feed_sort is not None:
+        mood.feed_sort = feed_sort
+    if new_only is not None:
+        mood.new_only = new_only
     if rules is not None:
         wanted = _check_rules(db, rules)
         current = {(r.entity_type, r.entity_id): r for r in mood.rules}

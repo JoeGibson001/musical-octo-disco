@@ -104,10 +104,11 @@ const player = new Player($("feed"), {
     },
   ],
   onPage: (data) => {
+    state.newOnly = Boolean(data.new_only);
     if (data.filter) setFilterChip(data.title || "Filtered");
   },
   emptyMessage: () => {
-    if (state.filter) return el("p", {}, "Nothing here yet.");
+    if (state.filter) return filteredEmpty();
     if (!state.user) {
       return el(
         "div",
@@ -326,17 +327,31 @@ function openSave(item) {
   openAddToCollection(item);
 }
 
+// An empty collection or mood feed: say so when it only shows new ones.
+function filteredEmpty() {
+  if (!state.newOnly) return el("p", {}, "Nothing here yet.");
+  return el(
+    "div",
+    {},
+    el("p", {}, "Nothing new here."),
+    el("p", { className: "muted small" }, "It's set to show only new ones. Change that with 'Only new' in its settings ('⋯' in Collections, Edit in Moods)."),
+  );
+}
+
 // --- recipes -----------------------------------------------------------------------------
 
 const deck = new RecipeDeck($("recipes"), {
   user: () => state.user,
   onTitle: (title) => setFilterChip(title),
   onCategory: (title) => setCategoryChip(title),
+  onPage: (data) => {
+    state.newOnly = Boolean(data.new_only);
+  },
   openFeed: (filter) => openRecipesFiltered(filter),
   openEntity: (kind, entity) => openRecipesFiltered(`${kind}:${entity.id}`),
   openSave: (item) => openAddToCollection(item, "recipe"),
   emptyMessage: (filter, category) => {
-    if (filter) return el("p", {}, "Nothing here yet.");
+    if (filter) return filteredEmpty();
     if (category) {
       return el(
         "div",

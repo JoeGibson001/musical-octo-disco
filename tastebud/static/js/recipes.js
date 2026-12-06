@@ -49,6 +49,7 @@ export class RecipeDeck {
    *   user(): the logged-in user or null
    *   onTitle(title): a filtered feed's label (for the filter chip)
    *   onCategory(title): the picked category's name, once the feed knows it
+   *   onPage(data): every page of the feed (new_only and so on)
    *   openEntity(kind, entity, item): a creator or tag was tapped in the sheet
    *   openFeed(filter): open another recipe feed ("source:3")
    *   openSave(item): the "save to collection" sheet
@@ -90,6 +91,7 @@ export class RecipeDeck {
     this.index = 0;
     this.filter = filter;
     this.category = filter ? null : category;
+    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1; // shuffle order for this visit
     this.nextCursor = null;
     this.loading = null;
     this.lastVerdict = null;
@@ -106,7 +108,10 @@ export class RecipeDeck {
     const params = new URLSearchParams();
     if (this.filter) {
       params.set("filter", this.filter);
-      if (!first && this.nextCursor) params.set("cursor", this.nextCursor);
+      params.set("seed", this.seed);
+      // "more": an only-new collection or mood, paged by exclusion.
+      if (!first && this.nextCursor === "more") params.set("exclude", this.items.map((r) => r.id).slice(-450).join(","));
+      else if (!first && this.nextCursor) params.set("cursor", this.nextCursor);
     } else {
       const have = this.items.map((r) => r.id);
       const seen = this.user ? [] : guestSeen.list().slice(-300);
@@ -121,6 +126,7 @@ export class RecipeDeck {
         const known = new Set(this.items.map((r) => r.id));
         this.items.push(...data.items.filter((r) => !known.has(r.id)));
         this.nextCursor = data.next_cursor;
+        this.options.onPage?.(data);
         if (data.filter) this.options.onTitle?.(data.title || "Filtered");
         if (data.category) this.options.onCategory?.(data.title);
         return data;

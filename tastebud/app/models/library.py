@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Float,
     ForeignKey,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -94,6 +96,10 @@ class Collection(Base):
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(16), default=COLLECTION_CUSTOM)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # How its feed is shown: a sort (None = the default, recently added) and whether
+    # it shows only videos you haven't watched and recipes you haven't judged.
+    feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    new_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     items: Mapped[list[CollectionItem]] = relationship(
@@ -124,6 +130,9 @@ class Mood(Base):
     name: Mapped[str] = mapped_column(String(60))
     icon: Mapped[str] = mapped_column(String(16), default="")
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # Feed sort (None = the default, most popular) and only-new switch.
+    feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    new_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     rules: Mapped[list[MoodRule]] = relationship(

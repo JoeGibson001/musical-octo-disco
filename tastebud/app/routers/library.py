@@ -57,6 +57,8 @@ def _collection_out(summary: collections.CollectionSummary) -> CollectionOut:
         editable=c.kind == COLLECTION_CUSTOM,
         contains=summary.contains,
         recipe_count=summary.recipe_count,
+        feed_sort=c.feed_sort or feed.DEFAULT_SORT["collection"],  # type: ignore[arg-type]
+        new_only=c.new_only,
     )
 
 
@@ -103,10 +105,18 @@ def create_collection(body: CollectionIn, user: UserDep, db: DbDep) -> Collectio
 def update_collection(
     collection_id: int, body: CollectionPatch, user: UserDep, db: DbDep
 ) -> CollectionOut:
-    """Rename (custom collections only) or move it in the list."""
+    """Rename (custom collections only), move it in the list, or set how its feed is
+    shown (feed_sort, new_only)."""
     collection = _owned_collection(db, user, collection_id)
     try:
-        collections.update_collection(db, collection, name=body.name, sort_order=body.sort_order)
+        collections.update_collection(
+            db,
+            collection,
+            name=body.name,
+            sort_order=body.sort_order,
+            feed_sort=body.feed_sort,
+            new_only=body.new_only,
+        )
     except collections.CollectionError as exc:
         raise _bad(exc) from None
     return _summary(db, user, collection.id)
@@ -184,7 +194,13 @@ def _moods_out(db: DbDep, items: list[Mood]) -> list[MoodOut]:
         rules.sort(key=lambda r: (r.entity_type, r.name.lower()))
         result.append(
             MoodOut(
-                id=mood.id, name=mood.name, icon=mood.icon, sort_order=mood.sort_order, rules=rules
+                id=mood.id,
+                name=mood.name,
+                icon=mood.icon,
+                sort_order=mood.sort_order,
+                rules=rules,
+                feed_sort=mood.feed_sort or feed.DEFAULT_SORT["mood"],  # type: ignore[arg-type]
+                new_only=mood.new_only,
             )
         )
     return result
@@ -211,6 +227,8 @@ def create_mood(body: MoodIn, user: UserDep, db: DbDep) -> MoodOut:
             body.name,
             body.icon,
             [(r.entity_type, r.entity_id) for r in body.rules],
+            feed_sort=body.feed_sort,
+            new_only=body.new_only,
         )
     except moods.MoodError as exc:
         raise _bad(exc) from None
@@ -230,6 +248,8 @@ def update_mood(mood_id: int, body: MoodPatch, user: UserDep, db: DbDep) -> Mood
             rules=None
             if body.rules is None
             else [(r.entity_type, r.entity_id) for r in body.rules],
+            feed_sort=body.feed_sort,
+            new_only=body.new_only,
         )
     except moods.MoodError as exc:
         raise _bad(exc) from None

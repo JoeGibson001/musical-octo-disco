@@ -321,6 +321,8 @@ def update_collection(
     *,
     name: str | None = None,
     sort_order: int | None = None,
+    feed_sort: str | None = None,
+    new_only: bool | None = None,
 ) -> Collection:
     if name is not None:
         name = _clean_name(name)
@@ -332,6 +334,10 @@ def update_collection(
             collection.name = name
     if sort_order is not None:
         collection.sort_order = sort_order
+    if feed_sort is not None:
+        collection.feed_sort = feed_sort
+    if new_only is not None:
+        collection.new_only = new_only
     db.commit()
     return collection
 

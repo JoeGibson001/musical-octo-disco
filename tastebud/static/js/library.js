@@ -57,6 +57,58 @@ function cover(url, fallback) {
   return img;
 }
 
+// --- how a collection or mood feed is shown ----------------------------------------------
+
+const SORT_LABELS = {
+  added: "Recently added",
+  popular: "Most popular",
+  newest: "Newest first",
+  oldest: "Oldest first",
+  shuffle: "Shuffle",
+};
+const DEFAULT_SORTS = { collection: "added", mood: "popular" };
+
+/** A sort select and an only-new switch. onChange({feed_sort} or {new_only}) fires as
+ * they change; node.value() gives both. */
+function feedSettings({ kind, sort, newOnly, showNewOnly = true, onChange }) {
+  const sorts = Object.keys(SORT_LABELS).filter((s) => kind === "collection" || s !== "added");
+  const select = el(
+    "select",
+    { "aria-label": "Sort" },
+    ...sorts.map((s) => el("option", { value: s, selected: s === sort }, SORT_LABELS[s])),
+  );
+  const check = el("input", { type: "checkbox", role: "switch", checked: Boolean(newOnly) });
+  select.addEventListener("change", () => onChange?.({ feed_sort: select.value }));
+  check.addEventListener("change", () => onChange?.({ new_only: check.checked }));
+  const node = el(
+    "div",
+    { className: "feed-settings" },
+    el("label", {}, "Sort", select),
+    showNewOnly
+      ? el(
+          "label",
+          { className: "toggle" },
+          el(
+            "span",
+            {},
+            el("span", { className: "toggle-label" }, "Only new"),
+            el("span", { className: "muted small" }, "Hide videos you've watched and recipes you've liked or disliked"),
+          ),
+          check,
+        )
+      : null,
+  );
+  node.value = () => ({ feed_sort: select.value, new_only: showNewOnly ? check.checked : false });
+  return node;
+}
+
+/** "Newest first · only new", or "" for the defaults. */
+function viewSummary(kind, sort, newOnly) {
+  return [sort && sort !== DEFAULT_SORTS[kind] ? SORT_LABELS[sort] : null, newOnly ? "only new" : null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 export function openCollections({ openFeed, openRecipes }) {
   const grid = el("div", { className: "tiles" }, loading());
   const history = el(
@@ -107,12 +159,14 @@ export function openCollections({ openFeed, openRecipes }) {
       c.count || !c.recipe_count ? plural(c.count, "video") : null,
       c.recipe_count ? plural(c.recipe_count, "recipe") : null,
     ].filter(Boolean);
+    const view = viewSummary("collection", c.feed_sort, c.new_only);
     const open = el(
       "button",
       { type: "button", className: "tile-open", onClick: () => (recipesOnly ? goRecipes(filter) : go(filter)) },
       cover(c.cover_url, c.kind === "liked" ? "♥" : c.kind === "favourites" ? "★" : "□"),
       el("span", { className: "tile-name" }, c.name),
       el("span", { className: "muted small" }, counts.join(" · ")),
+      view ? el("span", { className: "muted small tile-view" }, view) : null,
     );
     const node = el("div", { className: "tile" }, open);
     if (c.count && c.recipe_count) {
@@ -124,19 +178,38 @@ export function openCollections({ openFeed, openRecipes }) {
         ),
       );
     }
-    if (c.editable) {
-      node.append(
-        el(
-          "button",
-          { type: "button", className: "tile-edit", "aria-label": `Edit ${c.name}`, onClick: () => edit(c, node) },
-          "⋯",
-        ),
-      );
-    }
+    node.append(
+      el(
+        "button",
+        { type: "button", className: "tile-edit", "aria-label": `Edit ${c.name}`, onClick: () => edit(c, node) },
+        "⋯",
+      ),
+    );
     return node;
   }
 
   function edit(c, node) {
+    node.classList.add("editing");
+    // Every collection: how its feed is shown. Custom ones: rename and delete too.
+    const settings = feedSettings({
+      kind: "collection",
+      sort: c.feed_sort,
+      newOnly: c.new_only,
+      showNewOnly: c.kind !== "liked",
+      onChange: async (change) => {
+        try {
+          Object.assign(c, await api("PATCH", `/collections/${c.id}`, change));
+          toast("Saved.");
+        } catch (err) {
+          toast(errorText(err, "Could not save it."));
+        }
+      },
+    });
+    const done = el("button", { type: "button", className: "button small", onClick: () => load() }, "Done");
+    if (!c.editable) {
+      node.replaceChildren(el("div", { className: "tile-editor" }, el("strong", {}, c.name), settings, done));
+      return;
+    }
     const rename = nameForm({
       placeholder: "Name",
       button: "Rename",
@@ -164,7 +237,7 @@ export function openCollections({ openFeed, openRecipes }) {
       },
       "Delete",
     );
-    node.replaceChildren(el("div", { className: "tile-editor" }, rename, remove));
+    node.replaceChildren(el("div", { className: "tile-editor" }, rename, settings, el("div", { className: "row-links" }, done, remove)));
     rename.input.focus();
   }
 
@@ -312,6 +385,9 @@ export function openMoods({ openFeed }) {
                   { className: "muted small" },
                   mood.rules.length ? mood.rules.map(ruleLabel).join(", ") : "No creators or tags yet",
                 ),
+                viewSummary("mood", mood.feed_sort, mood.new_only)
+                  ? el("span", { className: "muted small" }, viewSummary("mood", mood.feed_sort, mood.new_only))
+                  : null,
               ),
             ),
             el(
@@ -336,6 +412,7 @@ function openMoodEditor(mood, done) {
   const search = el("input", { type: "search", placeholder: "Find a tag or creator", autocomplete: "off" });
   const results = el("div", { className: "chips results" });
   const error = el("p", { className: "error", role: "alert" });
+  const settings = feedSettings({ kind: "mood", sort: mood?.feed_sort || "popular", newOnly: mood?.new_only });
 
   function renderChosen() {
     if (!rules.size) {
@@ -411,6 +488,8 @@ function openMoodEditor(mood, done) {
     chosen,
     el("label", {}, "Add", search),
     results,
+    el("h3", {}, "Showing"),
+    settings,
     save,
     error,
   );
@@ -443,6 +522,7 @@ function openMoodEditor(mood, done) {
       name: name.value.trim(),
       icon: icon.value.trim(),
       rules: [...rules.values()].map((r) => ({ entity_type: r.entity_type, entity_id: r.entity_id })),
+      ...settings.value(),
     };
     save.disabled = true;
     try {

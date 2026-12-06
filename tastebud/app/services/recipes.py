@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import (
@@ -64,7 +65,9 @@ from app.services.feed import (
     PERSONAL_KINDS,
     FeedFilter,
     FeedNotFoundError,
+    FeedView,
     decode_cursor,
+    view_order,
 )
 from app.services.media import get_or_create_tags, normalise_tag, safe_media_path
 from app.services.sources import get_source_by_platform, source_for_url
@@ -393,13 +396,19 @@ def filtered_feed(
     flt: FeedFilter,
     cursor: str | None = None,
     limit: int = PAGE_SIZE,
+    view: FeedView | None = None,
+    exclude: set[int] | None = None,
 ) -> tuple[list[Recipe], str | None]:
+    """view (collections and moods): its sort, and with new_only just unjudged recipes,
+    paged by exclusion (next_cursor MORE)."""
     offset = decode_cursor(cursor)
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     if flt.kind in PERSONAL_KINDS and user is None:
         raise FeedNotFoundError
     query = visible_recipes(rule)
-    order: tuple[ColumnElement, ...] = _POPULAR_FIRST  # type: ignore[type-arg]
+    order: tuple[Any, ...] = _POPULAR_FIRST
+    if view is not None:
+        order = view_order(view, Recipe.id, Recipe.popularity, Recipe.published_at)
     if flt.kind == "creator":
         query = query.where(Recipe.creator_id == flt.id)
     elif flt.kind == "tag":
@@ -415,7 +424,16 @@ def filtered_feed(
         query = query.join(RecipeCollectionItem, RecipeCollectionItem.recipe_id == Recipe.id).where(
             RecipeCollectionItem.collection_id == collection.id
         )
-        order = (RecipeCollectionItem.added_at.desc(), Recipe.id.desc())
+        if view is None:
+            order = (RecipeCollectionItem.added_at.desc(), Recipe.id.desc())
+        else:
+            order = view_order(
+                view,
+                Recipe.id,
+                Recipe.popularity,
+                Recipe.published_at,
+                RecipeCollectionItem.added_at,
+            )
     elif flt.kind == "mood":
         assert user is not None
         try:
@@ -431,6 +449,12 @@ def filtered_feed(
         if flt.kind == "disliked":
             query = query.where(RecipeVerdict.value == DISLIKE)
         order = (RecipeVerdict.updated_at.desc(), Recipe.id.desc())
+    if view is not None and view.new_only and user is not None:
+        query = query.where(Recipe.id.not_in(judged_ids(user.id)))
+        if exclude:
+            query = query.where(Recipe.id.not_in(exclude))
+        rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))
+        return rows[:limit], MORE if len(rows) > limit else None
     rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit + 1)))
     next_cursor = str(offset + limit) if len(rows) > limit else None
     return rows[:limit], next_cursor

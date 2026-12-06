@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 
 EntityType = Literal["creator", "tag"]
 CollectionKind = Literal["liked", "favourites", "custom"]
+# How a collection or mood feed is sorted ("added" is collections only).
+FeedSort = Literal["added", "popular", "newest", "oldest", "shuffle"]
 
 
 class CollectionOut(BaseModel):
@@ -26,6 +28,9 @@ class CollectionOut(BaseModel):
     contains: bool | None = None
     # Recipes in it (count is videos).
     recipe_count: int = 0
+    # Its feed: the sort and whether it shows only new (unwatched / unjudged) ones.
+    feed_sort: FeedSort = "added"
+    new_only: bool = False
 
 
 class CollectionIn(BaseModel):
@@ -35,6 +40,8 @@ class CollectionIn(BaseModel):
 class CollectionPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     sort_order: int | None = Field(default=None, ge=0, le=100_000)
+    feed_sort: FeedSort | None = None
+    new_only: bool | None = None
 
 
 class CollectionItemOut(BaseModel):
@@ -56,6 +63,8 @@ class MoodIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     icon: str = Field(default="", max_length=16)
     rules: list[RuleIn] = Field(default_factory=list, max_length=100)
+    feed_sort: FeedSort | None = None
+    new_only: bool = False
 
 
 class MoodPatch(BaseModel):
@@ -63,6 +72,8 @@ class MoodPatch(BaseModel):
     icon: str | None = Field(default=None, max_length=16)
     sort_order: int | None = Field(default=None, ge=0, le=100_000)
     rules: list[RuleIn] | None = Field(default=None, max_length=100)
+    feed_sort: FeedSort | None = None
+    new_only: bool | None = None
 
 
 class MoodOut(BaseModel):
@@ -71,6 +82,8 @@ class MoodOut(BaseModel):
     icon: str
     sort_order: int
     rules: list[RuleOut]
+    feed_sort: FeedSort = "popular"
+    new_only: bool = False
 
 
 class EntityOut(BaseModel):

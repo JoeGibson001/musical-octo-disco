@@ -281,7 +281,8 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
         toast(errorText(err, "Could not remove it."));
       }
     });
-    return el(
+    const edit = el("button", { type: "button", className: "button small", onClick: () => openEdit() }, "Edit");
+    const row = el(
       "div",
       { className: "job watch" },
       el(
@@ -291,6 +292,8 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
         el("span", { className: "job-url" }, w.label),
         el("label", { className: "toggle mini" }, toggle),
       ),
+      // Plain text, never a link (sources can be set not to link back).
+      el("p", { className: "watch-url small" }, w.url),
       el("p", { className: "muted small" }, `${next} · ${last} · ${w.total_new} imported in all`),
       w.cooldown_until
         ? el(
@@ -301,8 +304,66 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
           )
         : null,
       w.last_status === "failed" && w.last_error ? el("p", { className: "error small" }, w.last_error) : null,
-      el("div", { className: "row-links" }, check, remove),
+      el("div", { className: "row-links" }, check, edit, remove),
     );
+
+    // Rename the watch, or point it at another URL (it then starts again like a new watch).
+    function openEdit() {
+      const name = el("input", { name: "label", value: w.label, maxLength: 255, required: true, autocomplete: "off" });
+      const url = el("input", {
+        name: "url",
+        type: "url",
+        value: w.url,
+        required: true,
+        inputMode: "url",
+        autocomplete: "off",
+        autocapitalize: "none",
+        spellcheck: false,
+      });
+      const error = el("p", { className: "error", role: "alert" });
+      const save = el("button", { type: "submit", className: "button small primary" }, "Save");
+      const form = el(
+        "form",
+        { className: "form job watch watch-edit" },
+        el("label", {}, "Name", name),
+        el("label", {}, "URL", url),
+        el(
+          "p",
+          { className: "muted small" },
+          "A new URL is checked like a new watch: the first check takes the latest videos, not just new ones.",
+        ),
+        error,
+        el(
+          "div",
+          { className: "row-links" },
+          save,
+          el("button", { type: "button", className: "button small", onClick: () => form.replaceWith(row) }, "Cancel"),
+        ),
+      );
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        error.textContent = "";
+        const changes = {};
+        if (name.value.trim() !== w.label) changes.label = name.value.trim();
+        if (url.value.trim() !== w.url) changes.url = url.value.trim();
+        if (!Object.keys(changes).length) {
+          form.replaceWith(row);
+          return;
+        }
+        save.disabled = true;
+        try {
+          const saved = await api("PATCH", `/requests/watches/${w.id}`, changes);
+          toast(`Saved ${saved.label}.`);
+          loadWatches();
+        } catch (err) {
+          error.textContent = errorText(err, "Could not save it.");
+          save.disabled = false;
+        }
+      });
+      row.replaceWith(form);
+      name.focus();
+    }
+    return row;
   }
 
   body.append(

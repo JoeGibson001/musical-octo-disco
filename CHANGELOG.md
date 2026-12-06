@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.18 - 6 Dec 2026
+
+- Watches can be edited in the request panel: change the name, see the URL and change it. A new URL is matched to its source again and starts like a new watch.
+
 ## 0.1.17 - 6 Dec 2026
 
 - Videos from sites that give no thumbnail (e.g. Redgifs) now get one: the importer saves a frame of the video. Videos imported earlier get theirs the next time the importer runs a job.

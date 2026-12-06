@@ -436,3 +436,56 @@ def test_listing_entries_are_listed_entries() -> None:
     # Guard for the fake downloaders above: they build real ListedEntry objects.
     entry = ListedEntry(url="u", platform="youtube", external_id="x")
     assert entry.metrics == {}
+
+
+def test_watch_name_and_url_can_change(client: TestClient, auth: dict[str, str]) -> None:
+    client.app.state.runner = NoRunner()
+    first = {"kind": "url", "url": "https://www.youtube.com/playlist?list=a", "platform": "youtube"}
+    other = {"kind": "url", "url": "https://www.youtube.com/playlist?list=b"}
+    made = client.post("/api/watches", json=first, headers=auth).json()
+    client.post("/api/watches", json=other, headers=auth)
+    with client.app.state.sessionmaker() as db:
+        db.get(Watch, made["id"]).initial_done = True
+        db.commit()
+    path = f"/api/watches/{made['id']}"
+
+    renamed = client.patch(path, json={"label": "  Pasta playlist "}, headers=auth).json()
+    assert renamed["label"] == "Pasta playlist"
+    assert renamed["platform"] == "youtube"  # unchanged without a new URL
+    assert client.patch(path, json={"label": " "}, headers=auth).status_code == 400
+
+    new_url = "https://redgifs.com/users/someone"
+    moved = client.patch(
+        path, json={"url": new_url, "platform": "redgifs", "source_id": 3}, headers=auth
+    ).json()
+    assert (moved["url"], moved["platform"], moved["source_id"]) == (new_url, "redgifs", 3)
+    assert moved["initial_done"] is False  # starts again like a new watch
+    assert moved["label"] == "Pasta playlist"
+
+    unknown = client.patch(
+        path,
+        json={"url": "https://example.com/videos", "platform": None, "source_id": None},
+        headers=auth,
+    ).json()
+    assert (unknown["platform"], unknown["source_id"], unknown["source_key"]) == (
+        None,
+        None,
+        "example.com",
+    )
+    taken = client.patch(path, json={"url": other["url"]}, headers=auth)
+    assert taken.status_code == 400
+    assert "already watched" in taken.json()["detail"]
+    assert client.patch(path, json={"url": "ftp://x.example"}, headers=auth).status_code == 422
+
+
+def test_automatic_name_follows_a_new_url(client: TestClient, auth: dict[str, str]) -> None:
+    client.app.state.runner = NoRunner()
+    body = {"kind": "url", "url": "https://example.com/a"}
+    made = client.post("/api/watches", json=body, headers=auth).json()
+    assert made["label"] == "https://example.com/a"
+    path = f"/api/watches/{made['id']}"
+    moved = client.patch(path, json={"url": "https://example.com/b"}, headers=auth).json()
+    assert moved["label"] == "https://example.com/b"
+    client.patch(path, json={"label": "Mine"}, headers=auth)
+    kept = client.patch(path, json={"url": "https://example.com/c"}, headers=auth).json()
+    assert kept["label"] == "Mine"

@@ -183,6 +183,29 @@ def test_watch_passthrough(admin_client: TestClient, importer_calls: list[httpx.
     assert json.loads(importer_calls[-1].content) == {"enabled": False}
 
 
+def test_watch_rename_and_new_url(
+    admin_client: TestClient, importer_calls: list[httpx.Request]
+) -> None:
+    h = csrf(admin_client)
+    path = "/api/v1/requests/watches/3"
+    admin_client.patch(path, json={"label": "Pasta"}, headers=h)
+    assert json.loads(importer_calls[-1].content) == {"label": "Pasta"}
+    # A new URL is matched to its source by host, like a new URL watch.
+    url = " https://m.youtube.com/playlist?list=PL2 "
+    admin_client.patch(path, json={"url": url.strip(), "label": "Pasta"}, headers=h)
+    sent = json.loads(importer_calls[-1].content)
+    assert sent["url"] == "https://m.youtube.com/playlist?list=PL2"
+    assert (sent["platform"], sent["label"]) == ("youtube", "Pasta")
+    assert isinstance(sent["source_id"], int)
+    admin_client.patch(path, json={"url": "https://example.com/feed"}, headers=h)
+    sent = json.loads(importer_calls[-1].content)
+    assert (sent["platform"], sent["source_id"]) == (None, None)
+    calls = len(importer_calls)
+    bad = admin_client.patch(path, json={"url": "javascript:alert(1)"}, headers=h)
+    assert bad.status_code == 422
+    assert len(importer_calls) == calls
+
+
 def test_reset_cooldown(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
     h = csrf(admin_client)
     assert admin_client.delete("/api/v1/admin/cooldowns/youtube", headers=h).status_code == 204

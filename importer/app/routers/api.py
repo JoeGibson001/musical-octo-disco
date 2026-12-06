@@ -98,6 +98,10 @@ class WatchIn(BaseModel):
 class WatchPatch(BaseModel):
     enabled: bool | None = None
     label: str | None = Field(default=None, max_length=255)
+    url: str | None = Field(default=None, min_length=8, max_length=2048, pattern=r"^https?://")
+    # With url: the source it belongs to (both may be null for an unknown site).
+    platform: str | None = Field(default=None, max_length=64)
+    source_id: int | None = None
 
 
 class WatchOut(BaseModel):
@@ -188,10 +192,15 @@ def create_watch(body: WatchIn, db: DbDep, settings: SettingsDep) -> WatchOut:
 
 @router.patch("/watches/{watch_id}", response_model=WatchOut)
 def update_watch(watch_id: int, body: WatchPatch, db: DbDep, settings: SettingsDep) -> WatchOut:
-    """Turn a watch on (it joins today's schedule) or off (its planned checks go)."""
+    """Turn a watch on (it joins today's schedule) or off (its planned checks go),
+    rename it, or change its URL."""
     watch = _get_watch(db, watch_id)
+    given = body.model_fields_set
+    source = (body.platform, body.source_id) if {"platform", "source_id"} & given else None
     try:
-        watches.update_watch(db, watch, enabled=body.enabled, label=body.label)
+        watches.update_watch(
+            db, watch, enabled=body.enabled, label=body.label, url=body.url, source=source
+        )
     except watches.WatchError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     if body.enabled is True:

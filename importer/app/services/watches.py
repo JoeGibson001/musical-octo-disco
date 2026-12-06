@@ -87,10 +87,7 @@ def create_watch(
 ) -> Watch:
     if kind not in WATCH_KINDS:
         raise WatchError(f"Unknown watch type {kind!r}.")
-    url = url.strip()
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise WatchError("Watch URLs must start with http:// or https://.")
+    url = _check_url(url)
     if kind in ("creator", "tag") and not (name or "").strip():
         raise WatchError(f"A {kind} watch needs a {kind} name.")
     if db.scalar(select(Watch.id).where(Watch.url == url)) is not None:
@@ -121,17 +118,52 @@ def create_watch(
     return watch
 
 
+def _check_url(url: str) -> str:
+    url = url.strip()
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise WatchError("Watch URLs must start with http:// or https://.")
+    return url
+
+
 def update_watch(
-    db: Session, watch: Watch, *, enabled: bool | None = None, label: str | None = None
+    db: Session,
+    watch: Watch,
+    *,
+    enabled: bool | None = None,
+    label: str | None = None,
+    url: str | None = None,
+    source: tuple[str | None, int | None] | None = None,
 ) -> Watch:
+    """Turn a watch on or off, rename it, or point it at another URL.
+
+    A new URL starts again like a new watch (the first check takes the initial
+    number of videos); source is its (platform, source id), None to keep them.
+    """
     if enabled is not None:
         watch.enabled = enabled
     if label is not None:
         label = label.strip()
         if not label:
-            raise WatchError("The label can't be empty.")
+            raise WatchError("The name can't be empty.")
         watch.label = label[:255]
-    db.commit()
+    if url is not None:
+        url = _check_url(url)
+        if url != watch.url:
+            taken = db.scalar(select(Watch.id).where(Watch.url == url, Watch.id != watch.id))
+            if taken is not None:
+                raise WatchError("That URL is already watched.")
+            if label is None and watch.label == watch.url:
+                watch.label = url[:255]  # the automatic name follows the URL
+            watch.url = url
+            watch.initial_done = False
+            if source is not None:
+                watch.platform, watch.source_id = source[0] or None, source[1]
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise WatchError("That URL is already watched.") from None
     return watch
 
 

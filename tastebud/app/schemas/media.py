@@ -186,3 +186,4 @@ class FetchIn(BaseModel):
 class WatchPatch(BaseModel):
     enabled: bool | None = None
     label: str | None = Field(default=None, min_length=1, max_length=255)
+    url: str | None = Field(default=None, min_length=8, max_length=2048, pattern=r"^https?://")

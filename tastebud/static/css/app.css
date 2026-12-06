@@ -1298,3 +1298,12 @@ select:focus {
   margin-bottom: 0.5rem;
   text-align: center;
 }
+
+.watch-url {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+
+.watch-edit {
+  gap: 0.5rem;
+}

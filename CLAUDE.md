@@ -186,7 +186,7 @@ Two places (Joe, 6 Dec 2026): the **request panel** (burger > Requests, requeste
 - **Tags**: list with video counts, rename, merge, hide, delete. "Watch this tag" on a source that has a tag suffix.
 - **Creators**: list with video counts and scores, edit, merge, hide. "Watch this creator" on their source.
 - **Sources**: add, edit or disable websites, including base URL and the creator and tag URL suffixes, with a preview of the URL each would build.
-- **Watches**: section 11. List, add (creator, tag or URL), enable or disable, check now, see the next run, last result, new videos found and errors.
+- **Watches**: section 11. List, add (creator, tag or URL), enable or disable, rename, view or change the URL (Joe, 6 Dec 2026), check now, see the next run, last result, new videos found and errors.
 - **Users**: create users, set role, reset password, disable.
 - **Visibility**: section 8.
 - **Importer**: job queue and history, yt-dlp version, installed plugins (section 11), cookies file status, and a button to update yt-dlp.
@@ -265,7 +265,7 @@ A watch is something the importer checks for new videos:
 | `tag` | source `base_url` + `tag_url_suffix` with `{name}` = tag, e.g. `https://www.youtube.com/hashtag/pasta/shorts` |
 | `url` | Any channel or playlist URL entered by hand |
 
-- Watches are added and managed in the admin menu (Watches screen, or "Watch this creator / tag" buttons).
+- Watches are added and managed in the admin menu (Watches screen, or "Watch this creator / tag" buttons). A changed URL is matched to a source by host again and starts like a new watch (the first check takes `INITIAL_IMPORT_LIMIT` videos).
 - Each check downloads **only new content**. Use a yt-dlp download archive plus the importer DB, so nothing is downloaded twice and videos an admin deleted aren't fetched again.
 - A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Later checks look `WATCH_CHECK_LIMIT` deep (default 30) and stop downloading after 3 already-seen videos in a row, but still refresh metrics for the rest of the listing.
 - Watches, the daily schedule (`schedule` table, one row per planned check) and cooldowns live in the importer DB. tastebud's admin API builds creator and tag URLs from the source suffixes and passes them to the importer; a URL watch is matched to a source by host. Cooldowns are keyed by platform (or host for unmatched URL watches).

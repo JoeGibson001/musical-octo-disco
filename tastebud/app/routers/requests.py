@@ -136,11 +136,19 @@ def create_watch(body: WatchIn, db: DbDep, user: RequesterDep, importer: Importe
 
 
 @router.patch("/watches/{watch_id}")
-def update_watch(watch_id: int, body: WatchPatch, importer: ImporterDep) -> Any:
-    """Turn a watch on or off, or rename it."""
-    return importer_call(
-        lambda: importer.update_watch(watch_id, body.model_dump(exclude_none=True))
-    )
+def update_watch(watch_id: int, body: WatchPatch, db: DbDep, importer: ImporterDep) -> Any:
+    """Turn a watch on or off, rename it, or change its URL.
+
+    A new URL is matched to a source by its host, like a new URL watch, so rate
+    limits and the proxy setting follow the site it now points at.
+    """
+    payload: dict[str, Any] = body.model_dump(exclude_none=True)
+    if body.url is not None:
+        payload["url"] = body.url.strip()
+        matched = sources.source_for_url(db, payload["url"])
+        payload["platform"] = matched.platform if matched else None
+        payload["source_id"] = matched.id if matched else None
+    return importer_call(lambda: importer.update_watch(watch_id, payload))
 
 
 @router.delete("/watches/{watch_id}", status_code=status.HTTP_204_NO_CONTENT)

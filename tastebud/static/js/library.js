@@ -198,6 +198,10 @@ export function openAddToCollection(item) {
       box.disabled = true;
       try {
         await api(on ? "PUT" : "DELETE", `/collections/${c.id}/items/${item.id}`);
+        if (c.kind === "favourites") {
+          item.favourite = on;
+          item.syncHeart?.();
+        }
         toast(on ? `Saved to ${c.name}.` : `Removed from ${c.name}.`);
       } catch (err) {
         box.checked = !on;

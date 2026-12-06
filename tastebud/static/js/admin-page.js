@@ -1,5 +1,6 @@
-// The advanced admin page (/admin): videos, tags, creators, and users with the
-// sources each one can see. The quick admin tools stay in the pop-out in the app.
+// The advanced admin page (/admin): videos, tags, creators, users with the sources each
+// one can see, sources (URL suffixes, proxy) and the importer (schedule, rate limits,
+// plugins). Imports and watches are in the app's request panel (menu > Requests).
 // Like and dislike counts here are from Tastebud's users, not the source sites.
 
 import { api, ApiError } from "./api.js";
@@ -11,7 +12,17 @@ const TABS = [
   ["tags", "Tags"],
   ["creators", "Creators"],
   ["users", "Users and access"],
+  ["sources", "Sources"],
+  ["importer", "Importer"],
 ];
+
+const ROLE_OPTIONS = [
+  ["user", "Standard"],
+  ["requester", "Requester"],
+  ["admin", "Admin"],
+];
+const ROLE_NOTE =
+  "Standard: watch, swipe and collections. Requester: also imports videos, fetches more of a creator or tag, and manages watches. Admin: everything, including this page.";
 
 const MODE_LABELS = {
   all: "All sources, including new ones",
@@ -185,6 +196,8 @@ function show() {
   if (tab === "videos") renderVideos();
   else if (tab === "tags") renderTags();
   else if (tab === "creators") renderCreators();
+  else if (tab === "sources") renderSources();
+  else if (tab === "importer") renderImporter();
   else renderUsers();
   window.scrollTo(0, 0);
 }
@@ -769,6 +782,381 @@ function renderCreators() {
   });
 }
 
+// --- sources ----------------------------------------------------------------------------------
+//
+// Each website videos come from. The creator and tag URL suffixes build the links for
+// watches and for "Fetch more": base URL + suffix, with {name} = the handle or tag.
+
+function previewUrl(base, suffix, example) {
+  if (!suffix.trim()) return "none, so creators or tags here can't be watched or fetched.";
+  if (!suffix.includes("{name}")) return "the suffix needs {name}.";
+  return `${base.trim().replace(/\/$/, "")}${suffix.trim().replace("{name}", encodeURIComponent(example))}`;
+}
+
+function sourceFields(s) {
+  const field = (label, value, attrs = {}) => {
+    const input = el("input", { type: "text", value: value ?? "", autocomplete: "off", spellcheck: false, ...attrs });
+    return [el("label", {}, label, input), input];
+  };
+  const [nameLabel, name] = field("Name", s.name, { required: true, maxLength: 64 });
+  const [baseLabel, base] = field("Base URL", s.base_url, {
+    type: "url",
+    required: true,
+    placeholder: "https://www.youtube.com",
+  });
+  const [creatorLabel, creator] = field("Creator profile suffix", s.creator_url_suffix, {
+    placeholder: "/@{name}/shorts",
+  });
+  const [tagLabel, tag] = field("Tag suffix", s.tag_url_suffix, { placeholder: "/hashtag/{name}/shorts" });
+  const creatorPreview = el("p", { className: "muted small" });
+  const tagPreview = el("p", { className: "muted small" });
+  const sync = () => {
+    creatorPreview.textContent = `Creator link: ${previewUrl(base.value, creator.value, "andy_cooks")}`;
+    tagPreview.textContent = `Tag link: ${previewUrl(base.value, tag.value, "pasta")}`;
+  };
+  for (const input of [base, creator, tag]) input.addEventListener("input", sync);
+  sync();
+  return {
+    nodes: [
+      el("div", { className: "ap-columns" }, nameLabel, baseLabel),
+      el("div", { className: "ap-columns" }, creatorLabel, tagLabel),
+      creatorPreview,
+      tagPreview,
+    ],
+    values: () => ({
+      name: name.value.trim(),
+      base_url: base.value.trim(),
+      creator_url_suffix: creator.value.trim(),
+      tag_url_suffix: tag.value.trim(),
+    }),
+  };
+}
+
+async function renderSources() {
+  panel.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+  let list;
+  let status = null;
+  try {
+    [list, status] = await Promise.all([
+      api("GET", "/admin/sources"),
+      api("GET", "/admin/importer/status").catch(() => null),
+    ]);
+  } catch (err) {
+    panel.replaceChildren(el("p", { className: "error" }, message(err, "Could not load sources.")));
+    return;
+  }
+  sources = list;
+  const proxyNote = !status
+    ? "Couldn't reach the importer to check its proxy."
+    : status.proxy
+      ? `Proxy: ${status.proxy}. Sources set to use it are fetched through it; the rest connect directly. DNS is always encrypted.`
+      : "No proxy is set on this server (PROXY_URL), so every source connects directly. DNS is always encrypted.";
+  panel.replaceChildren(
+    el(
+      "p",
+      { className: "muted" },
+      "Watches and Fetch more build their links from these: base URL + suffix, with {name} replaced by the creator's handle or the tag. Leave a suffix empty if the site has no such page.",
+    ),
+    el("p", { className: "muted small" }, proxyNote),
+    el("div", { className: "ap-list" }, ...list.map(sourceCard)),
+    el("h2", {}, "Add a source"),
+    newSourceForm(),
+  );
+}
+
+function sourceCard(s) {
+  const fields = sourceFields(s);
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form ap-row ap-source" },
+    el(
+      "div",
+      { className: "ap-user-head" },
+      el("span", { className: "ap-name" }, s.name),
+      el("span", { className: "badge" }, s.platform),
+      el(
+        "span",
+        { className: "ap-meta" },
+        switchInput(s.is_enabled, `${s.name} enabled`, async (on) => {
+          Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { is_enabled: on }));
+          toast(on ? `${s.name} is on.` : `${s.name} is off: no imports or watches from it.`);
+        }),
+        el("span", {}, "Enabled"),
+      ),
+      el(
+        "span",
+        { className: "ap-meta" },
+        switchInput(s.use_proxy, `${s.name} uses the proxy`, async (on) => {
+          Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { use_proxy: on }));
+          toast(on ? `${s.name} goes through the proxy.` : `${s.name} connects directly.`);
+        }),
+        el("span", {}, "Use the proxy"),
+      ),
+    ),
+    ...fields.nodes,
+    error,
+    el("div", {}, el("button", { type: "submit", className: "button small primary" }, "Save")),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    try {
+      Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, fields.values()));
+      toast(`Saved ${s.name}.`);
+      renderSources();
+    } catch (err) {
+      error.textContent = message(err, "Could not save.");
+    }
+  });
+  return form;
+}
+
+function newSourceForm() {
+  const fields = sourceFields({ name: "", base_url: "", creator_url_suffix: "", tag_url_suffix: "" });
+  const platform = el("input", {
+    type: "text",
+    required: true,
+    autocomplete: "off",
+    spellcheck: false,
+    pattern: "[a-z0-9_]+",
+    placeholder: "vimeo",
+  });
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form ap-panel" },
+    el("label", {}, "Platform (yt-dlp's extractor name, lower case)", platform),
+    ...fields.nodes,
+    error,
+    el("div", {}, el("button", { type: "submit", className: "button primary" }, "Add source")),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    try {
+      const made = await api("POST", "/admin/sources", { ...fields.values(), platform: platform.value.trim() });
+      toast(`Added ${made.name}.`);
+      renderSources();
+    } catch (err) {
+      error.textContent = message(err, "Could not add it.");
+    }
+  });
+  return form;
+}
+
+// --- importer: today's schedule, rate limits and yt-dlp plugins --------------------------------
+
+let importerTimer = null;
+
+function renderImporter() {
+  clearTimeout(importerTimer);
+  const scheduleBox = el("div", { className: "jobs" }, el("p", { className: "muted" }, "Loading..."));
+  const pluginBox = el("div", {}, el("p", { className: "muted" }, "Loading..."));
+
+  async function loadSchedule() {
+    try {
+      scheduleBox.replaceChildren(...scheduleRows(await api("GET", "/admin/schedule"), loadSchedule));
+    } catch (err) {
+      scheduleBox.replaceChildren(el("p", { className: "error" }, message(err, "Could not load the schedule.")));
+    }
+  }
+
+  async function loadPlugins() {
+    clearTimeout(importerTimer);
+    try {
+      const info = await api("GET", "/admin/plugins");
+      pluginBox.replaceChildren(...pluginRows(info, loadPlugins));
+      if (info.restart_pending && pluginBox.isConnected) importerTimer = setTimeout(loadPlugins, 5000);
+    } catch (err) {
+      pluginBox.replaceChildren(
+        el("p", { className: "error small" }, message(err, "Could not load plugins.")),
+        el("p", { className: "muted small" }, "If the importer is restarting, this clears in a few seconds."),
+      );
+      if (pluginBox.isConnected) importerTimer = setTimeout(loadPlugins, 5000);
+    }
+  }
+
+  panel.replaceChildren(
+    el("p", { className: "muted" }, "Imports and watches are in the app: menu > Requests."),
+    el(
+      "div",
+      { className: "section-head" },
+      el("h2", {}, "Today's schedule"),
+      el("button", { type: "button", className: "button small", onClick: () => loadSchedule() }, "Refresh"),
+    ),
+    scheduleBox,
+    el("h2", {}, "yt-dlp plugins"),
+    pluginBox,
+    pluginForm(loadPlugins),
+  );
+  loadSchedule();
+  loadPlugins();
+}
+
+function resetButton(key, after) {
+  return el(
+    "button",
+    {
+      type: "button",
+      className: "button small",
+      onClick: async () => {
+        try {
+          await api("DELETE", `/admin/cooldowns/${encodeURIComponent(key)}`);
+          toast(`Rate limiter reset for ${key}. Use Check now in Requests to try again.`);
+        } catch (err) {
+          toast(message(err, "Could not reset it."));
+        }
+        after();
+      },
+    },
+    "Reset rate limiter",
+  );
+}
+
+function scheduleRows(day, reload) {
+  const rows = [];
+  for (const c of day.cooldowns) {
+    rows.push(
+      el("p", { className: "error small" }, `${c.source_key} cooling down until ${formatDateTime(c.until)} (strike ${c.strikes}).`),
+      el("div", { className: "row-links" }, resetButton(c.source_key, reload)),
+    );
+  }
+  if (!day.slots.length) rows.push(el("p", { className: "muted small" }, "No checks planned today."));
+  for (const s of day.slots) {
+    rows.push(
+      el(
+        "div",
+        { className: "slot" },
+        el("span", { className: "slot-time" }, formatDateTime(s.run_at)),
+        el("span", { className: "job-url" }, s.label),
+        el("span", { className: `badge badge-${s.status}` }, s.status),
+      ),
+    );
+  }
+  return rows;
+}
+
+// An override plugin replaces a built-in extractor rather than adding one.
+function describeClass(c) {
+  if (!c.replaces) return c.name;
+  return `${c.name} (replaces ${c.replaces}${c.active ? "" : ", but isn't used: see the error above"})`;
+}
+
+function pluginRows(info, reload) {
+  const rows = [
+    el(
+      "p",
+      { className: "muted small" },
+      `Folder: ${info.folder} (on Unraid: appdata/tastebud/importer/yt-dlp-plugins). Each plugin is a folder or zip holding yt_dlp_plugins/extractor/*.py.`,
+    ),
+  ];
+  if (info.restart_pending) {
+    rows.push(el("p", { className: "small" }, "The importer restarts to load the change once it isn't busy."));
+  }
+  for (const error of info.errors) rows.push(el("p", { className: "error small" }, error));
+  if (!info.plugins.length) rows.push(el("p", { className: "muted small" }, "No plugins yet."));
+  for (const p of info.plugins) rows.push(pluginRow(p, info.loaded_at, reload));
+  if (info.from_pypi.length) {
+    rows.push(el("p", { className: "small" }, `From PyPI: ${info.from_pypi.map(describeClass).join(", ")}`));
+  }
+  if (info.extra_pip_packages || info.pip) {
+    const pip = info.pip;
+    const state = !pip
+      ? "not installed yet (restart the importer)"
+      : pip.ok
+        ? `installed ${pip.finished_at ? formatDateTime(pip.finished_at) : ""}`
+        : "install failed";
+    rows.push(
+      el(
+        "p",
+        { className: pip && !pip.ok ? "error small" : "muted small" },
+        `EXTRA_PIP_PACKAGES: ${info.extra_pip_packages || "(none)"}: ${state}`,
+      ),
+    );
+    if (pip && pip.output) {
+      rows.push(el("details", { className: "job" }, el("summary", {}, "pip output"), el("pre", { className: "log" }, pip.output)));
+    }
+  }
+  return rows;
+}
+
+function pluginRow(p, loadedAt, reload) {
+  const loaded = p.loaded.map(describeClass).join(", ");
+  const state = !p.valid
+    ? "No yt_dlp_plugins folder, so yt-dlp ignores it."
+    : loaded
+      ? `Loaded: ${loaded}`
+      : loadedAt && new Date(p.modified_at) < new Date(loadedAt)
+        ? "Loaded, but it adds no extractors or post-processors."
+        : "Not loaded yet (waiting for the importer to restart).";
+  const remove = confirmButton("Remove", "Remove plugin?", async () => {
+    try {
+      await api("DELETE", `/admin/plugins/${encodeURIComponent(p.name)}`);
+      toast(`Removed ${p.name}. The importer restarts to unload it.`);
+    } catch (err) {
+      toast(message(err, "Could not remove it."));
+    }
+    reload();
+  });
+  return el(
+    "div",
+    { className: "job watch" },
+    el("div", { className: "watch-head" }, el("span", { className: "badge" }, p.kind), el("span", { className: "job-url" }, p.name)),
+    el("p", { className: p.valid ? "muted small" : "error small" }, state),
+    el("div", { className: "row-links" }, remove),
+  );
+}
+
+function pluginForm(reload) {
+  const file = el("input", { type: "file", accept: ".zip,application/zip", required: true });
+  const error = el("p", { className: "error", role: "alert" });
+  const restart = el(
+    "button",
+    {
+      type: "button",
+      className: "button small",
+      onClick: async () => {
+        try {
+          await api("POST", "/admin/plugins/reload");
+          toast("The importer restarts once it isn't busy.");
+        } catch (err) {
+          toast(message(err, "Could not restart it."));
+        }
+        reload();
+      },
+    },
+    "Restart importer",
+  );
+  const form = el(
+    "form",
+    { className: "form ap-panel" },
+    el("label", {}, "Upload a plugin zip", file),
+    el("div", { className: "row-links" }, el("button", { type: "submit", className: "button primary" }, "Upload"), restart),
+    el("p", { className: "muted small" }, "Copied a plugin into the folder yourself? Press Restart importer to load it."),
+    error,
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    const chosen = file.files[0];
+    if (!chosen) return;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await api("POST", `/admin/plugins?name=${encodeURIComponent(chosen.name)}`, chosen);
+      toast(`Uploaded ${chosen.name}. The importer restarts to load it.`);
+      form.reset();
+      reload();
+    } catch (err) {
+      error.textContent = message(err, "Could not upload it.");
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return form;
+}
+
 // --- users and access -------------------------------------------------------------------------
 
 async function renderUsers() {
@@ -796,7 +1184,7 @@ async function renderUsers() {
 function createForm() {
   const username = el("input", { type: "text", name: "username", autocomplete: "off", required: true, maxLength: 64 });
   const password = el("input", { type: "password", name: "new-password", autocomplete: "new-password", required: true, minLength: 12 });
-  const role = el("select", {}, el("option", { value: "user" }, "User"), el("option", { value: "admin" }, "Admin"));
+  const role = el("select", {}, ...ROLE_OPTIONS.map(([value, label]) => el("option", { value }, label)));
   const error = el("p", { className: "error", role: "alert" });
   const form = el(
     "form",
@@ -808,6 +1196,7 @@ function createForm() {
       el("label", {}, "Password (at least 12 characters)", password),
       el("label", {}, "Role", role),
     ),
+    el("p", { className: "muted small" }, ROLE_NOTE),
     error,
     el("div", {}, el("button", { type: "submit", className: "button primary" }, "Create user")),
   );
@@ -816,7 +1205,8 @@ function createForm() {
     error.textContent = "";
     try {
       const made = await api("POST", "/admin/users", { username: username.value, password: password.value, role: role.value });
-      toast(`Created ${made.username}${made.role === "admin" ? " (admin)" : ""}.`);
+      const label = ROLE_OPTIONS.find(([v]) => v === made.role)?.[1] || made.role;
+      toast(`Created ${made.username} (${label.toLowerCase()}).`);
       renderUsers();
     } catch (err) {
       error.textContent = message(err, "Could not create the user.");
@@ -840,13 +1230,11 @@ function userCard(user, rule) {
     }
   }
 
+  const roleNames = { admin: "an admin", requester: "a requester", user: "a standard user" };
   const role = select(
-    [
-      ["user", "User"],
-      ["admin", "Admin"],
-    ],
+    ROLE_OPTIONS,
     user.role,
-    (v) => patch({ role: v }, v === "admin" ? `${user.username} is now an admin.` : `${user.username} is now a user.`),
+    (v) => patch({ role: v }, `${user.username} is now ${roleNames[v]}.`),
     `Role for ${user.username}`,
   );
   const active = switchInput(user.is_active, `${user.username} can log in`, async (on) => {

@@ -2,6 +2,15 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.16 - 6 Dec 2026
+
+- A tap no longer turns the sound on. Sound only changes with the mute button; the Sound setting is gone.
+- Favourites heart beside the caption: one tap adds the video to Favourites or takes it out (keyboard `f`). The Like button in the tap row is now a thumbs up.
+- New Requester role (Admin > Users and access): a standard user who can also import a URL, create and manage watches, and use Fetch more or Watch on a creator or tag from a video's info sheet. Fetch more imports the latest 30 (`REQUEST_IMPORT_LIMIT`) from the source's creator or tag link.
+- The admin pop-out is replaced by a request panel (menu > Requests) with only the import features. Menu > Admin now opens the advanced admin page.
+- Advanced admin has new Sources (name, base URL, creator profile and tag URL suffixes with link previews, enabled, proxy, add a source) and Importer (today's schedule, rate-limit resets, yt-dlp plugins) tabs.
+- API: import, fetch, jobs and watches moved from `/api/v1/admin` to `/api/v1/requests`; new `PUT` / `DELETE /api/v1/videos/{id}/favourite`.
+
 ## 0.1.15 - 6 Dec 2026
 
 - The player's caption shows the creator's profile picture beside the title and creator line (hidden when the creator has none or it fails to load).

@@ -5,13 +5,13 @@
 //   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
 //   #/feed/history     your watched videos (also: disliked)
 
-import { openAdmin } from "./admin.js";
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
+import { fetchMore, openRequests } from "./requests.js";
 import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
 const $ = (id) => document.getElementById(id);
@@ -20,7 +20,6 @@ const $ = (id) => document.getElementById(id);
 
 const prefs = {
   autoplay: () => localStorage.getItem("tastebud.autoplay") !== "off",
-  soundOnTap: () => localStorage.getItem("tastebud.sound") !== "off",
   set(key, on) {
     localStorage.setItem(`tastebud.${key}`, on ? "on" : "off");
   },
@@ -49,6 +48,8 @@ const guestWatched = {
 };
 
 const isAdmin = () => state.user?.role === "admin";
+// Requesters and admins can import videos, fetch more of a creator or tag, and manage watches.
+const canRequest = () => isAdmin() || state.user?.role === "requester";
 
 // --- player ------------------------------------------------------------------------
 
@@ -58,6 +59,10 @@ const player = new Player($("feed"), {
   canSwipe: () => Boolean(state.user),
   extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
   onVerdict: (item, value, index) => sendVerdict(item, value, index),
+  favourite: {
+    visible: () => Boolean(state.user),
+    toggle: (item) => toggleFavourite(item),
+  },
   controls: [
     {
       icon: "nope",
@@ -80,7 +85,7 @@ const player = new Player($("feed"), {
       onClick: () => undoVerdict(),
     },
     {
-      icon: "heart",
+      icon: "like",
       label: "Like",
       visible: () => Boolean(state.user),
       active: () => player.current?.verdict === "like",
@@ -104,8 +109,8 @@ const player = new Player($("feed"), {
       "div",
       {},
       el("p", {}, "No videos yet."),
-      isAdmin()
-        ? el("button", { type: "button", className: "button primary", onClick: () => openAdminSheet() }, "Import some")
+      canRequest()
+        ? el("button", { type: "button", className: "button primary", onClick: () => openRequestsSheet() }, "Import some")
         : el("p", { className: "muted" }, "Ask your admin to import some."),
     );
   },
@@ -162,6 +167,18 @@ async function undoVerdict() {
   }
 }
 
+async function toggleFavourite(item) {
+  const on = !item.favourite;
+  try {
+    await api(on ? "PUT" : "DELETE", `/videos/${item.id}/favourite`);
+    toast(on ? "Added to Favourites." : "Removed from Favourites.");
+    return on;
+  } catch (err) {
+    toast(err instanceof ApiError ? err.message : "Could not change Favourites.");
+    return Boolean(item.favourite);
+  }
+}
+
 function renderMute(muted) {
   const button = $("mute");
   button.innerHTML = muted ? icons.soundOff : icons.soundOn;
@@ -171,9 +188,7 @@ function renderMute(muted) {
 
 $("mute").addEventListener("click", () => {
   const muted = !player.muted;
-  player.unlocked = true;
   player.setMuted(muted);
-  prefs.set("sound", !muted);
   if (!muted && player.currentVideo?.paused && !player.userPaused) player.play();
 });
 
@@ -194,7 +209,8 @@ $("menu-button").addEventListener("click", () => {
         : null,
       state.user ? { label: "Taste", onSelect: () => openTaste(library) } : null,
       { label: "Settings", onSelect: openSettings },
-      isAdmin() ? { label: "Admin", onSelect: () => openAdminSheet() } : null,
+      canRequest() ? { label: "Requests", hint: "Import and watch", onSelect: () => openRequestsSheet() } : null,
+      isAdmin() ? { label: "Admin", onSelect: () => location.assign("/admin") } : null,
       state.user ? { label: "Log out", onSelect: logout } : { label: "Log in", onSelect: openLogin },
     ],
   });
@@ -248,6 +264,57 @@ function openSave(item) {
   openAddToCollection(item);
 }
 
+// --- creators and tags -----------------------------------------------------------------
+//
+// Tapping a creator or tag opens a feed of it. Requesters and admins get a choice:
+// that feed, fetch more of it now, or watch it.
+
+function openEntity(kind, entity, item) {
+  const filter = `${kind}:${entity.id}`;
+  if (!canRequest()) {
+    openFiltered(filter);
+    return;
+  }
+  const name = kind === "creator" ? `@${entity.handle || entity.name}` : `#${entity.name}`;
+  const source = item.source;
+  let overlay = null;
+  const action = (label, hint, run) =>
+    el(
+      "button",
+      {
+        type: "button",
+        className: "menu-item",
+        onClick: () => {
+          overlay.close();
+          run();
+        },
+      },
+      el("span", {}, label),
+      el("span", { className: "menu-hint" }, hint),
+    );
+  const body = el(
+    "div",
+    { className: "menu-list entity-actions" },
+    action("Show videos", `Everything in Tastebud from ${name}`, () => openFiltered(filter)),
+    action("Fetch more", `Import the latest from ${source.name} now`, () =>
+      fetchMore({ kind, id: entity.id, source_id: source.id }),
+    ),
+    action("Watch", `Check ${source.name} for new ones every day`, () =>
+      watchEntity({ kind, source_id: source.id, name: kind === "creator" ? entity.handle || entity.name : entity.name }),
+    ),
+  );
+  overlay = openOverlay({ title: name, body });
+}
+
+async function watchEntity(body) {
+  try {
+    const made = await api("POST", "/requests/watches", body);
+    toast(`Watching ${made.label || body.name}.`);
+  } catch (err) {
+    toast(err instanceof ApiError ? err.message : "Could not add the watch.");
+  }
+}
+
 // --- info sheet --------------------------------------------------------------------
 
 function openInfo(item) {
@@ -257,8 +324,10 @@ function openInfo(item) {
     chips.append(
       el(
         "button",
-        { type: "button", className: "chip chip-creator", onClick: () => openFiltered(`creator:${item.creator.id}`) },
-        item.creator.avatar_url ? el("img", { className: "avatar", src: item.creator.avatar_url, alt: "" }) : null,
+        { type: "button", className: "chip chip-creator", onClick: () => openEntity("creator", item.creator, item) },
+        item.creator.avatar_url
+          ? el("img", { className: "avatar", src: item.creator.avatar_url, alt: "", onError: (e) => e.target.remove() })
+          : null,
         `@${item.creator.handle || item.creator.name}`,
       ),
     );
@@ -274,7 +343,7 @@ function openInfo(item) {
     "div",
     { className: "chips" },
     ...item.tags.map((tag) =>
-      el("button", { type: "button", className: "chip chip-tag", onClick: () => openFiltered(`tag:${tag.id}`) }, `#${tag.name}`),
+      el("button", { type: "button", className: "chip chip-tag", onClick: () => openEntity("tag", tag, item) }, `#${tag.name}`),
     ),
   );
 
@@ -295,7 +364,7 @@ function openInfo(item) {
   const description = el(
     "div",
     { className: "description" },
-    richText(item.description || "", { tags: item.tags, onTag: (tag) => openFiltered(`tag:${tag.id}`) }),
+    richText(item.description || "", { tags: item.tags, onTag: (tag) => openEntity("tag", tag, item) }),
   );
 
   const original = el(
@@ -379,7 +448,6 @@ function openSettings() {
     "div",
     { className: "settings" },
     el("h3", {}, "Playback"),
-    toggle("Sound", "Turn sound on when you first tap a video.", prefs.soundOnTap(), (on) => prefs.set("sound", on)),
     toggle("Autoplay", "Start each video as soon as it's on screen.", prefs.autoplay(), (on) => prefs.set("autoplay", on)),
   );
   if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
@@ -423,8 +491,9 @@ function passwordForm() {
   return form;
 }
 
-function openAdminSheet() {
-  openAdmin({
+function openRequestsSheet() {
+  openRequests({
+    isAdmin: isAdmin(),
     onLibraryChanged: () => {
       toast("Import finished.");
       if (!player.items.length) player.start(state.filter);
@@ -450,6 +519,7 @@ document.addEventListener("keydown", (event) => {
     ArrowLeft: () => state.user && player.judge("dislike"),
     u: () => undoVerdict(),
     s: () => state.user && player.current && openSave(player.current),
+    f: () => player.slides[player.active]?.querySelector(".caption-heart")?.click(),
   };
   const action = actions[event.key];
   if (action) {

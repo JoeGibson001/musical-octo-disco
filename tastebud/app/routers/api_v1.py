@@ -17,6 +17,7 @@ from app.deps import (
 )
 from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
+    FavouriteOut,
     FeedOut,
     ScoreOut,
     VerdictIn,
@@ -26,7 +27,7 @@ from app.schemas.feed import (
     ViewOut,
 )
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, feed, taste, users, verdicts, visibility
+from app.services import auth, collections, feed, taste, users, verdicts, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -165,9 +166,11 @@ def get_feed(
             title = f"#{title}"
         if isinstance(entity, Mood) and entity.icon:
             title = f"{entity.icon} {title}"
-    mine = verdicts.verdicts_for(db, viewer.user.id, [v.id for v in videos]) if viewer.user else {}
+    ids = [v.id for v in videos]
+    mine = verdicts.verdicts_for(db, viewer.user.id, ids) if viewer.user else {}
+    hearts = collections.favourite_ids(db, viewer.user.id, ids) if viewer.user else set()
     return FeedOut(
-        items=[VideoOut.from_video(v, mine.get(v.id)) for v in videos],
+        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts) for v in videos],
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
@@ -184,8 +187,11 @@ def _video_or_404(db: DbDep, user: User | None, video_id: int) -> Video:
 @router.get("/videos/{video_id}", response_model=VideoOut, tags=["feed"])
 def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     video = _video_or_404(db, viewer.user, video_id)
-    mine = verdicts.get_verdict(db, viewer.user.id, video.id) if viewer.user else None
-    return VideoOut.from_video(video, mine.value if mine else None)
+    if viewer.user is None:
+        return VideoOut.from_video(video)
+    mine = verdicts.get_verdict(db, viewer.user.id, video.id)
+    hearts = collections.favourite_ids(db, viewer.user.id, [video.id])
+    return VideoOut.from_video(video, mine.value if mine else None, video.id in hearts)
 
 
 @router.put("/videos/{video_id}/verdict", response_model=VerdictOut, tags=["verdicts"])
@@ -201,6 +207,21 @@ def delete_verdict(video_id: int, user: UserDep, db: DbDep) -> VerdictOut:
     video = _video_or_404(db, user, video_id)
     previous = verdicts.clear_verdict(db, user, video)
     return VerdictOut(video_id=video.id, verdict=None, previous=previous)  # type: ignore[arg-type]
+
+
+@router.put("/videos/{video_id}/favourite", response_model=FavouriteOut, tags=["collections"])
+def put_favourite(video_id: int, user: UserDep, db: DbDep) -> FavouriteOut:
+    """Add the video to your Favourites (the heart in the player)."""
+    video = _video_or_404(db, user, video_id)
+    collections.set_favourite(db, user.id, video.id, True)
+    return FavouriteOut(video_id=video.id, favourite=True)
+
+
+@router.delete("/videos/{video_id}/favourite", response_model=FavouriteOut, tags=["collections"])
+def delete_favourite(video_id: int, user: UserDep, db: DbDep) -> FavouriteOut:
+    video = _video_or_404(db, user, video_id)
+    collections.set_favourite(db, user.id, video.id, False)
+    return FavouriteOut(video_id=video.id, favourite=False)
 
 
 @router.post("/videos/{video_id}/view", response_model=ViewOut, tags=["verdicts"])

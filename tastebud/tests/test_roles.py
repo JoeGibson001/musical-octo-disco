@@ -1,12 +1,15 @@
-"""Role checks on every admin and internal endpoint, and user management rules."""
+"""Role checks on every admin, request and internal endpoint, and user management rules."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.services.importer_client import ImporterClient
 from tests.conftest import INTERNAL_TOKEN, USER_PASSWORD, create_user, csrf, login
 
 ADMIN_ENDPOINTS = [
@@ -25,33 +28,83 @@ ADMIN_ENDPOINTS = [
 ]
 
 # Admin endpoints that call the importer: role checks only (no importer in tests).
-IMPORTER_ENDPOINTS = [
+ADMIN_IMPORTER_ENDPOINTS = [
     ("GET", "/api/v1/admin/importer/status", None),
-    ("POST", "/api/v1/admin/import", {"url": "https://example.com/v"}),
-    ("GET", "/api/v1/admin/jobs", None),
-    ("GET", "/api/v1/admin/jobs/1", None),
-    ("GET", "/api/v1/admin/watches", None),
-    ("POST", "/api/v1/admin/watches", {"kind": "url", "url": "https://example.com/p"}),
-    ("PATCH", "/api/v1/admin/watches/1", {"enabled": False}),
-    ("DELETE", "/api/v1/admin/watches/1", None),
-    ("POST", "/api/v1/admin/watches/1/check", None),
     ("GET", "/api/v1/admin/schedule", None),
     ("DELETE", "/api/v1/admin/cooldowns/youtube", None),
     ("GET", "/api/v1/admin/plugins", None),
     ("POST", "/api/v1/admin/plugins?name=x.zip", None),
     ("DELETE", "/api/v1/admin/plugins/x", None),
     ("POST", "/api/v1/admin/plugins/reload", None),
+    ("POST", "/api/v1/admin/sources", None),
+]
+
+# Requesters and admins: importing, fetching more, watches.
+REQUEST_ENDPOINTS = [
+    ("GET", "/api/v1/requests/sources", None),
+    ("POST", "/api/v1/requests/import", {"url": "https://example.com/v"}),
+    ("POST", "/api/v1/requests/fetch", {"kind": "tag", "id": 1, "source_id": 1}),
+    ("GET", "/api/v1/requests/jobs", None),
+    ("GET", "/api/v1/requests/jobs/1", None),
+    ("GET", "/api/v1/requests/watches", None),
+    ("POST", "/api/v1/requests/watches", {"kind": "url", "url": "https://example.com/p"}),
+    ("PATCH", "/api/v1/requests/watches/1", {"enabled": False}),
+    ("DELETE", "/api/v1/requests/watches/1", None),
+    ("POST", "/api/v1/requests/watches/1/check", None),
 ]
 
 
-@pytest.mark.parametrize(("method", "path", "body"), IMPORTER_ENDPOINTS)
-def test_importer_endpoints_need_admin(
-    client: TestClient, user_client: TestClient, method: str, path: str, body: dict | None
+@pytest.fixture
+def requester_client(admin_client: TestClient, new_client: Callable[[], TestClient]) -> TestClient:
+    create_user(admin_client, "rita", role="requester")
+    c = new_client()
+    assert login(c, "rita", USER_PASSWORD).status_code == 200
+    return c
+
+
+@pytest.fixture
+def fake_importer(app: FastAPI) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": 1})
+
+    app.state.importer = ImporterClient(
+        "http://importer", "t", transport=httpx.MockTransport(handler)
+    )
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ADMIN_IMPORTER_ENDPOINTS)
+def test_importer_tools_need_admin(
+    client: TestClient,
+    user_client: TestClient,
+    requester_client: TestClient,
+    method: str,
+    path: str,
+    body: dict | None,
+) -> None:
+    guest = TestClient(client.app)
+    assert guest.request(method, path, json=body).status_code == 401
+    for c in (user_client, requester_client):
+        assert c.request(method, path, json=body, headers=csrf(c)).status_code == 403
+
+
+@pytest.mark.parametrize(("method", "path", "body"), REQUEST_ENDPOINTS)
+def test_request_endpoints_need_requester(
+    client: TestClient,
+    user_client: TestClient,
+    requester_client: TestClient,
+    admin_client: TestClient,
+    fake_importer: None,
+    method: str,
+    path: str,
+    body: dict | None,
 ) -> None:
     guest = TestClient(client.app)
     assert guest.request(method, path, json=body).status_code == 401
     response = user_client.request(method, path, json=body, headers=csrf(user_client))
     assert response.status_code == 403
+    for c in (requester_client, admin_client):
+        response = c.request(method, path, json=body, headers=csrf(c))
+        assert response.status_code not in (401, 403), (path, response.text)
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ADMIN_ENDPOINTS)
@@ -211,3 +264,24 @@ def test_catalogue_writes_need_admin(
     assert guest.request(method, path, json=body).status_code == 401
     response = user_client.request(method, path, json=body, headers=csrf(user_client))
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ADMIN_ENDPOINTS)
+def test_admin_endpoints_reject_requesters(
+    requester_client: TestClient, method: str, path: str, body: dict | None
+) -> None:
+    response = requester_client.request(method, path, json=body, headers=csrf(requester_client))
+    assert response.status_code == 403
+
+
+def test_requester_role(admin_client: TestClient, requester_client: TestClient) -> None:
+    me = requester_client.get("/api/v1/auth/me").json()["user"]
+    assert me["role"] == "requester"
+    rita = next(
+        u for u in admin_client.get("/api/v1/admin/users").json() if u["username"] == "rita"
+    )
+    response = admin_client.patch(
+        f"/api/v1/admin/users/{rita['id']}", json={"role": "user"}, headers=csrf(admin_client)
+    )
+    assert response.json()["role"] == "user"
+    assert requester_client.get("/api/v1/requests/watches").status_code == 403

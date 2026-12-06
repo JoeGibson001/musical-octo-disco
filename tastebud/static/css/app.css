@@ -186,8 +186,43 @@ a {
   flex: 1;
 }
 
+/* Favourites heart, right of the caption. Fades with it; tappable only while shown. */
+.caption-heart {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -0.4rem;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  pointer-events: auto;
+  cursor: pointer;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6));
+}
+
+.caption-heart svg {
+  width: 30px;
+  height: 30px;
+}
+
+.caption-heart.on {
+  color: #ff4d6d;
+}
+
+.caption-heart.on svg {
+  fill: currentColor;
+}
+
 .slide.caption-hidden .caption {
   opacity: 0;
+}
+
+.slide.caption-hidden .caption-heart {
+  pointer-events: none;
 }
 
 .caption-title {
@@ -335,7 +370,7 @@ a {
   cursor: pointer;
 }
 
-.control-heart {
+.control-like {
   color: var(--like);
 }
 
@@ -534,6 +569,13 @@ a {
 .menu-hint {
   color: var(--muted);
   font-size: 0.85rem;
+}
+
+/* Creator and tag actions (requesters): label over its hint. */
+.entity-actions .menu-item {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
 }
 
 .menu-foot {
@@ -891,7 +933,7 @@ select:focus {
   background: rgba(255, 255, 255, 0.9);
 }
 
-.control-heart.on svg {
+.control-like.on svg {
   fill: currentColor;
 }
 

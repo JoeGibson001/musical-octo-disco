@@ -61,6 +61,8 @@ class Settings:
     watched_seconds: float = 3.0
     # Feed rank = (1 - w) * popularity + w * preference.
     preference_weight: float = 0.2
+    # "Fetch more" on a creator or tag imports this many of its most recent videos.
+    request_import_limit: int = 30
     version: str = field(default_factory=read_version)
 
     def __post_init__(self) -> None:
@@ -88,4 +90,5 @@ class Settings:
             timezone=_env("TZ", "Australia/Sydney"),
             watched_seconds=_env_float("WATCHED_SECONDS", 3.0),
             preference_weight=min(max(_env_float("PREFERENCE_WEIGHT", 0.2), 0.0), 1.0),
+            request_import_limit=min(max(_env_int("REQUEST_IMPORT_LIMIT", 30), 1), 500),
         )

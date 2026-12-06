@@ -111,9 +111,30 @@ class SourceOut(BaseModel):
     use_proxy: bool = True
 
 
-class SourcePatch(BaseModel):
-    """Change a source. (Phase 7 adds the name, URLs and suffixes.)"""
+SOURCE_SUFFIX = r"^(|/.*\{name\}.*)$"
+BASE_URL = r"^https?://[^/\s]+/?$"
 
+
+class SourceIn(BaseModel):
+    """A new source (website). platform is the yt-dlp extractor key, e.g. youtube."""
+
+    name: str = Field(min_length=1, max_length=64)
+    platform: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    base_url: str = Field(max_length=255, pattern=BASE_URL)
+    creator_url_suffix: str = Field(default="", max_length=255, pattern=SOURCE_SUFFIX)
+    tag_url_suffix: str = Field(default="", max_length=255, pattern=SOURCE_SUFFIX)
+    is_enabled: bool = True
+    use_proxy: bool = True
+
+
+class SourcePatch(BaseModel):
+    """Change a source. Suffixes start with / and contain {name}, or are empty (none)."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=64)
+    base_url: str | None = Field(default=None, max_length=255, pattern=BASE_URL)
+    creator_url_suffix: str | None = Field(default=None, max_length=255, pattern=SOURCE_SUFFIX)
+    tag_url_suffix: str | None = Field(default=None, max_length=255, pattern=SOURCE_SUFFIX)
+    is_enabled: bool | None = None
     use_proxy: bool | None = None
 
 
@@ -133,6 +154,14 @@ class WatchIn(BaseModel):
     name: str | None = Field(default=None, max_length=255)
     url: str | None = Field(default=None, max_length=2048, pattern=r"^https?://")
     enabled: bool = True
+
+
+class FetchIn(BaseModel):
+    """Fetch more of a creator (on its own source) or a tag (on the given source)."""
+
+    kind: Literal["creator", "tag"]
+    id: int
+    source_id: int | None = None
 
 
 class WatchPatch(BaseModel):

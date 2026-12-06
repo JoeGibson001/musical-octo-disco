@@ -63,6 +63,36 @@ def liked_collection(db: Session, user_id: int) -> Collection:
     return ensure_builtin(db, user_id)[COLLECTION_LIKED]
 
 
+def favourites_collection(db: Session, user_id: int) -> Collection:
+    return ensure_builtin(db, user_id)[COLLECTION_FAVOURITES]
+
+
+def favourite_ids(db: Session, user_id: int, video_ids: list[int]) -> set[int]:
+    """Which of these videos are in the user's Favourites."""
+    if not video_ids:
+        return set()
+    query = (
+        select(CollectionItem.video_id)
+        .join(Collection, Collection.id == CollectionItem.collection_id)
+        .where(
+            Collection.user_id == user_id,
+            Collection.kind == COLLECTION_FAVOURITES,
+            CollectionItem.video_id.in_(video_ids),
+        )
+    )
+    return set(db.scalars(query))
+
+
+def set_favourite(db: Session, user_id: int, video_id: int, on: bool) -> None:
+    """Add a video to Favourites or take it out (the heart in the player)."""
+    favourites = favourites_collection(db, user_id)
+    if on:
+        add_item(db, favourites, video_id)
+    else:
+        remove_item(db, favourites, video_id)
+    db.commit()
+
+
 def add_item(db: Session, collection: Collection, video_id: int) -> bool:
     """Add a video (no-op if it's there). No commit. True if added."""
     if db.get(CollectionItem, (collection.id, video_id)) is not None:

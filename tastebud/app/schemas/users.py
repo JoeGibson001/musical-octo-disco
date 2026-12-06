@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Role = Literal["admin", "user"]
+Role = Literal["admin", "requester", "user"]
 
 
 class UserOut(BaseModel):

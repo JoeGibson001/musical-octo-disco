@@ -15,7 +15,7 @@ const SHELL = [
   "/static/js/sheets.js",
   "/static/js/format.js",
   "/static/js/icons.js",
-  "/static/js/admin.js",
+  "/static/js/requests.js",
   "/static/js/library.js",
   "/static/icons/icon-192.png",
   "/static/icons/favicon.svg",

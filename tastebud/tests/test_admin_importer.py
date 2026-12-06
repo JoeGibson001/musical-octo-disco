@@ -52,7 +52,7 @@ def importer_calls(app: FastAPI) -> list[httpx.Request]:
 
 def test_start_import(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
     response = admin_client.post(
-        "/api/v1/admin/import",
+        "/api/v1/requests/import",
         json={"url": "https://www.youtube.com/@andy_cooks/shorts", "limit": 5},
         headers=csrf(admin_client),
     )
@@ -67,9 +67,9 @@ def test_start_import(admin_client: TestClient, importer_calls: list[httpx.Reque
 
 
 def test_jobs_passthrough(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
-    assert admin_client.get("/api/v1/admin/jobs").json() == [{"id": 7}]
-    assert admin_client.get("/api/v1/admin/jobs/7").status_code == 200
-    missing = admin_client.get("/api/v1/admin/jobs/404")
+    assert admin_client.get("/api/v1/requests/jobs").json() == [{"id": 7}]
+    assert admin_client.get("/api/v1/requests/jobs/7").status_code == 200
+    missing = admin_client.get("/api/v1/requests/jobs/404")
     assert missing.status_code == 404
     assert "Job not found" in missing.json()["detail"]
 
@@ -85,7 +85,7 @@ def test_unreachable_importer(admin_client: TestClient, app: FastAPI) -> None:
         raise httpx.ConnectError("no route")
 
     app.state.importer = ImporterClient("http://importer", "t", transport=httpx.MockTransport(down))
-    response = admin_client.get("/api/v1/admin/jobs")
+    response = admin_client.get("/api/v1/requests/jobs")
     assert response.status_code == 502
     assert "Could not reach the importer" in response.json()["detail"]
 
@@ -97,7 +97,7 @@ def test_sources_list(admin_client: TestClient) -> None:
 
 def test_import_rejects_bad_url(admin_client: TestClient) -> None:
     response = admin_client.post(
-        "/api/v1/admin/import", json={"url": "file:///etc/passwd"}, headers=csrf(admin_client)
+        "/api/v1/requests/import", json={"url": "file:///etc/passwd"}, headers=csrf(admin_client)
     )
     assert response.status_code == 422
 
@@ -109,7 +109,7 @@ def test_watch_creator_builds_url_from_the_source_suffix(
         s for s in admin_client.get("/api/v1/admin/sources").json() if s["platform"] == "youtube"
     )
     response = admin_client.post(
-        "/api/v1/admin/watches",
+        "/api/v1/requests/watches",
         json={"kind": "creator", "source_id": youtube["id"], "name": "@andy_cooks"},
         headers=csrf(admin_client),
     )
@@ -126,7 +126,7 @@ def test_watch_creator_builds_url_from_the_source_suffix(
     }
 
     tag = admin_client.post(
-        "/api/v1/admin/watches",
+        "/api/v1/requests/watches",
         json={"kind": "tag", "source_id": youtube["id"], "name": "#pasta bake"},
         headers=csrf(admin_client),
     )
@@ -140,7 +140,7 @@ def test_watch_url_matches_a_source_by_host(
     admin_client: TestClient, importer_calls: list[httpx.Request]
 ) -> None:
     response = admin_client.post(
-        "/api/v1/admin/watches",
+        "/api/v1/requests/watches",
         json={"kind": "url", "url": "https://m.youtube.com/playlist?list=PL1"},
         headers=csrf(admin_client),
     )
@@ -148,7 +148,7 @@ def test_watch_url_matches_a_source_by_host(
     sent = json.loads(importer_calls[-1].content)
     assert (sent["platform"], sent["kind"]) == ("youtube", "url")
     other = admin_client.post(
-        "/api/v1/admin/watches",
+        "/api/v1/requests/watches",
         json={"kind": "url", "url": "https://example.com/feed"},
         headers=csrf(admin_client),
     )
@@ -168,18 +168,18 @@ def test_watch_url_matches_a_source_by_host(
 def test_bad_watches_are_refused(
     admin_client: TestClient, importer_calls: list[httpx.Request], body: dict
 ) -> None:
-    response = admin_client.post("/api/v1/admin/watches", json=body, headers=csrf(admin_client))
+    response = admin_client.post("/api/v1/requests/watches", json=body, headers=csrf(admin_client))
     assert response.status_code == 400
     assert importer_calls == []
 
 
 def test_watch_passthrough(admin_client: TestClient, importer_calls: list[httpx.Request]) -> None:
     h = csrf(admin_client)
-    assert admin_client.delete("/api/v1/admin/watches/3", headers=h).status_code == 204
-    busy = admin_client.post("/api/v1/admin/watches/3/check", headers=h)
+    assert admin_client.delete("/api/v1/requests/watches/3", headers=h).status_code == 204
+    busy = admin_client.post("/api/v1/requests/watches/3/check", headers=h)
     assert busy.status_code == 409
     assert "cooling down" in busy.json()["detail"]
-    admin_client.patch("/api/v1/admin/watches/3", json={"enabled": False}, headers=h)
+    admin_client.patch("/api/v1/requests/watches/3", json={"enabled": False}, headers=h)
     assert json.loads(importer_calls[-1].content) == {"enabled": False}
 
 

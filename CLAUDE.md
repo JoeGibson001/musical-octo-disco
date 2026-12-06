@@ -46,8 +46,9 @@ Tastebud is Joe's video feed, used mainly for **recipe videos**. The importer pu
 | Who | Can do |
 |---|---|
 | **Guest** (not logged in) | Watch only: the popularity feed and moods, limited to the sources the admin has made visible to guests. No swiping, liking, collections or taste screen. |
-| **User** | Everything in the player: swipe, collections, moods, taste screen. Sees only the sources visible to them. |
-| **Admin** | Everything a user can do, plus the admin menu. |
+| **User** (shown as "Standard") | Everything in the player: swipe, Favourites heart, collections, moods, taste screen. Sees only the sources visible to them. |
+| **Requester** | Everything a user can do, plus the request panel (burger > Requests): import a URL, create and manage watches, and "Fetch more" / "Watch" on a creator or tag from a video's info sheet (Joe, 6 Dec 2026). Fetch more runs an instant import of the latest `REQUEST_IMPORT_LIMIT` (default 30) videos, built from the source's creator or tag URL suffix, on sources visible to them. |
+| **Admin** | Everything a requester can do, plus the advanced admin page (`/admin`). |
 
 - Accounts are **created by an admin** in the admin menu. There is no self sign-up.
 - The first admin account is created from env (`ADMIN_USERNAME`, `ADMIN_PASSWORD`) on first start if no users exist.
@@ -100,7 +101,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 
 Core tables (names indicative):
 
-- `users`: id, username, password_hash, role (`admin` / `user`), is_active, created_at, last_login_at.
+- `users`: id, username, password_hash, role (`admin` / `requester` / `user`), is_active, created_at, last_login_at.
 - `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
 - `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
@@ -151,13 +152,14 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 
 ### Player screen (main)
 
-- One video fills the screen, autoplays (muted until the first tap, then sound is remembered), loops.
+- One video fills the screen, autoplays muted and loops. Sound only changes with the mute icon; a tap never turns it on (Joe, 6 Dec 2026).
+- **Favourites heart** at the right of the caption (logged-in users): one tap adds the video to Favourites or takes it out (filled pink when in). It fades with the caption and comes back on tap. Keyboard: `f`.
 - The only permanent overlays are a small, semi-transparent **burger icon at the top right** and a small mute icon. The title and creator line at the bottom fades out after a few seconds and comes back on tap.
 - **Scroll up / down**: next or previous video, with snap scrolling.
 - **Swipe right**: like. **Swipe left**: dislike. The video follows the finger and tilts, a LIKE or NOPE stamp fades in, and releasing past a threshold commits the verdict and moves to the next video. Releasing early snaps it back. Guests can scroll but not swipe.
 - Decide on the gesture axis in the first few pixels so swiping never fights scrolling.
-- **Tap** shows a minimal control row for a few seconds: like, dislike, add to collection, info, undo last verdict. It hides again on its own.
-- **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it.
+- **Tap** shows a minimal control row for a few seconds: dislike, add to collection, info, undo last verdict, like (thumbs up). It hides again on its own.
+- **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it; for requesters and admins it first offers Show videos, Fetch more and Watch.
 - Preload the next two videos (and the previous one) so scrolling is instant; unload ones that are far away to save memory.
 
 ### Burger menu
@@ -168,7 +170,8 @@ Slides in from the right over the video, and closes when you tap outside it. Ite
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
 - Settings: change password, sound default, autoplay
-- **Admin** (shown only to admins)
+- **Requests** (requesters and admins): the request panel
+- **Admin** (shown only to admins): opens the advanced admin page `/admin`
 - Log in / log out
 
 No bottom bar.
@@ -177,7 +180,7 @@ No bottom bar.
 
 Every admin route and API checks the role on the server; hiding the menu item isn't the protection.
 
-Two places (Joe, 5 Dec 2026): the **pop-out** (burger > Admin) keeps the quick tools (import, watches, schedule, jobs, sources, plugins), and the **advanced admin page** at `/admin` (non-admins are redirected to `/`) has tabs for Videos (search, filter, sort, edit title, re-tag, hide, delete), Tags (similar-name groups, merge, rename, hide, delete), Creators (merge on the same source, rename, hide) and Users and access (create users including admins, role, disable, reset password, and each viewer's source visibility, guests included). Like and dislike counts there are Tastebud users' verdicts, never the source site's likes. Lists sort by user likes, dislikes, videos and more.
+Two places (Joe, 6 Dec 2026): the **request panel** (burger > Requests, requesters and admins) has only the import features (import a URL, watches, recent imports), and the **advanced admin page** at `/admin` (non-admins are redirected to `/`) has tabs for Videos (search, filter, sort, edit title, re-tag, hide, delete), Tags (similar-name groups, merge, rename, hide, delete), Creators (merge on the same source, rename, hide), Users and access (create users as Standard, Requester or Admin, role, disable, reset password, and each viewer's source visibility, guests included), Sources (name, base URL, creator profile and tag URL suffixes with a preview of the links they build, enabled, proxy, add a source) and Importer (today's schedule, rate-limit resets, yt-dlp plugins). Like and dislike counts there are Tastebud users' verdicts, never the source site's likes. Lists sort by user likes, dislikes, videos and more.
 
 - **Media library**: search and filter all videos (by source, creator, tag, status, date, popularity), view metadata and metrics, edit title and tags, hide or unhide, delete (removes the DB rows, video, thumbnail and metadata JSON), re-download, refresh metrics.
 - **Tags**: list with video counts, rename, merge, hide, delete. "Watch this tag" on a source that has a tag suffix.
@@ -226,9 +229,10 @@ Files on the shared media volume:
 Used by the front end (session cookie, CSRF protection on writes) and documented by FastAPI's OpenAPI page.
 
 - Feed: `GET /feed?filter=...&cursor=...`
-- Videos: `GET /videos/{id}`, `PUT /videos/{id}/verdict`, `DELETE /videos/{id}/verdict`, `POST /videos/{id}/view`
+- Videos: `GET /videos/{id}`, `PUT /videos/{id}/verdict`, `DELETE /videos/{id}/verdict`, `POST /videos/{id}/view`, `PUT` / `DELETE /videos/{id}/favourite`
 - Collections and moods: CRUD plus items or rules
 - Scores: `GET /scores?type=creator|tag`
+- Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
 ### tastebud internal API (`/internal`)
@@ -361,7 +365,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [x] **Phase 5: Library** (v0.1.5): collections, moods with rules, filtered views, Taste screen.
 - [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
-- [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
+- [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11; request panel, requester role and Sources / Importer tabs in v0.1.16): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
 - [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends.
 

@@ -59,9 +59,13 @@ class VideoOut(BaseModel):
     thumb_url: str | None
     # The viewer's own verdict (null for guests or no verdict).
     verdict: Literal["like", "dislike"] | None = None
+    # Whether it is in the viewer's Favourites (the heart in the player).
+    favourite: bool = False
 
     @classmethod
-    def from_video(cls, video: Video, verdict: str | None = None) -> VideoOut:
+    def from_video(
+        cls, video: Video, verdict: str | None = None, favourite: bool = False
+    ) -> VideoOut:
         creator = video.creator
         return cls(
             id=video.id,
@@ -98,6 +102,7 @@ class VideoOut(BaseModel):
             video_url=f"/media/videos/{video.id}",
             thumb_url=f"/media/thumbs/{video.id}" if video.thumb_path else None,
             verdict=verdict,  # type: ignore[arg-type]
+            favourite=favourite,
         )
 
 
@@ -147,6 +152,11 @@ class VerdictOut(BaseModel):
     verdict: VerdictValue | None
     # What it was before this change, so the client can undo it.
     previous: VerdictValue | None
+
+
+class FavouriteOut(BaseModel):
+    video_id: int
+    favourite: bool
 
 
 class ViewIn(BaseModel):

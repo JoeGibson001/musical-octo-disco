@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import hmac
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models import User, UserSession
 from app.services.auth import CSRF_HEADER, SESSION_COOKIE, load_session
+from app.services.importer_client import ImporterClient, ImporterError
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -70,6 +71,15 @@ def require_admin(user: UserDep) -> User:
 AdminDep = Annotated[User, Depends(require_admin)]
 
 
+def require_requester(user: UserDep) -> User:
+    if not user.can_request:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Requesters and admins only.")
+    return user
+
+
+RequesterDep = Annotated[User, Depends(require_requester)]
+
+
 def csrf_protect(request: Request, viewer: ViewerDep) -> None:
     """Writes made with a session cookie must echo the session's CSRF token in a header."""
     if request.method not in UNSAFE_METHODS or viewer.session is None:
@@ -106,3 +116,19 @@ def client_ip(request: Request) -> str:
     # Uvicorn's --proxy-headers fills this from X-Forwarded-For when the
     # request comes from a trusted proxy (FORWARDED_ALLOW_IPS).
     return request.client.host if request.client else "unknown"
+
+
+def get_importer(request: Request) -> ImporterClient:
+    return request.app.state.importer
+
+
+ImporterDep = Annotated[ImporterClient, Depends(get_importer)]
+
+
+def importer_call(fn: Callable[[], Any]) -> Any:
+    """Run an importer API call; its errors become HTTP errors with a readable message."""
+    try:
+        return fn()
+    except ImporterError as exc:
+        code = exc.status_code if exc.status_code in (400, 404, 409, 413, 422) else 502
+        raise HTTPException(code, f"Importer: {exc.detail}") from None

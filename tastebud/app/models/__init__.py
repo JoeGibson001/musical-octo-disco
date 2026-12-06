@@ -31,7 +31,15 @@ from app.models.media import (
     VideoMetrics,
     video_tags,
 )
-from app.models.user import ROLE_ADMIN, ROLE_USER, ROLES, LoginFailure, User, UserSession
+from app.models.user import (
+    ROLE_ADMIN,
+    ROLE_REQUESTER,
+    ROLE_USER,
+    ROLES,
+    LoginFailure,
+    User,
+    UserSession,
+)
 from app.models.visibility import (
     MODE_ALL,
     MODE_ALL_EXCEPT,
@@ -57,6 +65,7 @@ __all__ = [
     "MODE_ONLY",
     "ROLES",
     "ROLE_ADMIN",
+    "ROLE_REQUESTER",
     "ROLE_USER",
     "SUBJECT_GUEST",
     "VERDICT_VALUES",

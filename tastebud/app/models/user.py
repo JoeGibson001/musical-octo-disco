@@ -10,13 +10,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base, UTCDateTime, utcnow
 
 ROLE_ADMIN = "admin"
+ROLE_REQUESTER = "requester"  # a user who can also import videos and manage watches
 ROLE_USER = "user"
-ROLES = (ROLE_ADMIN, ROLE_USER)
+ROLES = (ROLE_ADMIN, ROLE_REQUESTER, ROLE_USER)
 
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("role IN ('admin', 'user')", name="role"),)
+    __table_args__ = (CheckConstraint("role IN ('admin', 'requester', 'user')", name="role"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(32), unique=True)
@@ -29,6 +30,11 @@ class User(Base):
     @property
     def is_admin(self) -> bool:
         return self.role == ROLE_ADMIN
+
+    @property
+    def can_request(self) -> bool:
+        """Requesters and admins can import videos and manage watches."""
+        return self.role in (ROLE_ADMIN, ROLE_REQUESTER)
 
 
 class UserSession(Base):

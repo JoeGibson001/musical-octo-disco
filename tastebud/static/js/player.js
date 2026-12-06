@@ -29,8 +29,9 @@ const FLY_OUT_MS = 260;
 export class Player {
   /**
    * root: the scroll container (.feed)
-   * options.prefs: { autoplay(): bool, soundOnTap(): bool }
+   * options.prefs: { autoplay(): bool }
    * options.controls: [{ icon, label, onClick(item, player) }] for the tap row
+   * options.favourite: { visible(): bool, toggle(item): Promise<bool> } for the caption heart
    * options.onPage(data): called with each feed page (title, filter...)
    * options.emptyMessage(): Node shown when the feed has nothing
    */
@@ -45,7 +46,6 @@ export class Player {
     this.loading = null;
     this.generation = 0;
     this.muted = true;
-    this.unlocked = false; // becomes true on the first tap
     this.userPaused = false;
     this.listeners = new Set();
     this.resetProgress();
@@ -218,6 +218,7 @@ export class Player {
         el("div", { className: "caption-title" }, item.title || "Untitled"),
         el("div", { className: "caption-meta" }, [creator, item.source.name].filter(Boolean).join(" · ")),
       ),
+      this.heartButton(item),
     );
     const failed = el("div", { className: "slide-message" }, "This video can't be played.");
     const slide = el(
@@ -231,6 +232,36 @@ export class Player {
       el("div", { className: "stamp stamp-nope", "aria-hidden": "true" }, "NOPE"),
     );
     return slide;
+  }
+
+  /** The heart beside the caption: adds the video to Favourites (or takes it out). */
+  heartButton(item) {
+    const fav = this.options.favourite;
+    if (!fav || !fav.visible()) return null;
+    const button = el("button", { type: "button", className: "caption-heart" });
+    button.innerHTML = icons.heart;
+    const sync = () => {
+      button.classList.toggle("on", Boolean(item.favourite));
+      button.setAttribute("aria-pressed", item.favourite ? "true" : "false");
+      const label = item.favourite ? "Remove from Favourites" : "Add to Favourites";
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    };
+    sync();
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      if (button.disabled) return;
+      button.disabled = true;
+      this.showCaption();
+      try {
+        item.favourite = await fav.toggle(item);
+      } finally {
+        button.disabled = false;
+        sync();
+      }
+    });
+    item.syncHeart = sync;
+    return button;
   }
 
   // --- watch time ------------------------------------------------------------
@@ -550,13 +581,10 @@ export class Player {
   goTo(index) {
     this.scrollToSlide(this.slides[index]);
   }
+  // Sound only changes with the mute button: a tap never turns it on.
   onTap() {
     if (!this.current) return;
-    if (!this.unlocked) {
-      this.unlocked = true;
-      if (this.options.prefs.soundOnTap()) this.setMuted(false);
-      if (this.currentVideo?.paused && !this.userPaused) this.play();
-    } else if (this.controlsShown()) {
+    if (this.controlsShown()) {
       this.togglePlay();
     } else if (this.currentVideo?.paused) {
       this.play();

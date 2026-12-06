@@ -321,3 +321,14 @@ body.admin-page {
     flex-wrap: wrap;
   }
 }
+
+/* Sources: head row, then the URL fields and their link previews. */
+.ap-source {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.ap-source p {
+  margin: 0;
+}

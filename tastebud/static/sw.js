@@ -18,6 +18,8 @@ const SHELL = [
   "/static/js/requests.js",
   "/static/js/library.js",
   "/static/js/recipes.js",
+  "/static/js/links.js",
+  "/static/js/install.js",
   "/static/icons/icon-192.png",
   "/static/icons/favicon.svg",
   "/static/icons/favicon-32.png",

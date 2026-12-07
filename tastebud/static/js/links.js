@@ -19,7 +19,7 @@ function minutesLeft(iso) {
 /**
  * The Matches screen. openRecipes(filter): open a recipe feed ("match:3", "partner:3").
  */
-export function openLinked({ openRecipes }) {
+export function openLinked({ openRecipes, videos = true }) {
   const list = el("div", { className: "link-list" }, el("div", { className: "list-loading" }, el("span", { className: "spinner" })));
   const codeBox = el("div", { className: "link-code-box" });
   const enterInput = el("input", {
@@ -45,7 +45,9 @@ export function openLinked({ openRecipes }) {
     el(
       "p",
       { className: "muted small" },
-      "Link with someone to compare recipe likes. When you both like a recipe, it's a match. Only recipe likes are shared: dislikes, videos and collections stay private.",
+      videos
+        ? "Link with someone to compare recipe likes. When you both like a recipe, it's a match. Only recipe likes are shared: dislikes, videos and collections stay private."
+        : "Link with someone to compare recipe likes. When you both like a recipe, it's a match. Only recipe likes are shared: dislikes and collections stay private.",
     ),
     list,
     el("h3", {}, "Link an account"),

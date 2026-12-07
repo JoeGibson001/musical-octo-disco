@@ -92,6 +92,7 @@ class EntityOut(BaseModel):
     name: str
     handle: str | None
     video_count: int
+    recipe_count: int = 0
 
 
 class HiddenOut(BaseModel):

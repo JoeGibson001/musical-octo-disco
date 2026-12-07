@@ -167,7 +167,7 @@ def test_cannot_remove_last_admin(admin_client: TestClient) -> None:
     for body in ({"role": "user"}, {"is_active": False}):
         response = admin_client.patch(url, json=body, headers=headers)
         assert response.status_code == 400
-        assert "at least one active admin" in response.json()["detail"]
+        assert "at least one active super admin" in response.json()["detail"]
 
 
 def test_can_demote_admin_when_another_exists(admin_client: TestClient) -> None:

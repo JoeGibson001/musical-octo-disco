@@ -39,7 +39,7 @@ export function openMenu({ user, version, items }) {
         "div",
         {},
         el("div", { className: "menu-brand" }, "Tastebud"),
-        el("div", { className: "muted small" }, user ? `Logged in as ${user.username}` : "Watching as a guest"),
+        el("div", { className: "muted small" }, user ? `Logged in as ${user.username}` : "Browsing as a guest"),
       ),
     ),
     list,

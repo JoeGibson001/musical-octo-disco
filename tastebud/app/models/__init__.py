@@ -47,8 +47,10 @@ from app.models.recipes import (
     recipe_tags,
 )
 from app.models.user import (
+    ADMIN_ROLES,
     ROLE_ADMIN,
     ROLE_REQUESTER,
+    ROLE_SUPER_ADMIN,
     ROLE_USER,
     ROLES,
     LoginFailure,
@@ -67,6 +69,7 @@ from app.models.visibility import (
 )
 
 __all__ = [
+    "ADMIN_ROLES",
     "COLLECTION_CUSTOM",
     "COLLECTION_FAVOURITES",
     "COLLECTION_KINDS",
@@ -86,6 +89,7 @@ __all__ = [
     "ROLES",
     "ROLE_ADMIN",
     "ROLE_REQUESTER",
+    "ROLE_SUPER_ADMIN",
     "ROLE_USER",
     "SUBJECT_GUEST",
     "SUBJECT_NEW_USERS",

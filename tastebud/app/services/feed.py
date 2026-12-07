@@ -306,14 +306,17 @@ def filtered_feed(
 def viewable_video(db: Session, user: User | None, video_id: int) -> Video | None:
     """The video if this viewer may open it (page, file or thumbnail), else None.
 
-    Admins can open any video (the media library needs that). Everyone else needs
+    Super admins can open any video (the media library needs that). Everyone else needs
     a ready video from a source their visibility rule allows.
     """
     video = db.get(Video, video_id)
     if video is None:
         return None
     if user is not None and user.is_admin:
-        return video
+        # Admins open hidden ones too; limited admins only on their own sources.
+        if user.is_super_admin or visibility.rule_for(db, user).allows(video.source_id):
+            return video
+        return None
     if video.status != VIDEO_READY:
         return None
     if not visibility.rule_for(db, user).allows(video.source_id):

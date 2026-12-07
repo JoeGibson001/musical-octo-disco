@@ -134,7 +134,7 @@ def ensure_source(db: Session, platform: str, example_url: str) -> Source:
     return source
 
 
-def _bare_host(url: str) -> str:
+def bare_host(url: str) -> str:
     host = (urlsplit(url).hostname or "").lower()
     for prefix in ("www.", "m."):
         if host.startswith(prefix):
@@ -144,11 +144,11 @@ def _bare_host(url: str) -> str:
 
 def source_for_url(db: Session, url: str) -> Source | None:
     """The source whose base URL has the same host (ignoring www. and m.), if any."""
-    host = _bare_host(url)
+    host = bare_host(url)
     if not host:
         return None
     for source in list_sources(db):
-        if source.base_url and _bare_host(source.base_url) == host:
+        if source.base_url and bare_host(source.base_url) == host:
             return source
     return None
 
@@ -170,7 +170,7 @@ def link_hosts(source: Source) -> list[str]:
     """
     if source.show_links:
         return []
-    host = _bare_host(source.base_url or "")
+    host = bare_host(source.base_url or "")
     if not host:
         return []
     return [host, *_HOST_ALIASES.get(host, ())]

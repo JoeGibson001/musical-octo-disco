@@ -12,6 +12,7 @@ import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
+import { captureInstallPrompt, openInstallHelp } from "./install.js";
 import { checkNewMatches, openLinked, showMatch } from "./links.js";
 import { openMenu } from "./menu.js";
 import { Player } from "./player.js";
@@ -61,7 +62,9 @@ const guestWatched = {
   },
 };
 
-const isAdmin = () => state.user?.role === "admin";
+// Super admins see everything; admins see the admin page for their own sources only.
+const isAdmin = () => ["superadmin", "admin"].includes(state.user?.role);
+const ROLE_NAMES = { superadmin: "Super admin", admin: "Admin", requester: "Requester", user: "Standard" };
 // Requesters and admins can import videos, fetch more of a creator or tag, and manage watches.
 const canRequest = () => isAdmin() || state.user?.role === "requester";
 
@@ -229,7 +232,7 @@ $("menu-button").addEventListener("click", () => {
             label: "Matches",
             hint: "Compare recipe likes",
             current: /^(match|partner):/.test(state.filter || ""),
-            onSelect: () => openLinked({ openRecipes: openRecipesFiltered }),
+            onSelect: () => openLinked({ openRecipes: openRecipesFiltered, videos: state.videos }),
           }
         : null,
       { label: "Settings", onSelect: openSettings },
@@ -342,6 +345,10 @@ const library = {
       ? openRecipesFiltered(filter)
       : openFiltered(filter),
   openRecipes: openRecipesFiltered,
+  // Off: recipes only, so the screens leave out anything about videos.
+  get videos() {
+    return state.videos;
+  },
 };
 
 function openSave(item) {
@@ -424,7 +431,7 @@ function lookForMatches() {
     onSeeAll: (items) => {
       const partners = [...new Set(items.map((m) => m.user.id))];
       if (partners.length === 1) openRecipesFiltered(`match:${partners[0]}`);
-      else openLinked({ openRecipes: openRecipesFiltered });
+      else openLinked({ openRecipes: openRecipesFiltered, videos: state.videos });
     },
   });
 }
@@ -589,6 +596,7 @@ function openLogin() {
       overlay.close();
       toast(`Welcome, ${me.user.username}.`);
       route();
+      openInstallHelp({ afterLogin: true });
     } catch (err) {
       error.textContent = err instanceof ApiError ? err.message : "Could not reach Tastebud.";
     } finally {
@@ -621,18 +629,21 @@ function toggle(label, hint, checked, onChange) {
 }
 
 function openSettings() {
-  const body = el(
-    "div",
-    { className: "settings" },
-    el("h3", {}, "Playback"),
-    toggle("Autoplay", "Start each video as soon as it's on screen.", prefs.autoplay(), (on) => prefs.set("autoplay", on)),
+  const body = el("div", { className: "settings" });
+  // Playback settings are for videos only.
+  if (state.videos) {
+    body.append(
+      el("h3", {}, "Playback"),
+      toggle("Autoplay", "Start each video as soon as it's on screen.", prefs.autoplay(), (on) => prefs.set("autoplay", on)),
+    );
+  }
+  body.append(
+    el("h3", {}, "App"),
+    el("button", { type: "button", className: "button", onClick: () => openInstallHelp() }, "Install as an app"),
   );
   if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
-  body.append(
-    el("h3", {}, "About"),
-    el("p", { className: "muted" }, `Tastebud v${state.version}`),
-    state.user ? el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${state.user.role})`) : null,
-  );
+  body.append(el("h3", {}, "About"), el("p", { className: "muted" }, `Tastebud v${state.version}`));
+  if (state.user) body.append(el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${ROLE_NAMES[state.user.role] || state.user.role})`));
   openOverlay({ title: "Settings", body });
 }
 
@@ -671,6 +682,7 @@ function passwordForm() {
 function openRequestsSheet() {
   openRequests({
     isAdmin: isAdmin(),
+    videos: state.videos,
     onLibraryChanged: () => {
       toast("Import finished.");
       if (state.mode === "recipes") {
@@ -729,6 +741,7 @@ function setMe(me) {
 }
 
 async function boot() {
+  captureInstallPrompt();
   renderMute(true);
   $("menu-button").innerHTML = icons.burger;
   try {

@@ -1,8 +1,9 @@
 """The advanced admin page: manage videos, tags and creators (CLAUDE.md section 7).
 
 Like and dislike counts here are from Tastebud's users (verdicts), never the
-counts imported from the source site. Admins see everything, whatever the
-visibility rules say.
+counts imported from the source site. Super admins see everything, whatever the
+visibility rules say; limited admins pass their own rule as `scope` and see only
+what is on their sources.
 
 Anything that changes which videos a tag or creator covers (re-tag, merge,
 delete) rebuilds the affected users' scores from their verdicts.
@@ -17,7 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Select, delete, func, insert, select, update
+from sqlalchemy import Select, delete, func, insert, select, true, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -42,6 +43,7 @@ from app.models import (
 from app.models.media import video_tags
 from app.services import scoring
 from app.services.media import get_or_create_tags, normalise_tag, normalise_tags
+from app.services.visibility import Rule
 
 MAX_PAGE = 100
 MAX_TAGS_PER_VIDEO = 50
@@ -71,9 +73,15 @@ def _video_verdicts(value: str) -> Any:
     )
 
 
-def _tag_counts() -> tuple[Any, Any, Any]:
+def _in_scope(scope: Rule | None, column: Any) -> Any:
+    return true() if scope is None else scope.clause(column)
+
+
+def _tag_counts(scope: Rule | None = None) -> tuple[Any, Any, Any]:
     videos = (
         select(video_tags.c.tag_id.label("tag_id"), func.count().label("n"))
+        .join(Video, Video.id == video_tags.c.video_id)
+        .where(_in_scope(scope, Video.source_id))
         .group_by(video_tags.c.tag_id)
         .subquery()
     )
@@ -82,7 +90,8 @@ def _tag_counts() -> tuple[Any, Any, Any]:
         return (
             select(video_tags.c.tag_id.label("tag_id"), func.count().label("n"))
             .join(Verdict, Verdict.video_id == video_tags.c.video_id)
-            .where(Verdict.value == value)
+            .join(Video, Video.id == video_tags.c.video_id)
+            .where(Verdict.value == value, _in_scope(scope, Video.source_id))
             .group_by(video_tags.c.tag_id)
             .subquery()
         )
@@ -142,6 +151,7 @@ def list_videos(
     descending: bool = True,
     offset: int = 0,
     limit: int = 50,
+    scope: Rule | None = None,
 ) -> tuple[int, list[VideoRow]]:
     if sort not in VIDEO_SORTS:
         raise CatalogueError(f"Unknown sort {sort!r}.")
@@ -153,6 +163,8 @@ def list_videos(
         .outerjoin(likes, likes.c.video_id == Video.id)
         .outerjoin(dislikes, dislikes.c.video_id == Video.id)
     )
+    if scope is not None:
+        query = query.where(scope.clause(Video.source_id))
     if q.strip():
         pattern = f"%{q.strip()}%"
         query = query.where(Video.title.ilike(pattern) | Video.external_id.ilike(pattern))
@@ -271,10 +283,11 @@ def list_tags(
     hidden: bool | None = None,
     offset: int = 0,
     limit: int = 100,
+    scope: Rule | None = None,
 ) -> tuple[int, list[TagRow]]:
     if sort not in TAG_SORTS:
         raise CatalogueError(f"Unknown sort {sort!r}.")
-    videos, likes, dislikes = _tag_counts()
+    videos, likes, dislikes = _tag_counts(scope)
     counts = (
         func.coalesce(videos.c.n, 0),
         func.coalesce(likes.c.n, 0),
@@ -286,6 +299,8 @@ def list_tags(
         .outerjoin(likes, likes.c.tag_id == Tag.id)
         .outerjoin(dislikes, dislikes.c.tag_id == Tag.id)
     )
+    if scope is not None:
+        query = query.where(tag_in_scope_clause(scope))
     if q.strip():
         query = query.where(Tag.name.ilike(f"%{q.strip().lower()}%"))
     if hidden is not None:
@@ -300,13 +315,43 @@ def list_tags(
     return total, [TagRow(t, int(v), int(lk), int(dl)) for t, v, lk, dl in rows]
 
 
-def tag_row(db: Session, tag: Tag) -> TagRow:
-    videos = db.scalar(select(func.count()).where(video_tags.c.tag_id == tag.id)) or 0
+def tag_in_scope_clause(scope: Rule) -> ColumnElement[bool]:
+    """The tag is on a video or recipe from a source in this scope."""
+    on_videos = (
+        select(video_tags.c.tag_id)
+        .join(Video, Video.id == video_tags.c.video_id)
+        .where(scope.clause(Video.source_id))
+    )
+    on_recipes = (
+        select(recipe_tags.c.tag_id)
+        .join(Recipe, Recipe.id == recipe_tags.c.recipe_id)
+        .where(scope.clause(Recipe.source_id))
+    )
+    return Tag.id.in_(on_videos) | Tag.id.in_(on_recipes)
+
+
+def tag_in_scope(db: Session, scope: Rule | None, tag_id: int) -> bool:
+    if scope is None:
+        return True
+    return db.scalar(select(Tag.id).where(Tag.id == tag_id, tag_in_scope_clause(scope))) is not None
+
+
+def tag_row(db: Session, tag: Tag, scope: Rule | None = None) -> TagRow:
+    videos = (
+        db.scalar(
+            select(func.count())
+            .select_from(video_tags)
+            .join(Video, Video.id == video_tags.c.video_id)
+            .where(video_tags.c.tag_id == tag.id, _in_scope(scope, Video.source_id))
+        )
+        or 0
+    )
     counts = dict(
         db.execute(
             select(Verdict.value, func.count())
             .join(video_tags, video_tags.c.video_id == Verdict.video_id)
-            .where(video_tags.c.tag_id == tag.id)
+            .join(Video, Video.id == video_tags.c.video_id)
+            .where(video_tags.c.tag_id == tag.id, _in_scope(scope, Video.source_id))
             .group_by(Verdict.value)
         ).all()
     )
@@ -330,11 +375,11 @@ def similar_key(name: str) -> str:
     return key
 
 
-def similar_tags(db: Session) -> list[list[TagRow]]:
+def similar_tags(db: Session, scope: Rule | None = None) -> list[list[TagRow]]:
     """Groups of two or more tags with similar names, biggest first, each group's most
     used tag first (the suggested one to keep)."""
     groups: dict[str, list[TagRow]] = defaultdict(list)
-    for row in _all_tag_rows(db):
+    for row in _all_tag_rows(db, scope):
         key = similar_key(row.tag.name)
         if key:
             groups[key].append(row)
@@ -346,11 +391,13 @@ def similar_tags(db: Session) -> list[list[TagRow]]:
     return sorted(found, key=lambda g: (-sum(r.videos for r in g), g[0].tag.name))
 
 
-def _all_tag_rows(db: Session) -> list[TagRow]:
+def _all_tag_rows(db: Session, scope: Rule | None = None) -> list[TagRow]:
     rows: list[TagRow] = []
     offset = 0
     while True:
-        _, page = list_tags(db, sort="name", descending=False, offset=offset, limit=MAX_PAGE)
+        _, page = list_tags(
+            db, sort="name", descending=False, offset=offset, limit=MAX_PAGE, scope=scope
+        )
         rows.extend(page)
         if len(page) < MAX_PAGE:
             return rows
@@ -478,6 +525,7 @@ def list_creators(
     hidden: bool | None = None,
     offset: int = 0,
     limit: int = 100,
+    scope: Rule | None = None,
 ) -> tuple[int, list[CreatorRow]]:
     if sort not in CREATOR_SORTS:
         raise CatalogueError(f"Unknown sort {sort!r}.")
@@ -494,6 +542,8 @@ def list_creators(
         .outerjoin(likes, likes.c.creator_id == Creator.id)
         .outerjoin(dislikes, dislikes.c.creator_id == Creator.id)
     )
+    if scope is not None:
+        query = query.where(scope.clause(Creator.source_id))
     if q.strip():
         pattern = f"%{q.strip()}%"
         query = query.where(Creator.name.ilike(pattern) | Creator.handle.ilike(pattern))

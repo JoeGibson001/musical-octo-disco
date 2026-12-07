@@ -257,12 +257,15 @@ def visible_recipes(rule: visibility.Rule) -> Select[tuple[Recipe]]:
 
 
 def viewable_recipe(db: Session, user: User | None, recipe_id: int) -> Recipe | None:
-    """The recipe if this viewer may open it (card, thumbnail), else None. Admins: any."""
+    """The recipe if this viewer may open it (card, thumbnail), else None. Super admins: any."""
     recipe = db.get(Recipe, recipe_id)
     if recipe is None:
         return None
     if user is not None and user.is_admin:
-        return recipe
+        # Admins open hidden ones too; limited admins only on their own sources.
+        if user.is_super_admin or visibility.rule_for(db, user).allows(recipe.source_id):
+            return recipe
+        return None
     if recipe.status != RECIPE_READY:
         return None
     if not visibility.rule_for(db, user).allows(recipe.source_id):
@@ -640,6 +643,7 @@ def list_recipes(
     descending: bool = True,
     offset: int = 0,
     limit: int = 50,
+    scope: visibility.Rule | None = None,
 ) -> tuple[list[RecipeRow], int]:
     likes = (
         select(func.count())
@@ -661,6 +665,8 @@ def list_recipes(
         conditions.append(Recipe.status == status)
     if source_id is not None:
         conditions.append(Recipe.source_id == source_id)
+    if scope is not None:
+        conditions.append(scope.clause(Recipe.source_id))
     if conditions:
         query = query.where(*conditions)
         count = count.where(*conditions)

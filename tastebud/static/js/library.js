@@ -9,6 +9,9 @@ import { openOverlay, toast } from "./sheets.js";
 
 const errorText = (err, fallback) => (err instanceof ApiError ? err.message : fallback);
 
+// False when videos are off for this viewer (recipes only): no text about videos.
+let videosOn = true;
+
 function plural(n, one, many = `${one}s`) {
   return `${formatCount(n)} ${n === 1 ? one : many}`;
 }
@@ -92,7 +95,13 @@ function feedSettings({ kind, sort, newOnly, showNewOnly = true, onChange }) {
             "span",
             {},
             el("span", { className: "toggle-label" }, "Only new"),
-            el("span", { className: "muted small" }, "Hide videos you've watched and recipes you've liked or disliked"),
+            el(
+              "span",
+              { className: "muted small" },
+              videosOn
+                ? "Hide videos you've watched and recipes you've liked or disliked"
+                : "Hide recipes you've liked or disliked",
+            ),
           ),
           check,
         )
@@ -109,13 +118,14 @@ function viewSummary(kind, sort, newOnly) {
     .join(" · ");
 }
 
-export function openCollections({ openFeed, openRecipes }) {
+export function openCollections({ openFeed, openRecipes, videos = true }) {
+  videosOn = videos !== false;
   const grid = el("div", { className: "tiles" }, loading());
   const history = el(
     "div",
     { className: "row-links" },
-    el("button", { type: "button", className: "button small", onClick: () => go("history") }, "History"),
-    el("button", { type: "button", className: "button small", onClick: () => go("disliked") }, "Disliked"),
+    videosOn ? el("button", { type: "button", className: "button small", onClick: () => go("history") }, "History") : null,
+    videosOn ? el("button", { type: "button", className: "button small", onClick: () => go("disliked") }, "Disliked") : null,
     el("button", { type: "button", className: "button small", onClick: () => goRecipes("history") }, "Recipes judged"),
     el("button", { type: "button", className: "button small", onClick: () => goRecipes("disliked") }, "Disliked recipes"),
   );
@@ -153,10 +163,12 @@ export function openCollections({ openFeed, openRecipes }) {
   function tile(c) {
     // Collections hold videos and recipes: the tile opens the videos (or the recipes
     // if there are only recipes), and a second button opens the recipes.
-    const recipesOnly = !c.count && c.recipe_count;
+    const videoCount = videosOn ? c.count : 0;
+    const recipesOnly = !videosOn || (!videoCount && c.recipe_count);
     const filter = `collection:${c.id}`;
     const counts = [
-      c.count || !c.recipe_count ? plural(c.count, "video") : null,
+      videosOn && (videoCount || !c.recipe_count) ? plural(videoCount, "video") : null,
+      !videosOn && !c.recipe_count ? plural(0, "recipe") : null,
       c.recipe_count ? plural(c.recipe_count, "recipe") : null,
     ].filter(Boolean);
     const view = viewSummary("collection", c.feed_sort, c.new_only);
@@ -169,7 +181,7 @@ export function openCollections({ openFeed, openRecipes }) {
       view ? el("span", { className: "muted small tile-view" }, view) : null,
     );
     const node = el("div", { className: "tile" }, open);
-    if (c.count && c.recipe_count) {
+    if (videoCount && c.recipe_count) {
       node.append(
         el(
           "button",
@@ -338,19 +350,24 @@ function ruleLabel(rule) {
   return rule.entity_type === "tag" ? `#${rule.name}` : rule.name;
 }
 
-export function openMoods({ openFeed }) {
+export function openMoods({ openFeed, videos = true }) {
+  videosOn = videos !== false;
   const list = el("div", { className: "mood-list" }, loading());
   const body = el(
     "div",
     { className: "library" },
-    el("p", { className: "muted small" }, "A mood gathers videos by creator and tag."),
+    el(
+      "p",
+      { className: "muted small" },
+      videosOn ? "A mood gathers videos and recipes by creator and tag." : "A mood gathers recipes by creator and tag.",
+    ),
     list,
     el("button", { type: "button", className: "button primary", onClick: () => openMoodEditor(null, reopen) }, "New mood"),
   );
   const overlay = openOverlay({ title: "Moods", body });
 
   function reopen() {
-    openMoods({ openFeed });
+    openMoods({ openFeed, videos: videosOn });
   }
 
   (async () => {
@@ -465,7 +482,7 @@ function openMoodEditor(mood, done) {
               },
             },
             `${e.entity_type === "tag" ? "#" : "@"}${e.entity_type === "tag" ? e.name : e.handle || e.name}`,
-            el("span", { className: "chip-count" }, formatCount(e.video_count)),
+            el("span", { className: "chip-count" }, formatCount((videosOn ? e.video_count : 0) + (e.recipe_count || 0))),
           ),
         ),
       );
@@ -544,7 +561,8 @@ function openMoodEditor(mood, done) {
 
 // --- taste ------------------------------------------------------------------------------
 
-export function openTaste({ openFeed }) {
+export function openTaste({ openFeed, videos = true }) {
+  videosOn = videos !== false;
   const creators = el("div", { className: "taste-list" }, loading());
   const tags = el("div", { className: "taste-list" }, loading());
   const hidden = el("div", { className: "taste-list" });
@@ -607,8 +625,8 @@ export function openTaste({ openFeed }) {
         api("GET", "/scores?type=tag&limit=50"),
         api("GET", "/hidden"),
       ]);
-      creators.replaceChildren(...(c.length ? c.map((s) => row("creator", s)) : [el("p", { className: "muted" }, "Like or dislike some videos to see your creators.")]));
-      tags.replaceChildren(...(t.length ? t.map((s) => row("tag", s)) : [el("p", { className: "muted" }, "Like some videos to see your tags.")]));
+      creators.replaceChildren(...(c.length ? c.map((s) => row("creator", s)) : [el("p", { className: "muted" }, videosOn ? "Like or dislike some videos or recipes to see your creators." : "Like or dislike some recipes to see your creators.")]));
+      tags.replaceChildren(...(t.length ? t.map((s) => row("tag", s)) : [el("p", { className: "muted" }, videosOn ? "Like some videos or recipes to see your tags." : "Like some recipes to see your tags.")]));
       hiddenHead.hidden = !h.length;
       hidden.replaceChildren(
         ...h.map((x) =>

@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import ROLE_ADMIN, ROLES, User, UserSession
+from app.models import ROLE_SUPER_ADMIN, ROLES, User, UserSession
 from app.services import collections, visibility
 
 log = logging.getLogger(__name__)
@@ -89,8 +89,8 @@ def count_users(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(User)) or 0
 
 
-def count_active_admins(db: Session) -> int:
-    query = select(func.count()).where(User.role == ROLE_ADMIN, User.is_active.is_(True))
+def count_active_super_admins(db: Session) -> int:
+    query = select(func.count()).where(User.role == ROLE_SUPER_ADMIN, User.is_active.is_(True))
     return db.scalar(query) or 0
 
 
@@ -129,19 +129,19 @@ def update_user(
     is_active: bool | None = None,
     password: str | None = None,
 ) -> User:
-    """Admin edits: role, enabled, password reset. Keeps at least one active admin."""
+    """Admin edits: role, enabled, password reset. Keeps at least one active super admin."""
     if role is not None:
         validate_role(role)
     if password is not None:
         validate_password(password, settings)
 
-    loses_admin = (
-        user.is_admin
+    loses_super = (
+        user.is_super_admin
         and user.is_active
-        and ((role is not None and role != ROLE_ADMIN) or is_active is False)
+        and ((role is not None and role != ROLE_SUPER_ADMIN) or is_active is False)
     )
-    if loses_admin and count_active_admins(db) <= 1:
-        raise UserError("There must always be at least one active admin.")
+    if loses_super and count_active_super_admins(db) <= 1:
+        raise UserError("There must always be at least one active super admin.")
 
     if role is not None:
         user.role = role
@@ -205,7 +205,7 @@ def ensure_initial_admin(db: Session, settings: Settings) -> User | None:
             db,
             username=settings.admin_username,
             password=password,
-            role=ROLE_ADMIN,
+            role=ROLE_SUPER_ADMIN,
             settings=settings,
         )
     except UserError as exc:

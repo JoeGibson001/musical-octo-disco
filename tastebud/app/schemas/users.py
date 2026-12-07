@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Role = Literal["admin", "requester", "user"]
+Role = Literal["superadmin", "admin", "requester", "user"]
 
 
 class UserOut(BaseModel):
@@ -19,6 +19,9 @@ class UserOut(BaseModel):
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None
+    # False: a limited admin can't change this account (super admins, themselves, or
+    # accounts that see sources they don't).
+    can_manage: bool = True
 
 
 class MeOut(BaseModel):

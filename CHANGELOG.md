@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.25 - 7 Dec 2026
+
+- Two tiers of admin. Existing admins are now super admins and see everything. The new Admin role sees the admin page only for the sources they can see themselves: other sources' videos, recipes, tags, creators, watches and schedule are left out, and with videos off for them there are no Videos, Tags or Creators tabs. Admins manage only accounts that see nothing beyond their own reach, can't make super admins or add sources, and don't see the importer status or yt-dlp plugins. The request panel (watches, recent imports, imports) is limited to visible sources for requesters and admins too.
+- With videos off, nothing mentions videos: Settings has no Autoplay, and the Moods, Collections, Taste, Matches and Requests text talks about recipes. Mood rules can now be built from recipe tags and authors too.
+- After logging in, a popup shows how to install Tastebud as an app on Android and on iPhone or iPad (also in Settings > Install as an app).
+
 ## 0.1.24 - 7 Dec 2026
 
 - Videos are optional: Admin > Users and access has a Videos switch for guests, for each user, and in a new "New users" entry that accounts you create from now on start with (along with its sources). With videos off a viewer gets recipes only: no video feed or Videos menu item, the app opens on Recipes, and video files, collections and moods leave videos out.

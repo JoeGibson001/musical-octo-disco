@@ -303,19 +303,26 @@ def unhide(
 
 @router.get("/creators", response_model=list[EntityOut], tags=["taste"])
 def search_creators(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
-    """Creators with videos you can see, most videos first (for building moods)."""
+    """Creators with videos or recipes you can see, most first (for building moods)."""
     return _search(db, user, "creator", q, limit)
 
 
 @router.get("/tags", response_model=list[EntityOut], tags=["taste"])
 def search_tags(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
-    """Tags on videos you can see, most videos first (for building moods)."""
+    """Tags on videos or recipes you can see, most first (for building moods)."""
     return _search(db, user, "tag", q, limit)
 
 
 def _search(db: DbDep, user: User, kind: str, q: str, limit: int) -> list[EntityOut]:
     rule = visibility.rule_for(db, user)
     return [
-        EntityOut(entity_type=kind, id=id_, name=name, handle=handle, video_count=n)  # type: ignore[arg-type]
-        for id_, name, handle, n in taste.search(db, rule, kind, q[:100], limit)
+        EntityOut(
+            entity_type=kind,  # type: ignore[arg-type]
+            id=id_,
+            name=name,
+            handle=handle,
+            video_count=videos,
+            recipe_count=recipes,
+        )
+        for id_, name, handle, videos, recipes in taste.search(db, rule, kind, q[:100], limit)
     ]

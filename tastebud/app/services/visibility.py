@@ -103,7 +103,7 @@ def stored_rule(db: Session, subject: str) -> Rule:
     return _rule_from_row(row) if row is not None else _default(subject)
 
 
-def _with_video_sources(db: Session, rule: Rule) -> Rule:
+def with_video_sources(db: Session, rule: Rule) -> Rule:
     if rule.videos:
         return rule
     ids = frozenset(db.scalars(select(Source.id).where(Source.kind == SOURCE_KIND_VIDEO)))
@@ -112,7 +112,7 @@ def _with_video_sources(db: Session, rule: Rule) -> Rule:
 
 def rule_for(db: Session, user: User | None) -> Rule:
     """The rule a viewer's feeds and files follow."""
-    return _with_video_sources(db, stored_rule(db, subject_for(user)))
+    return with_video_sources(db, stored_rule(db, subject_for(user)))
 
 
 def videos_allowed(db: Session, user: User | None) -> bool:

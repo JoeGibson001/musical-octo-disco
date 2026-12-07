@@ -2045,3 +2045,51 @@ body.recipe-mode #mute {
     animation: none !important;
   }
 }
+
+/* --- install as an app ------------------------------------------------------------ */
+
+.install-help {
+  display: grid;
+  gap: 14px;
+}
+
+.install-steps {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.install-steps.current {
+  border-color: var(--accent);
+}
+
+.install-steps h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.install-this {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.install-steps ol {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.install-icon {
+  display: inline-flex;
+  vertical-align: -3px;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: var(--surface);
+}

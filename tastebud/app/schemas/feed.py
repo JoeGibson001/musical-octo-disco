@@ -150,16 +150,26 @@ class VisibilityOut(BaseModel):
     mode: VisibilityMode
     source_ids: list[int]
     videos: bool
+    # False: a limited admin can't change it (it reaches past their own sources).
+    can_edit: bool = True
 
     @classmethod
-    def build(cls, subject: str, user_id: int | None, username: str | None, rule: Rule):
+    def build(
+        cls,
+        subject: str,
+        user_id: int | None,
+        username: str | None,
+        rule: Rule,
+        can_edit: bool = True,
+    ):
         return cls(
             subject=subject,
             user_id=user_id,
             username=username,
             mode=rule.mode,  # type: ignore[arg-type]
-            source_ids=sorted(rule.source_ids),
+            source_ids=sorted(rule.source_ids) if can_edit else [],
             videos=rule.videos,
+            can_edit=can_edit,
         )
 
 

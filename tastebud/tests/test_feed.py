@@ -247,6 +247,7 @@ def test_visibility_list_and_validation(
         "mode": "only",
         "source_ids": [],
         "videos": True,
+        "can_edit": True,
     }
     assert rows[1]["subject"] == "new_users" and rows[1]["mode"] == "all"
     assert {r["username"]: r["mode"] for r in rows[2:]} == {"admin": "all", "alice": "all"}

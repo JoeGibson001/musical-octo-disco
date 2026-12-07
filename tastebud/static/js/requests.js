@@ -38,7 +38,8 @@ function confirmButton(label, confirmLabel, action) {
   return button;
 }
 
-export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
+// videos: false when videos are off for this account (recipes only): no video wording.
+export function openRequests({ isAdmin = false, videos = true, onLibraryChanged } = {}) {
   const body = el("div", { className: "admin" });
   const overlay = openOverlay({ title: "Requests", body });
   let pollTimer = null;
@@ -55,7 +56,7 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
   const url = el("input", {
     type: "url",
     name: "url",
-    placeholder: "https://www.youtube.com/@andy_cooks/shorts",
+    placeholder: videos ? "https://www.youtube.com/@andy_cooks/shorts" : "https://www.recipetineats.com/sitemap_index.xml",
     required: true,
     autocomplete: "off",
     inputMode: "url",
@@ -65,8 +66,13 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
   const importForm = el(
     "form",
     { className: "form" },
-    el("label", {}, "Video, channel or playlist URL, or a page or sitemap on a recipe site", url),
-    el("label", {}, "Most recent videos (or new recipes) to fetch", limit),
+    el(
+      "label",
+      {},
+      videos ? "Video, channel or playlist URL, or a page or sitemap on a recipe site" : "A recipe page, listing page or sitemap on a recipe site",
+      url,
+    ),
+    el("label", {}, videos ? "Most recent videos (or new recipes) to fetch" : "New recipes to fetch", limit),
     el("button", { type: "submit", className: "button primary" }, "Import"),
     importError,
   );
@@ -331,7 +337,9 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
         el(
           "p",
           { className: "muted small" },
-          "A new URL is checked like a new watch: the first check takes the latest videos, not just new ones.",
+          videos
+            ? "A new URL is checked like a new watch: the first check takes the latest videos, not just new ones."
+            : "A new URL is checked like a new watch: the first check takes the latest recipes, not just new ones.",
         ),
         error,
         el(
@@ -367,8 +375,9 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
     return row;
   }
 
-  body.append(
-    el("h3", {}, "Import videos"),
+  // (append would show a null as the text "null")
+  const parts = [
+    el("h3", {}, videos ? "Import videos" : "Import recipes"),
     importForm,
     el(
       "div",
@@ -390,15 +399,18 @@ export function openRequests({ isAdmin = false, onLibraryChanged } = {}) {
       el("button", { type: "button", className: "button small", onClick: () => refreshJobs() }, "Refresh"),
     ),
     jobs,
-    el(
-      "p",
-      { className: "muted small" },
-      "Tip: tap a creator or tag in a video's info to fetch more of it or watch it.",
-    ),
-    isAdmin
-      ? el("a", { className: "button admin-advanced", href: "/admin" }, "Admin: sources, importer, videos, users")
+    videos
+      ? el("p", { className: "muted small" }, "Tip: tap a creator or tag in a video's info to fetch more of it or watch it.")
       : null,
-  );
+    isAdmin
+      ? el(
+          "a",
+          { className: "button admin-advanced", href: "/admin" },
+          videos ? "Admin: sources, importer, videos, users" : "Admin: sources, importer, recipes, users",
+        )
+      : null,
+  ];
+  body.append(...parts.filter(Boolean));
 
   refreshJobs();
   loadSources();

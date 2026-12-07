@@ -71,6 +71,15 @@ def require_admin(user: UserDep) -> User:
 AdminDep = Annotated[User, Depends(require_admin)]
 
 
+def require_super_admin(user: UserDep) -> User:
+    if not user.is_super_admin:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Super admins only.")
+    return user
+
+
+SuperAdminDep = Annotated[User, Depends(require_super_admin)]
+
+
 def require_requester(user: UserDep) -> User:
     if not user.can_request:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Requesters and admins only.")

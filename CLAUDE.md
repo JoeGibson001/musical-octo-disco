@@ -48,7 +48,8 @@ Tastebud is Joe's video feed, used mainly for **recipe videos**. The importer pu
 | **Guest** (not logged in) | Watch only: the popularity feed and moods, limited to the sources the admin has made visible to guests. No swiping, liking, collections or taste screen. |
 | **User** (shown as "Standard") | Everything in the player: swipe, Favourites heart, collections, moods, taste screen. Sees only the sources visible to them. |
 | **Requester** | Everything a user can do, plus the request panel (burger > Requests): import a URL, create and manage watches, and "Fetch more" / "Watch" on a creator or tag from a video's info sheet (Joe, 6 Dec 2026). Fetch more runs an instant import of the latest `REQUEST_IMPORT_LIMIT` (default 30) videos, built from the source's creator or tag URL suffix, on sources visible to them. |
-| **Admin** | Everything a requester can do, plus the advanced admin page (`/admin`). |
+| **Admin** | Everything a requester can do, plus the advanced admin page (`/admin`), limited to the sources they can see themselves (Joe, 7 Dec 2026): other sources' videos, recipes, tags, creators, watches, jobs and schedule are left out, and with videos off for them there are no Videos, Tags or Creators tabs. They manage only accounts (and the guest and new-user settings) that see nothing beyond their own reach, can't make super admins, can't add sources, and don't see the importer status or yt-dlp plugins. |
+| **Super admin** | Everything, whatever their own visibility. Existing admins became super admins in v0.1.25; the first admin from env is one. There must always be at least one active super admin. |
 
 - Accounts are **created by an admin** in the admin menu. There is no self sign-up.
 - The first admin account is created from env (`ADMIN_USERNAME`, `ADMIN_PASSWORD`) on first start if no users exist.
@@ -101,7 +102,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 
 Core tables (names indicative):
 
-- `users`: id, username, password_hash, role (`admin` / `requester` / `user`), is_active, created_at, last_login_at.
+- `users`: id, username, password_hash, role (`superadmin` / `admin` / `requester` / `user`), is_active, created_at, last_login_at.
 - `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, **show_links** (Joe, 6 Dec 2026: when off, nothing in the app links back to that site: no "Open on" button, the API leaves out its video and creator URLs, and links to its host in descriptions show as plain text), created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
 - `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
@@ -172,7 +173,8 @@ Slides in from the right over the video, and closes when you tap outside it. Ite
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
 - Matches: linked accounts and the recipes you both like (section 18)
-- Settings: change password, sound default, autoplay
+- Settings: change password, autoplay (only with videos on), "Install as an app"
+- After logging in, a popup shows how to install Tastebud as an app on Android (Chrome menu > Install app) and iPhone or iPad (Safari Share > Add to Home Screen), this device first, with an Install button where the browser offers one. Not shown in the installed app or after "Don't show this again" (Joe, 7 Dec 2026; `static/js/install.js`).
 - **Requests** (requesters and admins): the request panel
 - **Admin** (shown only to admins): opens the advanced admin page `/admin`
 - Log in / log out
@@ -205,10 +207,10 @@ An admin sets which sources each viewer can see, for **guests**, **themselves** 
 | `only` | Only the listed sources. New sources are **not** visible until added. |
 
 - Default for new users: `all`. Default for guests: `only` with an empty list (guests see nothing until an admin allows it).
-- **Videos switch** (Joe, 7 Dec 2026): each viewer (guests, each user) also has a Videos on/off switch. Off means recipes only: every video source is hidden from them whatever the mode says (feed, files, collections, moods), the burger menu has no Videos item, and the app opens on Recipes (video routes go to the matching recipe route). `/auth/me` returns `videos`.
+- **Videos switch** (Joe, 7 Dec 2026): each viewer (guests, each user) also has a Videos on/off switch. Off means recipes only: every video source is hidden from them whatever the mode says (feed, files, collections, moods), the burger menu has no Videos item, and the app opens on Recipes (video routes go to the matching recipe route). `/auth/me` returns `videos`. Nothing the viewer sees mentions videos then: no Playback settings, and the Moods, Collections, Taste, Matches and Requests text talks about recipes only (Joe, 7 Dec 2026).
 - **New users default**: Admin > Users and access has a "New users" entry (subject `new_users`) with the same mode, sources and Videos switch. An account an admin creates starts with a copy of it; existing users keep theirs. Without one, new users get `all` with videos.
 - Visibility applies everywhere a viewer sees videos: the feed, moods, collections, search, video URLs and thumbnails. A video from a source the viewer can't see returns 404.
-- Admin screens always show everything. Admins can also open any video directly (video page, file, thumbnail), because the media library needs that; their own feed still follows their own rule.
+- Admin screens show everything to super admins, and only the admin's own sources to (limited) admins (`services/scope.py`). Requesters' request panel (watches, jobs, imports) is limited the same way, and a URL must be on a site they can see. Admins can also open any video directly on the sources they manage (video page, file, thumbnail), because the media library needs that; their own feed still follows their own rule.
 
 ## 9. Video storage and playback
 
@@ -373,7 +375,7 @@ Work through these in order. Finish, test and commit each phase before starting 
 - [ ] **Phase 4: Verdicts and feed** (code complete in v0.1.4; waiting on Joe's real-phone test before ticking): swipes and controls, undo, Liked collection, scoring rules, unwatched popularity-ranked feed with the preference lean.
 - [x] **Phase 5: Library** (v0.1.5): collections, moods with rules, filtered views, Taste screen.
 - [x] **Phase 6: Watches** (v0.1.6): creator, tag and URL watches, daily shuffled and evenly spaced schedule, rate-limit cooldowns, metric refreshes.
-- [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11; request panel, requester role and Sources / Importer tabs in v0.1.16): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
+- [ ] **Phase 7: Admin** (in progress; advanced admin page in v0.1.11; request panel, requester role and Sources / Importer tabs in v0.1.16; super admin and limited admin tiers in v0.1.25): media library, tags, creators, sources, watches, users, visibility, importer screen, yt-dlp plugins.
 - [ ] **Phase 8: Operate**: SWAG sample conf, internet-facing hardening, backups, missing-file check, rebuild from metadata, README with Unraid deployment and yt-dlp update steps.
 - [ ] **Phase 9: Recipes** (code complete in v0.1.19; waiting on Joe's test before ticking) (Joe, 6 Dec 2026; see section 17): recipe sources and scraper, recipe data and tags, card feed, verdicts and scoring, collections, recipe watches, admin.
 - [ ] **Later**: Android share target (share a link to Tastebud), offline downloads, popularity trends, passkey login (Joe, 6 Dec 2026: WebAuthn via the `webauthn` library, needs his OK to add it; passwords stay as a fallback; works only on the HTTPS domain through SWAG, not the bare IP).

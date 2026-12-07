@@ -2,12 +2,14 @@
 // one can see, sources (URL suffixes, proxy) and the importer (schedule, rate limits,
 // plugins). Imports and watches are in the app's request panel (menu > Requests).
 // Like and dislike counts here are from Tastebud's users, not the source sites.
+// Super admins see everything. Admins see only the sources they can see themselves, and
+// no video tools (videos, tags, creators) if videos are off for their account.
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDateTime, formatDuration } from "./format.js";
 import { toast } from "./sheets.js";
 
-const TABS = [
+const ALL_TABS = [
   ["videos", "Videos"],
   ["tags", "Tags"],
   ["creators", "Creators"],
@@ -16,14 +18,18 @@ const TABS = [
   ["sources", "Sources"],
   ["importer", "Importer"],
 ];
+const VIDEO_TABS = new Set(["videos", "tags", "creators"]);
+let TABS = ALL_TABS;
 
-const ROLE_OPTIONS = [
+const ALL_ROLE_OPTIONS = [
   ["user", "Standard"],
   ["requester", "Requester"],
   ["admin", "Admin"],
+  ["superadmin", "Super admin"],
 ];
+let ROLE_OPTIONS = ALL_ROLE_OPTIONS;
 const ROLE_NOTE =
-  "Standard: watch, swipe and collections. Requester: also imports videos, fetches more of a creator or tag, and manages watches. Admin: everything, including this page.";
+  "Standard: browse, swipe and collections. Requester: also imports, fetches more of a creator or tag, and manages watches. Admin: also this page, for the sources they can see. Super admin: everything.";
 
 const MODE_LABELS = {
   all: "All sources, including new ones",
@@ -36,6 +42,8 @@ const panel = document.getElementById("panel");
 const tabBar = document.querySelector(".ap-tabs");
 let sources = [];
 let me = null;
+let isSuper = false; // super admin: everything
+let myVideos = true; // false: videos are off for me (no video tools)
 
 // Filters carried from one tab to another ("videos with this tag").
 const videoState = {
@@ -167,7 +175,7 @@ function sourceOptions(first) {
 
 function currentTab() {
   const name = location.hash.replace(/^#/, "");
-  return TABS.some(([key]) => key === name) ? name : "videos";
+  return TABS.some(([key]) => key === name) ? name : TABS[0][0];
 }
 
 function renderTabs() {
@@ -1007,7 +1015,8 @@ function sourceFields(s) {
     el("option", { value: "recipe" }, "Recipes (a recipe website)"),
   );
   kind.value = s.kind || "video";
-  const kindLabel = el("label", {}, "Imports", kind);
+  // Admins without videos only see recipe sources, so the choice is not theirs to make.
+  const kindLabel = el("label", { hidden: !myVideos }, "Imports", kind);
   const creatorPreview = el("p", { className: "muted small" });
   const tagPreview = el("p", { className: "muted small" });
   const sync = () => {
@@ -1041,7 +1050,7 @@ async function renderSources() {
   try {
     [list, status] = await Promise.all([
       api("GET", "/admin/sources"),
-      api("GET", "/admin/importer/status").catch(() => null),
+      isSuper ? api("GET", "/admin/importer/status").catch(() => null) : null,
     ]);
   } catch (err) {
     panel.replaceChildren(el("p", { className: "error" }, message(err, "Could not load sources.")));
@@ -1053,16 +1062,17 @@ async function renderSources() {
     : status.proxy
       ? `Proxy: ${status.proxy}. Sources set to use it are fetched through it; the rest connect directly. DNS is always encrypted.`
       : "No proxy is set on this server (PROXY_URL), so every source connects directly. DNS is always encrypted.";
-  panel.replaceChildren(
+  setChildren(
+    panel,
     el(
       "p",
       { className: "muted" },
       "Watches and Fetch more build their links from these: base URL + suffix, with {name} replaced by the creator's handle or the tag. Leave a suffix empty if the site has no such page.",
     ),
-    el("p", { className: "muted small" }, proxyNote),
+    isSuper ? el("p", { className: "muted small" }, proxyNote) : null,
     el("div", { className: "ap-list" }, ...list.map(sourceCard)),
-    el("h2", {}, "Add a source"),
-    newSourceForm(),
+    isSuper ? el("h2", {}, "Add a source") : null,
+    isSuper ? newSourceForm() : null,
   );
 }
 
@@ -1101,7 +1111,7 @@ function sourceCard(s) {
         { className: "ap-meta" },
         switchInput(s.show_links !== false, `${s.name} links back to the site`, async (on) => {
           Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { show_links: on }));
-          toast(on ? `Videos link back to ${s.name}.` : `Nothing links back to ${s.name} now.`);
+          toast(on ? `Tastebud links back to ${s.name} again.` : `Nothing links back to ${s.name} now.`);
         }),
         el("span", {}, "Link to the site"),
       ),
@@ -1189,7 +1199,8 @@ function renderImporter() {
     }
   }
 
-  panel.replaceChildren(
+  setChildren(
+    panel,
     el("p", { className: "muted" }, "Imports and watches are in the app: menu > Requests."),
     el(
       "div",
@@ -1198,12 +1209,12 @@ function renderImporter() {
       el("button", { type: "button", className: "button small", onClick: () => loadSchedule() }, "Refresh"),
     ),
     scheduleBox,
-    el("h2", {}, "yt-dlp plugins"),
-    pluginBox,
-    pluginForm(loadPlugins),
+    isSuper ? el("h2", {}, "yt-dlp plugins") : null,
+    isSuper ? pluginBox : null,
+    isSuper ? pluginForm(loadPlugins) : null,
   );
   loadSchedule();
-  loadPlugins();
+  if (isSuper) loadPlugins();
 }
 
 function resetButton(key, after) {
@@ -1449,7 +1460,8 @@ function userCard(user, rule) {
     }
   }
 
-  const roleNames = { admin: "an admin", requester: "a requester", user: "a standard user" };
+  const roleNames = { superadmin: "a super admin", admin: "an admin", requester: "a requester", user: "a standard user" };
+  if (!user.can_manage) return readOnlyCard(user, isMe);
   const role = select(
     ROLE_OPTIONS,
     user.role,
@@ -1511,6 +1523,32 @@ function userCard(user, rule) {
   return card;
 }
 
+function readOnlyCard(user, isMe) {
+  const label = ALL_ROLE_OPTIONS.find(([v]) => v === user.role)?.[1] || user.role;
+  return el(
+    "div",
+    { className: "ap-row ap-user" },
+    el(
+      "div",
+      { className: "ap-user-head" },
+      el("span", { className: "ap-name" }, user.username, isMe ? el("span", { className: "muted" }, " (you)") : null),
+      el("span", {}, label),
+      el("span", { className: "ap-meta" }, el("span", {}, user.is_active ? "Active" : "Disabled")),
+      el(
+        "span",
+        { className: "ap-meta" },
+        el("span", {}, `Created ${formatDate(user.created_at)}`),
+        el("span", {}, user.last_login_at ? `Last login ${formatDateTime(user.last_login_at)}` : "Never logged in"),
+      ),
+    ),
+    el(
+      "p",
+      { className: "muted small" },
+      isMe ? "Your own account is managed by a super admin." : "Only a super admin can change this account.",
+    ),
+  );
+}
+
 /**
  * What a viewer can see: which sources, and whether they get videos (off: recipes only).
  * target: a user, "guest", or "new" (the settings new accounts start with).
@@ -1518,6 +1556,9 @@ function userCard(user, rule) {
 function accessForm(target, rule) {
   const user = typeof target === "object" ? target : null;
   const kind = user ? "user" : target;
+  if (rule && rule.can_edit === false) {
+    return el("p", { className: "muted small" }, "Only a super admin can change this.");
+  }
   const current = rule || { mode: kind === "guest" ? "only" : "all", source_ids: [], videos: true };
   const mode = el(
     "select",
@@ -1543,9 +1584,10 @@ function accessForm(target, rule) {
   const form = el(
     "form",
     { className: "form" },
+    // Admins without videos of their own can't change the videos switch.
     el(
       "label",
-      { className: "toggle ap-videos" },
+      { className: "toggle ap-videos", hidden: !myVideos },
       el(
         "span",
         {},
@@ -1578,9 +1620,15 @@ async function start() {
   try {
     const session = await api("GET", "/auth/me");
     me = session.user;
-    if (!me || me.role !== "admin") {
+    if (!me || !["superadmin", "admin"].includes(me.role)) {
       location.href = "/";
       return;
+    }
+    isSuper = me.role === "superadmin";
+    myVideos = session.videos !== false;
+    if (!isSuper) {
+      if (!myVideos) TABS = ALL_TABS.filter(([key]) => !VIDEO_TABS.has(key));
+      ROLE_OPTIONS = ALL_ROLE_OPTIONS.filter(([value]) => value !== "superadmin");
     }
     sources = await api("GET", "/admin/sources");
   } catch (err) {

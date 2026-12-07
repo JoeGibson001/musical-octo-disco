@@ -1,7 +1,7 @@
 {
   "name": "Tastebud",
   "short_name": "Tastebud",
-  "description": "Your recipe video feed. Swipe right to like, left to pass.",
+  "description": "Your recipe feed. Swipe right to like, left to pass.",
   "lang": "en-AU",
   "id": "/",
   "start_url": "/",

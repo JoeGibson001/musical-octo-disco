@@ -9,15 +9,19 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, UTCDateTime, utcnow
 
-ROLE_ADMIN = "admin"
+ROLE_SUPER_ADMIN = "superadmin"  # sees and manages everything
+ROLE_ADMIN = "admin"  # the admin page, limited to the sources (and videos) they can see
 ROLE_REQUESTER = "requester"  # a user who can also import videos and manage watches
 ROLE_USER = "user"
-ROLES = (ROLE_ADMIN, ROLE_REQUESTER, ROLE_USER)
+ROLES = (ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_REQUESTER, ROLE_USER)
+ADMIN_ROLES = (ROLE_SUPER_ADMIN, ROLE_ADMIN)
 
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("role IN ('admin', 'requester', 'user')", name="role"),)
+    __table_args__ = (
+        CheckConstraint("role IN ('superadmin', 'admin', 'requester', 'user')", name="role"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(32), unique=True)
@@ -28,13 +32,19 @@ class User(Base):
     last_login_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     @property
+    def is_super_admin(self) -> bool:
+        """Super admins see and manage everything, whatever their own visibility."""
+        return self.role == ROLE_SUPER_ADMIN
+
+    @property
     def is_admin(self) -> bool:
-        return self.role == ROLE_ADMIN
+        """Either tier of admin: can open the admin page."""
+        return self.role in ADMIN_ROLES
 
     @property
     def can_request(self) -> bool:
         """Requesters and admins can import videos and manage watches."""
-        return self.role in (ROLE_ADMIN, ROLE_REQUESTER)
+        return self.role in (*ADMIN_ROLES, ROLE_REQUESTER)
 
 
 class UserSession(Base):

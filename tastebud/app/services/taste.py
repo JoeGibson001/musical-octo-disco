@@ -15,8 +15,10 @@ from app.models import (
     ENTITY_TAG,
     Creator,
     HiddenEntity,
+    Recipe,
     Tag,
     Video,
+    recipe_tags,
     video_tags,
 )
 from app.services import visibility
@@ -103,43 +105,60 @@ def search(
     entity_type: str,
     query: str = "",
     limit: int = SEARCH_LIMIT,
-) -> list[tuple[int, str, str | None, int]]:
-    """Creators or tags with videos this viewer can see: (id, name, handle, video count).
+) -> list[tuple[int, str, str | None, int, int]]:
+    """Creators or tags on videos or recipes this viewer can see:
+    (id, name, handle, video count, recipe count).
 
-    Most videos first. Filters by name (and handle) when a query is given.
+    Most items first. Filters by name (and handle) when a query is given.
     """
     from app.services.feed import visible_videos  # feed imports this module
+    from app.services.recipes import visible_recipes
 
     limit = max(1, min(limit, 100))
     videos = visible_videos(rule).with_only_columns(Video.id, Video.creator_id).subquery()
+    recipes = visible_recipes(rule).with_only_columns(Recipe.id, Recipe.creator_id).subquery()
     needle = query.strip().lower()
-    count = func.count(videos.c.id).label("n")
     if entity_type == ENTITY_CREATOR:
-        stmt = (
-            select(Creator.id, Creator.name, Creator.handle, count)
-            .join(videos, videos.c.creator_id == Creator.id)
-            .where(Creator.is_hidden.is_(False))
-            .group_by(Creator.id)
+        video_n = select(videos.c.creator_id.label("id"), func.count().label("n")).group_by(
+            videos.c.creator_id
         )
-        if needle:
-            stmt = stmt.where(
-                or_(
-                    func.lower(Creator.name).contains(needle, autoescape=True),
-                    func.lower(func.coalesce(Creator.handle, "")).contains(needle, autoescape=True),
-                )
-            )
-        order = (count.desc(), func.lower(Creator.name))
+        recipe_n = select(recipes.c.creator_id.label("id"), func.count().label("n")).group_by(
+            recipes.c.creator_id
+        )
+        entity, columns = Creator, (Creator.id, Creator.name, Creator.handle)
+        order_name: ColumnElement[str] = func.lower(Creator.name)
     elif entity_type == ENTITY_TAG:
-        stmt = (
-            select(Tag.id, Tag.name, null(), count)
-            .join(video_tags, video_tags.c.tag_id == Tag.id)
+        video_n = (
+            select(video_tags.c.tag_id.label("id"), func.count().label("n"))
             .join(videos, videos.c.id == video_tags.c.video_id)
-            .where(Tag.is_hidden.is_(False))
-            .group_by(Tag.id)
+            .group_by(video_tags.c.tag_id)
         )
-        if needle:
-            stmt = stmt.where(Tag.name.contains(needle.lstrip("#"), autoescape=True))
-        order = (count.desc(), Tag.name)
+        recipe_n = (
+            select(recipe_tags.c.tag_id.label("id"), func.count().label("n"))
+            .join(recipes, recipes.c.id == recipe_tags.c.recipe_id)
+            .group_by(recipe_tags.c.tag_id)
+        )
+        entity, columns = Tag, (Tag.id, Tag.name, null())
+        order_name = Tag.name
     else:
         raise TasteError(f"Unknown type {entity_type!r}.")
-    return [tuple(row) for row in db.execute(stmt.order_by(*order).limit(limit))]  # type: ignore[misc]
+    v, r = video_n.subquery(), recipe_n.subquery()
+    v_count = func.coalesce(v.c.n, 0)
+    r_count = func.coalesce(r.c.n, 0)
+    stmt = (
+        select(*columns, v_count, r_count)
+        .outerjoin(v, v.c.id == entity.id)
+        .outerjoin(r, r.c.id == entity.id)
+        .where(entity.is_hidden.is_(False), (v_count + r_count) > 0)
+    )
+    if needle and entity_type == ENTITY_CREATOR:
+        stmt = stmt.where(
+            or_(
+                func.lower(Creator.name).contains(needle, autoescape=True),
+                func.lower(func.coalesce(Creator.handle, "")).contains(needle, autoescape=True),
+            )
+        )
+    elif needle:
+        stmt = stmt.where(Tag.name.contains(needle.lstrip("#"), autoescape=True))
+    stmt = stmt.order_by((v_count + r_count).desc(), order_name).limit(limit)
+    return [tuple(row) for row in db.execute(stmt)]  # type: ignore[misc]

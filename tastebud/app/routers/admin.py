@@ -1,4 +1,8 @@
-"""Admin API: /api/v1/admin. Every route here requires the admin role."""
+"""Admin API: /api/v1/admin. Every route here requires an admin (either tier).
+
+Super admins see everything. Limited admins (role 'admin') see only the sources their
+own visibility allows (CLAUDE.md section 7): see services/scope.py.
+"""
 
 from __future__ import annotations
 
@@ -8,18 +12,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from fastapi.concurrency import run_in_threadpool
 
 from app.deps import (
+    AdminDep,
     DbDep,
     ImporterDep,
     SettingsDep,
+    SuperAdminDep,
     csrf_protect,
     importer_call,
     require_admin,
 )
-from app.models import SUBJECT_NEW_USERS, Source
+from app.models import SUBJECT_GUEST, SUBJECT_NEW_USERS, Source, User
 from app.schemas.feed import VisibilityIn, VisibilityOut
 from app.schemas.media import SourceIn, SourceOut, SourcePatch
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
-from app.services import sources, users, visibility
+from app.services import scope, sources, users, visibility
 
 # require_admin runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -29,13 +35,29 @@ router = APIRouter(
 )
 
 
+def _forbidden(exc: Exception | str) -> HTTPException:
+    return HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
+
+
+def _user_out(db: DbDep, actor: User, user: User) -> UserOut:
+    out = UserOut.model_validate(user)
+    out.can_manage = scope.can_manage(db, actor, user)
+    return out
+
+
 @router.get("/users", response_model=list[UserOut])
-def list_users(db: DbDep) -> list[UserOut]:
-    return [UserOut.model_validate(u) for u in users.list_users(db)]
+def list_users(db: DbDep, actor: AdminDep) -> list[UserOut]:
+    return [_user_out(db, actor, u) for u in users.list_users(db)]
 
 
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(body: UserCreateIn, db: DbDep, settings: SettingsDep) -> UserOut:
+def create_user(body: UserCreateIn, db: DbDep, actor: AdminDep, settings: SettingsDep) -> UserOut:
+    """New accounts start with the new-user settings; a limited admin's new accounts
+    see no more than they do."""
+    try:
+        scope.check_role(actor, body.role)
+    except scope.ScopeError as exc:
+        raise _forbidden(exc) from None
     try:
         user = users.create_user(
             db, username=body.username, password=body.password, role=body.role, settings=settings
@@ -44,16 +66,20 @@ def create_user(body: UserCreateIn, db: DbDep, settings: SettingsDep) -> UserOut
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-    return UserOut.model_validate(user)
+    scope.clip_new_account(db, actor, user)
+    return _user_out(db, actor, user)
 
 
 @router.get("/sources", response_model=list[SourceOut])
-def list_sources(db: DbDep) -> list[SourceOut]:
-    return [SourceOut.model_validate(s) for s in sources.list_sources(db)]
+def list_sources(db: DbDep, actor: AdminDep) -> list[SourceOut]:
+    allowed = scope.rule(db, actor)
+    return [
+        SourceOut.model_validate(s) for s in sources.list_sources(db) if scope.allows(allowed, s.id)
+    ]
 
 
 @router.post("/sources", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
-def create_source(body: SourceIn, db: DbDep) -> SourceOut:
+def create_source(body: SourceIn, db: DbDep, _: SuperAdminDep) -> SourceOut:
     try:
         return SourceOut.model_validate(sources.create_source(db, **body.model_dump()))
     except sources.SourceError as exc:
@@ -61,10 +87,10 @@ def create_source(body: SourceIn, db: DbDep) -> SourceOut:
 
 
 @router.patch("/sources/{source_id}", response_model=SourceOut)
-def update_source(source_id: int, body: SourcePatch, db: DbDep) -> SourceOut:
+def update_source(source_id: int, body: SourcePatch, db: DbDep, actor: AdminDep) -> SourceOut:
     """Name, base URL, creator and tag URL suffixes, enabled, and proxy or direct."""
     source = db.get(Source, source_id)
-    if source is None:
+    if source is None or not scope.allows(scope.rule(db, actor), source.id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such source.")
     try:
         updated = sources.update_source(db, source, **body.model_dump())
@@ -74,19 +100,26 @@ def update_source(source_id: int, body: SourcePatch, db: DbDep) -> SourceOut:
 
 
 @router.get("/importer/status")
-def importer_status(importer: ImporterDep) -> Any:
+def importer_status(importer: ImporterDep, _: SuperAdminDep) -> Any:
     return importer_call(importer.status)
 
 
 @router.get("/schedule")
-def get_schedule(importer: ImporterDep) -> Any:
-    """Today's planned checks (Australia/Sydney) and sources cooling down after a rate limit."""
-    return importer_call(importer.schedule)
+def get_schedule(db: DbDep, actor: AdminDep, importer: ImporterDep) -> Any:
+    """Today's planned checks (Australia/Sydney) and sources cooling down after a rate
+    limit. Limited admins see only their sources' checks."""
+    planned = importer_call(importer.schedule)
+    allowed = scope.rule(db, actor)
+    if allowed is None:
+        return planned
+    return scope.filter_schedule(db, allowed, planned, importer_call(importer.list_watches))
 
 
 @router.delete("/cooldowns/{source_key}", status_code=status.HTTP_204_NO_CONTENT)
-def reset_cooldown(source_key: str, importer: ImporterDep) -> Response:
+def reset_cooldown(source_key: str, db: DbDep, actor: AdminDep, importer: ImporterDep) -> Response:
     """Reset a source's rate limiter so its watches can be checked again now."""
+    if not scope.key_allowed(db, scope.rule(db, actor), source_key):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{source_key} isn't cooling down.")
     importer_call(lambda: importer.reset_cooldown(source_key))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -95,14 +128,17 @@ MAX_PLUGIN_BYTES = 20 * 1024 * 1024
 
 
 @router.get("/plugins")
-def list_plugins(importer: ImporterDep) -> Any:
+def list_plugins(importer: ImporterDep, _: SuperAdminDep) -> Any:
     """yt-dlp plugins: the folder, what loaded, load errors and the PyPI install."""
     return importer_call(importer.list_plugins)
 
 
 @router.post("/plugins", status_code=status.HTTP_201_CREATED)
 async def upload_plugin(
-    request: Request, importer: ImporterDep, name: str = Query(min_length=1, max_length=255)
+    request: Request,
+    importer: ImporterDep,
+    _: SuperAdminDep,
+    name: str = Query(min_length=1, max_length=255),
 ) -> Any:
     """Upload a plugin zip (the request body). The importer restarts to load it."""
     data = bytearray()
@@ -117,22 +153,30 @@ async def upload_plugin(
 
 
 @router.delete("/plugins/{name}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_plugin(name: str, importer: ImporterDep) -> Response:
+def delete_plugin(name: str, importer: ImporterDep, _: SuperAdminDep) -> Response:
     importer_call(lambda: importer.delete_plugin(name))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/plugins/reload", status_code=status.HTTP_202_ACCEPTED)
-def reload_plugins(importer: ImporterDep) -> Any:
+def reload_plugins(importer: ImporterDep, _: SuperAdminDep) -> Any:
     """Restart the importer to load plugins (once it isn't busy)."""
     return importer_call(importer.reload_plugins)
 
 
 @router.patch("/users/{user_id}", response_model=UserOut)
-def update_user(user_id: int, body: UserUpdateIn, db: DbDep, settings: SettingsDep) -> UserOut:
+def update_user(
+    user_id: int, body: UserUpdateIn, db: DbDep, actor: AdminDep, settings: SettingsDep
+) -> UserOut:
     user = users.get_user(db, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+    if not scope.can_manage(db, actor, user):
+        raise _forbidden("Only a super admin can change this account.")
+    try:
+        scope.check_role(actor, body.role)
+    except scope.ScopeError as exc:
+        raise _forbidden(exc) from None
     try:
         users.update_user(
             db,
@@ -144,57 +188,77 @@ def update_user(user_id: int, body: UserUpdateIn, db: DbDep, settings: SettingsD
         )
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-    return UserOut.model_validate(user)
+    return _user_out(db, actor, user)
+
+
+def _editable(db: DbDep, actor: User, subject: str, user: User | None) -> bool:
+    if user is not None:
+        return scope.can_manage(db, actor, user)
+    return scope.can_edit_subject(db, actor, subject)
 
 
 @router.get("/visibility", response_model=list[VisibilityOut])
-def list_visibility(db: DbDep) -> list[VisibilityOut]:
+def list_visibility(db: DbDep, actor: AdminDep) -> list[VisibilityOut]:
     """Guests first, then the new-user default (subject 'new_users'), then every user,
-    with the sources each can see and whether they get videos."""
-    rows = [
-        VisibilityOut.build(
-            visibility.subject_for(user),
+    with the sources each can see and whether they get videos. Limited admins see only
+    their own sources, and can't change settings that reach past them."""
+    allowed = scope.rule(db, actor)
+
+    def out(subject: str, user: User | None, rule: visibility.Rule) -> VisibilityOut:
+        return VisibilityOut.build(
+            subject,
             user.id if user else None,
             user.username if user else None,
-            rule,
+            scope.shown_rule(allowed, rule),
+            _editable(db, actor, subject, user),
         )
+
+    rows = [
+        out(visibility.subject_for(user), user, rule)
         for user, rule in visibility.all_rules(db, users.list_users(db))
     ]
-    new_users = VisibilityOut.build(SUBJECT_NEW_USERS, None, None, visibility.new_user_rule(db))
+    new_users = out(SUBJECT_NEW_USERS, None, visibility.new_user_rule(db))
     return [rows[0], new_users, *rows[1:]]
 
 
-@router.put("/visibility/new-users", response_model=VisibilityOut)
-def set_new_user_visibility(body: VisibilityIn, db: DbDep) -> VisibilityOut:
-    """What accounts created from now on start with. Existing users keep theirs."""
+def _save(
+    db: DbDep, actor: User, subject: str, user: User | None, body: VisibilityIn
+) -> VisibilityOut:
+    if not _editable(db, actor, subject, user):
+        raise _forbidden("Only a super admin can change this.")
     try:
-        rule = visibility.set_new_user_rule(db, body.mode, body.source_ids, body.videos)
-    except visibility.VisibilityError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
-    return VisibilityOut.build(SUBJECT_NEW_USERS, None, None, rule)
-
-
-def _set_visibility(db: DbDep, user: Any, body: VisibilityIn) -> VisibilityOut:
-    try:
-        rule = visibility.set_rule(db, user, body.mode, body.source_ids, body.videos)
+        mode, ids, videos = scope.fit_rule(
+            db, actor, body.mode, body.source_ids, body.videos, visibility.stored_rule(db, subject)
+        )
+        rule = visibility.set_subject_rule(
+            db, subject, user.id if user else None, mode, ids, videos
+        )
     except visibility.VisibilityError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     return VisibilityOut.build(
-        visibility.subject_for(user),
+        subject,
         user.id if user else None,
         user.username if user else None,
-        rule,
+        scope.shown_rule(scope.rule(db, actor), rule),
     )
 
 
+@router.put("/visibility/new-users", response_model=VisibilityOut)
+def set_new_user_visibility(body: VisibilityIn, db: DbDep, actor: AdminDep) -> VisibilityOut:
+    """What accounts created from now on start with. Existing users keep theirs."""
+    return _save(db, actor, SUBJECT_NEW_USERS, None, body)
+
+
 @router.put("/visibility/guest", response_model=VisibilityOut)
-def set_guest_visibility(body: VisibilityIn, db: DbDep) -> VisibilityOut:
-    return _set_visibility(db, None, body)
+def set_guest_visibility(body: VisibilityIn, db: DbDep, actor: AdminDep) -> VisibilityOut:
+    return _save(db, actor, SUBJECT_GUEST, None, body)
 
 
 @router.put("/visibility/users/{user_id}", response_model=VisibilityOut)
-def set_user_visibility(user_id: int, body: VisibilityIn, db: DbDep) -> VisibilityOut:
+def set_user_visibility(
+    user_id: int, body: VisibilityIn, db: DbDep, actor: AdminDep
+) -> VisibilityOut:
     user = users.get_user(db, user_id)
     if user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
-    return _set_visibility(db, user, body)
+    return _save(db, actor, visibility.subject_for(user), user, body)

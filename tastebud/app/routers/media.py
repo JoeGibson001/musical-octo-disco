@@ -61,8 +61,8 @@ def avatar_file(
     if creator is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     user = viewer.user
-    is_admin = user is not None and user.is_admin
-    if not is_admin and not visibility.rule_for(db, user).allows(creator.source_id):
+    super_admin = user is not None and user.is_super_admin
+    if not super_admin and not visibility.rule_for(db, user).allows(creator.source_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     if creator.avatar_path and (settings.media_dir / creator.avatar_path).is_file():
         path = _resolve(settings.media_dir, creator.avatar_path)

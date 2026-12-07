@@ -21,7 +21,7 @@ def _users(app) -> list[User]:
 def test_first_admin_created(client: TestClient) -> None:
     response = login(client)
     assert response.status_code == 200
-    assert response.json()["user"]["role"] == "admin"
+    assert response.json()["user"]["role"] == "superadmin"
 
 
 def test_restart_does_not_recreate_or_reset_admin(tmp_path: Path) -> None:

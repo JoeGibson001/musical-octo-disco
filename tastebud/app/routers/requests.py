@@ -1,5 +1,9 @@
 """Requests API: /api/v1/requests. Requesters and admins: import videos, fetch more of a
 creator or tag, and manage watches. Admin-only importer tools stay under /api/v1/admin.
+
+Everyone but super admins works only with the sources they can see (services/scope.py):
+watches and jobs on other sites are left out of the lists and act as if they don't exist,
+and URLs must be on a site they can see.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from app.deps import (
 )
 from app.models import Creator, Source, Tag, User
 from app.schemas.media import FetchIn, ImportIn, SourceOut, WatchIn, WatchPatch
-from app.services import sources, visibility
+from app.services import scope, sources, visibility
 
 # require_requester runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -30,11 +34,11 @@ router = APIRouter(
 
 
 def _usable_source(db: DbDep, user: User, source_id: int | None) -> Source:
-    """An enabled source the user can see (admins: any enabled source)."""
+    """An enabled source the user can see (super admins: any enabled source)."""
     source = db.get(Source, source_id) if source_id is not None else None
     if source is None or not source.is_enabled:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a source.")
-    if not user.is_admin and not visibility.rule_for(db, user).allows(source.id):
+    if not user.is_super_admin and not visibility.rule_for(db, user).allows(source.id):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a source.")
     return source
 
@@ -42,7 +46,7 @@ def _usable_source(db: DbDep, user: User, source_id: int | None) -> Source:
 @router.get("/sources", response_model=list[SourceOut])
 def list_sources(db: DbDep, user: RequesterDep) -> list[SourceOut]:
     """Enabled sources this user can import from, with their creator and tag URL suffixes."""
-    rule = None if user.is_admin else visibility.rule_for(db, user)
+    rule = scope.rule(db, user)
     return [
         SourceOut.model_validate(s)
         for s in sources.list_sources(db)
@@ -50,17 +54,27 @@ def list_sources(db: DbDep, user: RequesterDep) -> list[SourceOut]:
     ]
 
 
-def _recipe_site(db: DbDep, url: str) -> Source | None:
-    """The recipe source a URL is on, if it is on one (its pages are imported as recipes)."""
+def _site_for(db: DbDep, user: User, url: str) -> Source | None:
+    """The source a URL is on. Everyone but super admins needs it to be one they can see."""
     matched = sources.source_for_url(db, url)
+    if not scope.allows(scope.rule(db, user), matched.id if matched else None):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "That URL isn't on a site you can import from."
+        )
+    return matched
+
+
+def _recipe_site(db: DbDep, user: User, url: str) -> Source | None:
+    """The recipe source a URL is on, if it is on one (its pages are imported as recipes)."""
+    matched = _site_for(db, user, url)
     return matched if matched is not None and matched.kind == "recipe" else None
 
 
 @router.post("/import", status_code=status.HTTP_202_ACCEPTED)
-def start_import(body: ImportIn, db: DbDep, importer: ImporterDep) -> Any:
+def start_import(body: ImportIn, db: DbDep, user: RequesterDep, importer: ImporterDep) -> Any:
     """One-off download of a video, channel or playlist URL, or of recipes from a recipe
     website (a recipe page, a listing page or a sitemap)."""
-    site = _recipe_site(db, body.url)
+    site = _recipe_site(db, user, body.url)
     platform = site.platform if site else None
     return importer_call(lambda: importer.start_import(body.url, body.limit, platform))
 
@@ -96,19 +110,33 @@ def fetch_more(
 
 
 @router.get("/jobs")
-def list_jobs(importer: ImporterDep, limit: int = 50) -> Any:
-    return importer_call(lambda: importer.list_jobs(min(max(limit, 1), 500)))
+def list_jobs(db: DbDep, user: RequesterDep, importer: ImporterDep, limit: int = 50) -> Any:
+    jobs = importer_call(lambda: importer.list_jobs(min(max(limit, 1), 500)))
+    return scope.filter_jobs(db, scope.rule(db, user), jobs)
 
 
 @router.get("/jobs/{job_id}")
-def get_job(job_id: int, importer: ImporterDep) -> Any:
-    return importer_call(lambda: importer.get_job(job_id))
+def get_job(job_id: int, db: DbDep, user: RequesterDep, importer: ImporterDep) -> Any:
+    job = importer_call(lambda: importer.get_job(job_id))
+    if not scope.filter_jobs(db, scope.rule(db, user), [job]):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Job not found.")
+    return job
 
 
 @router.get("/watches")
-def list_watches(importer: ImporterDep) -> Any:
+def list_watches(db: DbDep, user: RequesterDep, importer: ImporterDep) -> Any:
     """Creator, tag and URL watches, with their next check and last result."""
-    return importer_call(importer.list_watches)
+    return scope.filter_watches(db, scope.rule(db, user), importer_call(importer.list_watches))
+
+
+def _own_watch(db: DbDep, user: User, importer: ImporterDep, watch_id: int) -> None:
+    """404 unless the watch is on a source this user can see (super admins: any)."""
+    allowed = scope.rule(db, user)
+    if allowed is None:
+        return
+    mine = scope.filter_watches(db, allowed, importer_call(importer.list_watches))
+    if not any(w.get("id") == watch_id for w in mine):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Watch not found.")
 
 
 @router.post("/watches", status_code=status.HTTP_201_CREATED)
@@ -133,7 +161,7 @@ def create_watch(body: WatchIn, db: DbDep, user: RequesterDep, importer: Importe
     else:
         if not body.url:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Enter the URL to watch.")
-        matched = sources.source_for_url(db, body.url)
+        matched = _site_for(db, user, body.url)
         payload = {
             "kind": "url",
             "url": body.url.strip(),
@@ -147,16 +175,19 @@ def create_watch(body: WatchIn, db: DbDep, user: RequesterDep, importer: Importe
 
 
 @router.patch("/watches/{watch_id}")
-def update_watch(watch_id: int, body: WatchPatch, db: DbDep, importer: ImporterDep) -> Any:
+def update_watch(
+    watch_id: int, body: WatchPatch, db: DbDep, user: RequesterDep, importer: ImporterDep
+) -> Any:
     """Turn a watch on or off, rename it, or change its URL.
 
     A new URL is matched to a source by its host, like a new URL watch, so rate
     limits and the proxy setting follow the site it now points at.
     """
+    _own_watch(db, user, importer, watch_id)
     payload: dict[str, Any] = body.model_dump(exclude_none=True)
     if body.url is not None:
         payload["url"] = body.url.strip()
-        matched = sources.source_for_url(db, payload["url"])
+        matched = _site_for(db, user, payload["url"])
         payload["platform"] = matched.platform if matched else None
         payload["source_id"] = matched.id if matched else None
         payload["media"] = "recipe" if matched is not None and matched.kind == "recipe" else "video"
@@ -164,12 +195,14 @@ def update_watch(watch_id: int, body: WatchPatch, db: DbDep, importer: ImporterD
 
 
 @router.delete("/watches/{watch_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_watch(watch_id: int, importer: ImporterDep) -> Response:
+def delete_watch(watch_id: int, db: DbDep, user: RequesterDep, importer: ImporterDep) -> Response:
+    _own_watch(db, user, importer, watch_id)
     importer_call(lambda: importer.delete_watch(watch_id))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/watches/{watch_id}/check", status_code=status.HTTP_202_ACCEPTED)
-def check_watch(watch_id: int, importer: ImporterDep) -> Any:
+def check_watch(watch_id: int, db: DbDep, user: RequesterDep, importer: ImporterDep) -> Any:
     """Check now (doesn't change the rest of today's schedule)."""
+    _own_watch(db, user, importer, watch_id)
     return importer_call(lambda: importer.check_watch(watch_id))

@@ -542,5 +542,8 @@ def test_requests_send_recipe_media_for_recipe_sites(
     assert importer_calls[-1][2]["media"] == "recipe"
     assert importer_calls[-1][2]["platform"] == "example"
 
-    rita.patch("/api/v1/requests/watches/3", json={"url": "https://www.youtube.com/@a"}, headers=rh)
+    # (A super admin: the fake importer has no watch 3 for rita to own.)
+    admin_client.patch(
+        "/api/v1/requests/watches/3", json={"url": "https://www.youtube.com/@a"}, headers=h
+    )
     assert importer_calls[-1][2]["media"] == "video"

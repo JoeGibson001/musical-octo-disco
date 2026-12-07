@@ -1473,6 +1473,16 @@ function userCard(user, rule) {
     Object.assign(user, saved);
     toast(on ? `${user.username} can log in again.` : `${user.username} is disabled and logged out.`);
   });
+  // Experimental features (timed mode, shrinking videos): the user sets them up in Settings.
+  const experimental = switchInput(user.experimental, `Experimental features for ${user.username}`, async (on) => {
+    const saved = await api("PATCH", `/admin/users/${user.id}`, { experimental: on });
+    Object.assign(user, saved);
+    toast(
+      on
+        ? `${user.username} can now try experimental features in Settings.`
+        : `Experimental features are off for ${user.username}.`,
+    );
+  });
 
   const passwordBox = el("div");
   const resetButton = el("button", {
@@ -1509,6 +1519,7 @@ function userCard(user, rule) {
       el("span", { className: "ap-name" }, user.username, isMe ? el("span", { className: "muted" }, " (you)") : null),
       role,
       el("span", { className: "ap-meta" }, active, el("span", {}, user.is_active ? "Active" : "Disabled")),
+      el("span", { className: "ap-meta", title: myVideos ? "Timed mode and shrinking videos, set up in their own Settings" : "Timed mode, set up in their own Settings" }, experimental, el("span", {}, "Experimental")),
       el(
         "span",
         { className: "ap-meta" },

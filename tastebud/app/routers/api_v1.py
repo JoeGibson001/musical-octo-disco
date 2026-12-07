@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response,
 from sqlalchemy import select
 
 from app.deps import (
+    ContentGate,
     DbDep,
     SettingsDep,
     UserDep,
@@ -131,7 +132,7 @@ _FILTER_MODELS = {
 _HISTORY_TITLES = {"disliked": "Disliked", "history": "History"}
 
 
-@router.get("/feed", response_model=FeedOut, tags=["feed"])
+@router.get("/feed", response_model=FeedOut, tags=["feed"], dependencies=[ContentGate])
 def get_feed(
     viewer: ViewerDep,
     db: DbDep,
@@ -210,7 +211,9 @@ def _video_or_404(db: DbDep, user: User | None, video_id: int) -> Video:
     return video
 
 
-@router.get("/videos/{video_id}", response_model=VideoOut, tags=["feed"])
+@router.get(
+    "/videos/{video_id}", response_model=VideoOut, tags=["feed"], dependencies=[ContentGate]
+)
 def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     video = _video_or_404(db, viewer.user, video_id)
     if viewer.user is None:

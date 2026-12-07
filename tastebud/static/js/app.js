@@ -12,6 +12,7 @@ import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
+import { experimentsSettings, initExperiments, loadExperiments } from "./experiments.js";
 import { captureInstallPrompt, openInstallHelp } from "./install.js";
 import { checkNewMatches, openLinked, showMatch } from "./links.js";
 import { openMenu } from "./menu.js";
@@ -641,6 +642,8 @@ function openSettings() {
     el("h3", {}, "App"),
     el("button", { type: "button", className: "button", onClick: () => openInstallHelp() }, "Install as an app"),
   );
+  // Only for accounts an admin turned experimental features on for.
+  if (state.user?.experimental) body.append(el("h3", {}, "Experimental features"), experimentsSettings({ videos: state.videos }));
   if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
   body.append(el("h3", {}, "About"), el("p", { className: "muted" }, `Tastebud v${state.version}`));
   if (state.user) body.append(el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${ROLE_NAMES[state.user.role] || state.user.role})`));
@@ -738,7 +741,20 @@ function setMe(me) {
   state.videos = me.videos !== false;
   if (me.watched_seconds) player.options.watchedSeconds = me.watched_seconds;
   document.body.classList.toggle("guest", !me.user);
+  loadExperiments(me.user);
 }
+
+// Experimental features: timed mode's lock screen and the shrinking videos.
+initExperiments({
+  onLocked: () => player.pause(),
+  onUnlocked: () => route(),
+  logout: () => logout(),
+  userId: () => state.user?.id,
+  isWatching: () =>
+    state.mode === "videos" &&
+    document.visibilityState === "visible" &&
+    Boolean(player.currentVideo && !player.currentVideo.paused),
+});
 
 async function boot() {
   captureInstallPrompt();

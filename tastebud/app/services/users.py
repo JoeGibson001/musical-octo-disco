@@ -128,8 +128,11 @@ def update_user(
     role: str | None = None,
     is_active: bool | None = None,
     password: str | None = None,
+    experimental: bool | None = None,
 ) -> User:
-    """Admin edits: role, enabled, password reset. Keeps at least one active super admin."""
+    """Admin edits: role, enabled, password reset, experimental features.
+
+    Keeps at least one active super admin."""
     if role is not None:
         validate_role(role)
     if password is not None:
@@ -147,6 +150,8 @@ def update_user(
         user.role = role
     if is_active is not None:
         user.is_active = is_active
+    if experimental is not None:
+        user.experimental = experimental
     if password is not None:
         user.password_hash = hash_password(password)
     if is_active is False or password is not None:

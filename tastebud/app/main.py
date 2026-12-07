@@ -19,6 +19,7 @@ from app.routers import (
     admin,
     admin_catalogue,
     api_v1,
+    experiments,
     health,
     internal,
     library,
@@ -130,6 +131,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(library.router)
     app.include_router(recipes.router)
     app.include_router(links.router)
+    app.include_router(experiments.router)
     app.include_router(requests.router)
     app.include_router(admin.router)
     app.include_router(admin_catalogue.router)

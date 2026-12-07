@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.26 - 7 Dec 2026
+
+- Experimental features, turned on per account by an admin (Admin > Users and access > Experimental). The user sets them up in Settings > Experimental features.
+- Timed mode: set a timer (up to your own longest timer) before browsing; the time left shows at the top left. When it runs out, nothing loads until your cooldown is over, then the next visit asks for a new timer. The server enforces it, and the settings are locked while a timer or its cooldown runs.
+- Shrinking videos: videos slowly get smaller as you watch (black bars around them) at your chosen rate, down to 30% of full size. After 5 minutes without videos they grow back to full size over your chosen time.
+
 ## 0.1.25 - 7 Dec 2026
 
 - Two tiers of admin. Existing admins are now super admins and see everything. The new Admin role sees the admin page only for the sources they can see themselves: other sources' videos, recipes, tags, creators, watches and schedule are left out, and with videos off for them there are no Videos, Tags or Creators tabs. Admins manage only accounts that see nothing beyond their own reach, can't make super admins or add sources, and don't see the importer status or yt-dlp plugins. The request panel (watches, recent imports, imports) is limited to visible sources for requesters and admins too.

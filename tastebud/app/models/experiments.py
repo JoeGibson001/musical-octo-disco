@@ -1,0 +1,34 @@
+"""Experimental features (CLAUDE.md section 19): one row of settings per user, plus the
+state of their timed mode. No row means every feature is off with default settings."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import Boolean, Float, ForeignKey, Integer, false
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base, UTCDateTime, utcnow
+
+
+class ExperimentSettings(Base):
+    """timed_*: the feed only works while a timer the user set is running, and not at
+    all during the cooldown after it. shrink_*: videos slowly shrink as you watch
+    (the front end keeps the progress; only the settings live here)."""
+
+    __tablename__ = "experiment_settings"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    timed_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    timer_max_minutes: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    timer_ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    cooldown_ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    shrink_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Percent of the screen lost per minute of watching.
+    shrink_rate: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
+    # How long it takes to grow back to full size (after 5 minutes without videos).
+    shrink_restore_minutes: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

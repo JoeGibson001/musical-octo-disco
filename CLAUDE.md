@@ -102,7 +102,7 @@ Vendor any front-end files into `static/vendor/`. No CDNs.
 
 Core tables (names indicative):
 
-- `users`: id, username, password_hash, role (`superadmin` / `admin` / `requester` / `user`), is_active, created_at, last_login_at.
+- `users`: id, username, password_hash, role (`superadmin` / `admin` / `requester` / `user`), is_active, created_at, last_login_at, experimental (section 19).
 - `sources`: a **website** videos come from, e.g. YouTube. Fields: id, name, platform (matches the yt-dlp extractor key, e.g. `youtube`), base_url (e.g. `https://www.youtube.com`), **creator_url_suffix** (e.g. `/@{name}/shorts`), **tag_url_suffix** (e.g. `/hashtag/{name}/shorts`), is_enabled, use_proxy, **show_links** (Joe, 6 Dec 2026: when off, nothing in the app links back to that site: no "Open on" button, the API leaves out its video and creator URLs, and links to its host in descriptions show as plain text), created_at. The suffixes build the URL when a watch is added for a creator or tag (section 11). `{name}` is replaced with the creator handle or tag, URL-encoded.
 - `creators`: id, source_id, name, handle, external_id, url, avatar_path, follower_count, is_hidden.
 - `videos`: id, source_id, creator_id, platform, external_id (unique with platform), title, description, original_url, file_path, thumb_path, metadata_path, duration_s, width, height, published_at, imported_at, status (`ready` / `missing` / `hidden`), plus the latest metrics cached on the row (view, like, comment and repost counts, metrics_fetched_at, popularity) so the feed doesn't need a join.
@@ -115,6 +115,7 @@ Core tables (names indicative):
 - `moods`: id, user_id, name, icon, sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
 - `visibility`: subject (`guest`, `new_users` or a user_id), mode (`all` / `all_except` / `only`), `videos` (off = recipes only), plus `visibility_sources` listing source ids (section 8).
 - `account_links`: two linked users (lower id first), created_at, and each side's seen time for new matches. `link_invites`: one short-lived link code per user (SHA-256 only), expires_at (section 18).
+- `experiment_settings`: one row per user with experimental features: timed mode (enabled, longest timer, cooldown, timer and cooldown end times) and shrinking videos (enabled, rate, restore time) (section 19).
 
 Each user gets two built-in collections on creation:
 - **Liked**: every like is added automatically, and removing the like removes it. It can't be edited by hand, renamed or deleted.
@@ -173,7 +174,7 @@ Slides in from the right over the video, and closes when you tap outside it. Ite
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
 - Matches: linked accounts and the recipes you both like (section 18)
-- Settings: change password, autoplay (only with videos on), "Install as an app"
+- Settings: change password, autoplay (only with videos on), "Install as an app", and Experimental features (only for accounts an admin turned them on for, section 19)
 - After logging in, a popup shows how to install Tastebud as an app on Android (Chrome menu > Install app) and iPhone or iPad (Safari Share > Add to Home Screen), this device first, with an Install button where the browser offers one. Not shown in the installed app or after "Don't show this again" (Joe, 7 Dec 2026; `static/js/install.js`).
 - **Requests** (requesters and admins): the request panel
 - **Admin** (shown only to admins): opens the advanced admin page `/admin`
@@ -240,6 +241,7 @@ Used by the front end (session cookie, CSRF protection on writes) and documented
 - Collections and moods: CRUD plus items or rules
 - Scores: `GET /scores?type=creator|tag`
 - Linked accounts: `GET /links`, `POST /links/invite`, `DELETE /links/invite`, `POST /links` (`{code}`), `DELETE /links/{user_id}`; `GET /recipes/matches/new`, `POST /recipes/matches/seen`. A recipe like returns `matches` (linked users who like it too).
+- Experimental features: `GET` / `PUT /experiments` (the user's settings and timed mode state), `POST /experiments/timer` (`{minutes}`). While timed mode blocks a user, the feeds, video and recipe pages and `/media` files answer 423 with `{code: "timed", state, until}`.
 - Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
@@ -431,3 +433,10 @@ Two users link their accounts to compare recipe likes (Joe, 7 Dec 2026):
 - **Compare**: each link shows how many recipes you both like and how many they like that you haven't judged yet ("new to you"), counted on recipes the viewer can see. Both open as recipe feeds: `match:<user id>` (both like, newest match first) and `partner:<user id>` (their likes you haven't judged, their latest first, paged by exclusion). These filters are recipe feed only; the video feed rejects them.
 - **It's a match**: liking a recipe a linked account already likes returns `matches` and the front end shows a full-screen "It's a match!" (both initials, the recipe photo, floating hearts, a short vibration on phones; still under reduced motion), with Open recipe and Keep swiping. Matches the other person made while you were away (they liked it after you, since your last look) are shown the next time you open Recipes or come back to the app on it (at most once a minute), then marked seen. Matches from before linking aren't "new".
 - Code: `services/links.py` (links and codes), the recipe queries in `services/recipes.py`, `routers/links.py`, `static/js/links.js`.
+
+## 19. Experimental features (Joe, 7 Dec 2026)
+
+Ways to discourage endless scrolling. An admin turns experimental features on per account (Admin > Users and access > Experimental); the user then turns each feature on or off and sets it up in Settings > Experimental features. Code: `services/experiments.py`, `routers/experiments.py`, `static/js/experiments.js`, `static/js/shrink.js`.
+
+- **Timed mode**: before browsing, the user sets a timer (1 minute up to their own "longest timer", default 30, at most 240). The time left shows small and faint at the top left. When it runs out a cooldown starts (default 60 minutes, 0 to 1440), and nothing loads until it ends: a full-screen "Time's up" countdown with only Log out. After it, the next visit asks for a new timer. The server enforces it (`deps.content_gate`: the video and recipe feeds, video and recipe pages, and every `/media` file answer 423), and the timed mode settings are locked while a timer or its cooldown runs, so it can't be switched off half-way. Before a timer starts it can be turned off from the timer screen. An admin turning experimental features off lifts everything. Timer state is on the server, so it follows the user across devices.
+- **Shrinking videos** (only shown with videos on): while a video plays, it slowly gets smaller with black bars around it, at the user's rate in percent of full size per minute of watching (default 1, 0.1 to 10), down to 30%. After 5 minutes without watching videos it grows back to full size over the user's restore time (default 10 minutes, 1 to 120). The progress is kept per user on each device (localStorage); the settings are on the server.

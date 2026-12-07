@@ -2093,3 +2093,77 @@ body.recipe-mode #mute {
   border-radius: 6px;
   background: var(--surface);
 }
+
+/* --- experimental features (CLAUDE.md section 19) ------------------------------------ */
+
+/* Shrinking videos: black bars grow around the video as you watch. */
+.slide video {
+  transform: scale(var(--video-scale, 1));
+  transition: transform 1.2s linear;
+}
+
+/* Timed mode: the time left, small and faint at the top left. */
+.timer-pill {
+  flex: none;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  pointer-events: none !important;
+}
+
+.timer-pill.ending {
+  color: #ffb4b9;
+}
+
+/* Timed mode: set a timer, or wait out the cooldown. Above sheets, below toasts. */
+.timed-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(1.5rem + var(--safe-top)) 1.5rem calc(1.5rem + var(--safe-bottom));
+  background: var(--bg);
+  text-align: center;
+}
+
+.timed-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  width: 100%;
+  max-width: 22rem;
+}
+
+.timed-box h2,
+.timed-box p {
+  margin: 0;
+}
+
+.timed-big {
+  font-size: 2.6rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.timed-box input[type="range"] {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
+
+.timed-box .button.primary {
+  width: 100%;
+}
+
+.experiment-fields {
+  padding: 0 0 0.5rem;
+}

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import User, UserSession
+from app.services import experiments
 from app.services.auth import CSRF_HEADER, SESSION_COOKIE, load_session
 from app.services.importer_client import ImporterClient, ImporterError
 
@@ -87,6 +88,24 @@ def require_requester(user: UserDep) -> User:
 
 
 RequesterDep = Annotated[User, Depends(require_requester)]
+
+
+def content_gate(viewer: ViewerDep, db: DbDep) -> None:
+    """Experimental timed mode: no content (feeds, videos, recipes, pictures) without a
+    running timer, or during the cooldown after one. 423 with the state and when it ends."""
+    blocked = experiments.block(db, viewer.user)
+    if blocked is not None:
+        raise HTTPException(
+            status.HTTP_423_LOCKED,
+            {
+                "code": "timed",
+                "state": blocked.state,
+                "until": blocked.until.isoformat() if blocked.until else None,
+            },
+        )
+
+
+ContentGate = Depends(content_gate)
 
 
 def csrf_protect(request: Request, viewer: ViewerDep) -> None:

@@ -185,6 +185,7 @@ def update_user(
             role=body.role,
             is_active=body.is_active,
             password=body.password,
+            experimental=body.experimental,
         )
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None

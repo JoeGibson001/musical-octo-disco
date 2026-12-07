@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.deps import DbDep, SettingsDep, UserDep, ViewerDep, csrf_protect
+from app.deps import ContentGate, DbDep, SettingsDep, UserDep, ViewerDep, csrf_protect
 from app.models import LIKE, Collection, Creator, Mood, Recipe, Source, Tag, User
 from app.schemas.feed import VerdictIn
 from app.schemas.recipes import (
@@ -41,7 +41,7 @@ def _out(db: DbDep, user: User | None, items: list[Recipe]) -> list[RecipeOut]:
     return [RecipeOut.from_recipe(r, kinds[r.id], mine.get(r.id), r.id in hearts) for r in items]
 
 
-@router.get("/feed", response_model=RecipeFeedOut)
+@router.get("/feed", response_model=RecipeFeedOut, dependencies=[ContentGate])
 def get_feed(
     viewer: ViewerDep,
     db: DbDep,
@@ -152,7 +152,7 @@ def _recipe_or_404(db: DbDep, user: User | None, recipe_id: int) -> Recipe:
     return recipe
 
 
-@router.get("/{recipe_id}", response_model=RecipeOut)
+@router.get("/{recipe_id}", response_model=RecipeOut, dependencies=[ContentGate])
 def get_recipe(recipe_id: int, viewer: ViewerDep, db: DbDep) -> RecipeOut:
     recipe = _recipe_or_404(db, viewer.user, recipe_id)
     return _out(db, viewer.user, [recipe])[0]

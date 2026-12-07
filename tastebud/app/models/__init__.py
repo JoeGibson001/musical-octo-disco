@@ -1,5 +1,6 @@
 """Database models. Import from here so every table is registered."""
 
+from app.models.experiments import ExperimentSettings
 from app.models.library import (
     COLLECTION_CUSTOM,
     COLLECTION_FAVOURITES,
@@ -106,6 +107,7 @@ __all__ = [
     "Collection",
     "CollectionItem",
     "Creator",
+    "ExperimentSettings",
     "HiddenEntity",
     "LinkInvite",
     "LoginFailure",

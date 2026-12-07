@@ -34,6 +34,11 @@ export async function api(method, path, body) {
 
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
+    // Experimental timed mode: no timer running, or the cooldown after one.
+    if (response.status === 423 && data?.detail?.code === "timed") {
+      window.dispatchEvent(new CustomEvent("tastebud:locked", { detail: data.detail }));
+      throw new ApiError(423, "Set a timer to keep going.");
+    }
     const detail = typeof data?.detail === "string" ? data.detail : "Something went wrong.";
     throw new ApiError(response.status, detail);
   }

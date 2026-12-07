@@ -19,6 +19,8 @@ class UserOut(BaseModel):
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None
+    # An admin turned on experimental features for this account.
+    experimental: bool = False
     # False: a limited admin can't change this account (super admins, themselves, or
     # accounts that see sources they don't).
     can_manage: bool = True
@@ -53,3 +55,4 @@ class UserUpdateIn(BaseModel):
     role: Role | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, max_length=1024)
+    experimental: bool | None = None

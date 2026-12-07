@@ -11,11 +11,11 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
 
-from app.deps import DbDep, SettingsDep, ViewerDep
+from app.deps import ContentGate, DbDep, SettingsDep, ViewerDep
 from app.models import Creator
 from app.services import feed, media, recipes, visibility
 
-router = APIRouter(prefix="/media", include_in_schema=False)
+router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[ContentGate])
 
 # Private: the response depends on who is asking. A week is fine because a
 # video's file never changes under the same id.

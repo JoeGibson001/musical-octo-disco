@@ -40,6 +40,7 @@ const state = {
   category: null,
   filterTitle: null,
   lastVerdict: null,
+  videos: true, // false: recipes only
 };
 
 // Guests' watched videos live on this device only.
@@ -212,7 +213,7 @@ $("menu-button").addEventListener("click", () => {
     user: state.user,
     version: state.version,
     items: [
-      { label: "Videos", current: state.mode === "videos" && !state.filter, onSelect: () => go(null) },
+      state.videos ? { label: "Videos", current: state.mode === "videos" && !state.filter, onSelect: () => go(null) } : null,
       { label: "Recipes", current: state.mode === "recipes", onSelect: () => goRecipes(null) },
       state.user ? { label: "Moods", current: state.filter?.startsWith("mood:"), onSelect: () => openMoods(library) } : null,
       state.user
@@ -292,6 +293,12 @@ $("category-chip").addEventListener("click", pickCategory);
 function route() {
   closeOverlay();
   const { mode, filter, category } = routeFromHash();
+  // Recipes only (an admin turned videos off for this viewer): every video route
+  // goes to the recipe feed.
+  if (mode === "videos" && !state.videos) {
+    location.replace(filter ? `#/recipes/${filter}` : "#/recipes");
+    return;
+  }
   state.mode = mode;
   state.filter = filter;
   state.category = category;
@@ -331,7 +338,9 @@ function openRecipesFiltered(filter) {
 // Moods hold videos and recipes: open the one that matches the feed you're on.
 const library = {
   openFeed: (filter) =>
-    state.mode === "recipes" && filter.startsWith("mood:") ? openRecipesFiltered(filter) : openFiltered(filter),
+    !state.videos || (state.mode === "recipes" && filter.startsWith("mood:"))
+      ? openRecipesFiltered(filter)
+      : openFiltered(filter),
   openRecipes: openRecipesFiltered,
 };
 
@@ -714,6 +723,7 @@ function setMe(me) {
   }
   state.user = me.user;
   state.version = me.version;
+  state.videos = me.videos !== false;
   if (me.watched_seconds) player.options.watchedSeconds = me.watched_seconds;
   document.body.classList.toggle("guest", !me.user);
 }

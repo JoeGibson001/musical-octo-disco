@@ -246,8 +246,10 @@ def test_visibility_list_and_validation(
         "username": None,
         "mode": "only",
         "source_ids": [],
+        "videos": True,
     }
-    assert {r["username"]: r["mode"] for r in rows[1:]} == {"admin": "all", "alice": "all"}
+    assert rows[1]["subject"] == "new_users" and rows[1]["mode"] == "all"
+    assert {r["username"]: r["mode"] for r in rows[2:]} == {"admin": "all", "alice": "all"}
     bad = admin_client.put(
         "/api/v1/admin/visibility/guest",
         json={"mode": "only", "source_ids": [9999]},

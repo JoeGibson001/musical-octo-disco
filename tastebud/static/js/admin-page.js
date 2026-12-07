@@ -1387,7 +1387,14 @@ async function renderUsers() {
     el("h2", {}, "Add a user"),
     createForm(),
     el("h2", {}, "Guests (not logged in)"),
-    el("div", { className: "ap-row ap-user" }, accessForm(null, ruleFor(null))),
+    el("div", { className: "ap-row ap-user" }, accessForm("guest", ruleFor(null))),
+    el("h2", {}, "New users"),
+    el(
+      "div",
+      { className: "ap-row ap-user" },
+      el("p", { className: "muted small" }, "What accounts you create from now on start with. Existing users keep their own settings."),
+      accessForm("new", rules.find((r) => r.subject === "new_users")),
+    ),
     el("h2", {}, `Users (${users.length})`),
     el("div", { className: "ap-list" }, ...users.map((u) => userCard(u, ruleFor(u.id)))),
   );
@@ -1504,9 +1511,14 @@ function userCard(user, rule) {
   return card;
 }
 
-/** Which sources a user (or guests, when user is null) can see: same modes as before. */
-function accessForm(user, rule) {
-  const current = rule || { mode: user ? "all" : "only", source_ids: [] };
+/**
+ * What a viewer can see: which sources, and whether they get videos (off: recipes only).
+ * target: a user, "guest", or "new" (the settings new accounts start with).
+ */
+function accessForm(target, rule) {
+  const user = typeof target === "object" ? target : null;
+  const kind = user ? "user" : target;
+  const current = rule || { mode: kind === "guest" ? "only" : "all", source_ids: [], videos: true };
   const mode = el(
     "select",
     { "aria-label": "Sources this viewer can see" },
@@ -1526,20 +1538,33 @@ function accessForm(user, rule) {
   };
   mode.addEventListener("change", sync);
   sync();
+  const videos = el("input", { type: "checkbox", role: "switch", checked: current.videos !== false });
+  const who = { user: "they", guest: "guests", new: "new users" }[kind];
   const form = el(
     "form",
     { className: "form" },
-    el("label", {}, user ? "Sources they can see" : "Sources guests can see", mode),
+    el(
+      "label",
+      { className: "toggle ap-videos" },
+      el(
+        "span",
+        {},
+        el("span", { className: "toggle-label" }, "Videos"),
+        el("span", { className: "muted small" }, `Off: ${who} get recipes only, and the app opens on Recipes.`),
+      ),
+      videos,
+    ),
+    el("label", {}, { user: "Sources they can see", guest: "Sources guests can see", new: "Sources new users can see" }[kind], mode),
     list,
     el("div", {}, el("button", { type: "submit", className: "button small" }, "Save access")),
   );
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const ids = boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => Number(i.value));
-    const path = user ? `/admin/visibility/users/${user.id}` : "/admin/visibility/guest";
+    const path = { user: user ? `/admin/visibility/users/${user.id}` : "", guest: "/admin/visibility/guest", new: "/admin/visibility/new-users" }[kind];
     try {
-      await api("PUT", path, { mode: mode.value, source_ids: ids });
-      toast(user ? `Saved what ${user.username} can see.` : "Saved what guests can see.");
+      await api("PUT", path, { mode: mode.value, source_ids: ids, videos: videos.checked });
+      toast({ user: `Saved what ${user?.username} can see.`, guest: "Saved what guests can see.", new: "Saved the settings for new users." }[kind]);
     } catch (err) {
       toast(message(err, "Could not save."));
     }

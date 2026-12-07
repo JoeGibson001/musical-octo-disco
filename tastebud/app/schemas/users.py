@@ -26,6 +26,8 @@ class MeOut(BaseModel):
     version: str
     # Play time after which a video counts as watched (the player reports it).
     watched_seconds: float = 3.0
+    # False: recipes only (no video feed); the app opens on Recipes.
+    videos: bool = True
 
 
 class LoginIn(BaseModel):

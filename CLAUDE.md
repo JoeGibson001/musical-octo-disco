@@ -112,7 +112,7 @@ Core tables (names indicative):
 - `scores`: user_id, entity_type (`creator` / `tag`), entity_id, likes, dislikes, score.
 - `collections`: id, user_id, name, kind (`liked` / `favourites` / `custom`), sort_order. `collection_items`: collection_id, video_id, added_at.
 - `moods`: id, user_id, name, icon, sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
-- `visibility`: subject (`guest` or a user_id), mode (`all` / `all_except` / `only`), plus `visibility_sources` listing source ids (section 8).
+- `visibility`: subject (`guest`, `new_users` or a user_id), mode (`all` / `all_except` / `only`), `videos` (off = recipes only), plus `visibility_sources` listing source ids (section 8).
 - `account_links`: two linked users (lower id first), created_at, and each side's seen time for new matches. `link_invites`: one short-lived link code per user (SHA-256 only), expires_at (section 18).
 
 Each user gets two built-in collections on creation:
@@ -205,6 +205,8 @@ An admin sets which sources each viewer can see, for **guests**, **themselves** 
 | `only` | Only the listed sources. New sources are **not** visible until added. |
 
 - Default for new users: `all`. Default for guests: `only` with an empty list (guests see nothing until an admin allows it).
+- **Videos switch** (Joe, 7 Dec 2026): each viewer (guests, each user) also has a Videos on/off switch. Off means recipes only: every video source is hidden from them whatever the mode says (feed, files, collections, moods), the burger menu has no Videos item, and the app opens on Recipes (video routes go to the matching recipe route). `/auth/me` returns `videos`.
+- **New users default**: Admin > Users and access has a "New users" entry (subject `new_users`) with the same mode, sources and Videos switch. An account an admin creates starts with a copy of it; existing users keep theirs. Without one, new users get `all` with videos.
 - Visibility applies everywhere a viewer sees videos: the feed, moods, collections, search, video URLs and thumbnails. A video from a source the viewer can't see returns 404.
 - Admin screens always show everything. Admins can also open any video directly (video page, file, thumbnail), because the media library needs that; their own feed still follows their own rule.
 

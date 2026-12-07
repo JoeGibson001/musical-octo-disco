@@ -15,7 +15,7 @@ from app.deps import (
     importer_call,
     require_admin,
 )
-from app.models import Source
+from app.models import SUBJECT_NEW_USERS, Source
 from app.schemas.feed import VisibilityIn, VisibilityOut
 from app.schemas.media import SourceIn, SourceOut, SourcePatch
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
@@ -149,8 +149,9 @@ def update_user(user_id: int, body: UserUpdateIn, db: DbDep, settings: SettingsD
 
 @router.get("/visibility", response_model=list[VisibilityOut])
 def list_visibility(db: DbDep) -> list[VisibilityOut]:
-    """Guests first, then every user, with the sources each can see."""
-    return [
+    """Guests first, then the new-user default (subject 'new_users'), then every user,
+    with the sources each can see and whether they get videos."""
+    rows = [
         VisibilityOut.build(
             visibility.subject_for(user),
             user.id if user else None,
@@ -159,11 +160,23 @@ def list_visibility(db: DbDep) -> list[VisibilityOut]:
         )
         for user, rule in visibility.all_rules(db, users.list_users(db))
     ]
+    new_users = VisibilityOut.build(SUBJECT_NEW_USERS, None, None, visibility.new_user_rule(db))
+    return [rows[0], new_users, *rows[1:]]
+
+
+@router.put("/visibility/new-users", response_model=VisibilityOut)
+def set_new_user_visibility(body: VisibilityIn, db: DbDep) -> VisibilityOut:
+    """What accounts created from now on start with. Existing users keep theirs."""
+    try:
+        rule = visibility.set_new_user_rule(db, body.mode, body.source_ids, body.videos)
+    except visibility.VisibilityError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    return VisibilityOut.build(SUBJECT_NEW_USERS, None, None, rule)
 
 
 def _set_visibility(db: DbDep, user: Any, body: VisibilityIn) -> VisibilityOut:
     try:
-        rule = visibility.set_rule(db, user, body.mode, body.source_ids)
+        rule = visibility.set_rule(db, user, body.mode, body.source_ids, body.videos)
     except visibility.VisibilityError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     return VisibilityOut.build(

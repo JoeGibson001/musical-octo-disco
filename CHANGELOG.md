@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.24 - 7 Dec 2026
+
+- Videos are optional: Admin > Users and access has a Videos switch for guests, for each user, and in a new "New users" entry that accounts you create from now on start with (along with its sources). With videos off a viewer gets recipes only: no video feed or Videos menu item, the app opens on Recipes, and video files, collections and moods leave videos out.
+
 ## 0.1.23 - 7 Dec 2026
 
 - Watches look further back: instead of only the latest 30 videos (and stopping after three it already had), a check keeps listing further back, twice as deep each time, until it finds `WATCH_CHECK_LIMIT` (30) videos it doesn't have, reaches the end of the listing, or has looked `WATCH_SCAN_MAX` (new, default 1000) deep. Sources that rarely post now fill in their older videos.

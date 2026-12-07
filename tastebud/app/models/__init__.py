@@ -61,6 +61,7 @@ from app.models.visibility import (
     MODE_ONLY,
     MODES,
     SUBJECT_GUEST,
+    SUBJECT_NEW_USERS,
     Visibility,
     VisibilitySource,
 )
@@ -87,6 +88,7 @@ __all__ = [
     "ROLE_REQUESTER",
     "ROLE_USER",
     "SUBJECT_GUEST",
+    "SUBJECT_NEW_USERS",
     "TAG_CATEGORY",
     "TAG_COURSE",
     "TAG_CUISINE",

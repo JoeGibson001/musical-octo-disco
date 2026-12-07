@@ -139,6 +139,8 @@ VisibilityMode = Literal["all", "all_except", "only"]
 class VisibilityIn(BaseModel):
     mode: VisibilityMode
     source_ids: list[int] = Field(default_factory=list, max_length=1000)
+    # False: recipes only (every video source hidden, the app opens on Recipes).
+    videos: bool = True
 
 
 class VisibilityOut(BaseModel):
@@ -147,6 +149,7 @@ class VisibilityOut(BaseModel):
     username: str | None
     mode: VisibilityMode
     source_ids: list[int]
+    videos: bool
 
     @classmethod
     def build(cls, subject: str, user_id: int | None, username: str | None, rule: Rule):
@@ -156,6 +159,7 @@ class VisibilityOut(BaseModel):
             username=username,
             mode=rule.mode,  # type: ignore[arg-type]
             source_ids=sorted(rule.source_ids),
+            videos=rule.videos,
         )
 
 

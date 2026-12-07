@@ -33,13 +33,20 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
 
 @router.get("/auth/me", response_model=MeOut, tags=["auth"])
-def me(request: Request, response: Response, viewer: ViewerDep, settings: SettingsDep) -> MeOut:
+def me(
+    request: Request, response: Response, viewer: ViewerDep, db: DbDep, settings: SettingsDep
+) -> MeOut:
     """The logged-in user, or null for a guest. Also refreshes the cookies' expiry."""
     if viewer.session is not None:
         token = request.cookies.get(auth.SESSION_COOKIE, "")
         auth.set_session_cookies(response, token, viewer.session.csrf_token, settings)
     user = UserOut.model_validate(viewer.user) if viewer.user else None
-    return MeOut(user=user, version=settings.version, watched_seconds=settings.watched_seconds)
+    return MeOut(
+        user=user,
+        version=settings.version,
+        watched_seconds=settings.watched_seconds,
+        videos=visibility.videos_allowed(db, viewer.user),
+    )
 
 
 @router.post("/auth/login", response_model=MeOut, tags=["auth"])
@@ -82,6 +89,7 @@ def login(
         user=UserOut.model_validate(user),
         version=settings.version,
         watched_seconds=settings.watched_seconds,
+        videos=visibility.videos_allowed(db, user),
     )
 
 

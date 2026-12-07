@@ -337,3 +337,13 @@ body.admin-page {
 .ap-source p {
   margin: 0;
 }
+
+/* The Videos switch on each viewer's access form (off: recipes only). */
+.form label.ap-videos {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  max-width: 36rem;
+  padding: 0.2rem 0;
+  color: var(--text);
+}

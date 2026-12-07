@@ -43,6 +43,11 @@ export async function api(method, path, body) {
       window.dispatchEvent(new CustomEvent("tastebud:locked", { detail: data.detail }));
       throw new ApiError(423, "Set a timer to keep going.");
     }
+    // Experimental obsession mode: only one creator until midnight.
+    if (response.status === 423 && data?.detail?.code === "obsession") {
+      window.dispatchEvent(new CustomEvent("tastebud:obsession", { detail: data.detail }));
+      throw new ApiError(423, `Only ${data.detail.name} until midnight.`, "obsession", data.detail);
+    }
     if (response.status === 423 && data?.detail?.code === "allowance") {
       throw new ApiError(423, `That's your ${data.detail.daily} for today.`, "allowance", data.detail);
     }

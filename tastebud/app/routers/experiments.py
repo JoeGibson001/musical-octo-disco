@@ -9,9 +9,17 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db import utcnow
-from app.deps import DbDep, UserDep, csrf_protect
+from app.deps import DbDep, ImporterDep, SettingsDep, UserDep, csrf_protect
 from app.models import ExperimentSettings, User
-from app.schemas.experiments import CookIn, CookOut, ExperimentsIn, ExperimentsOut, TimerIn
+from app.schemas.experiments import (
+    CookIn,
+    CookOut,
+    ExperimentsIn,
+    ExperimentsOut,
+    ObsessionIn,
+    TimerIn,
+)
+from app.schemas.feed import obsession_out
 from app.services import experiments
 
 router = APIRouter(
@@ -23,6 +31,7 @@ def _out(db: DbDep, user: User, row: ExperimentSettings) -> ExperimentsOut:
     now = utcnow()
     state = experiments.timer_state(user, row, now)
     today = experiments.allowance_for(db, user, row, now)
+    obsession = experiments.obsession_for(db, user, row, now)
     return ExperimentsOut(
         **{name: getattr(row, name) for name in experiments.SETTINGS},
         state=state.state,  # type: ignore[arg-type]
@@ -31,6 +40,7 @@ def _out(db: DbDep, user: User, row: ExperimentSettings) -> ExperimentsOut:
         allowance_used=today.used if today else None,
         allowance_resets_at=today.resets_at if today else None,
         allowance_locked=bool(today and today.used_up),
+        obsession=obsession_out(obsession.creator, obsession.until) if obsession else None,
         now=now,
     )
 
@@ -85,3 +95,23 @@ def add_to_cook(body: CookIn, user: UserDep, db: DbDep) -> CookOut:
     except experiments.ExperimentError as exc:
         raise _error(exc) from None
     return CookOut(collection_id=collection.id, name=collection.name)
+
+
+@router.post("/obsession", response_model=ExperimentsOut)
+def start_obsession(
+    body: ObsessionIn,
+    user: UserDep,
+    db: DbDep,
+    settings: SettingsDep,
+    importer: ImporterDep,
+) -> ExperimentsOut:
+    """Obsession mode: the picked video's creator is the only one until midnight. Starts
+    fetching more of them straight away."""
+    try:
+        row, obsession = experiments.start_obsession(db, user, body.video_id)
+    except experiments.NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None
+    except experiments.ExperimentError as exc:
+        raise _error(exc) from None
+    experiments.maybe_fetch_more(db, user, obsession, importer, settings.request_import_limit, 0)
+    return _out(db, user, row)

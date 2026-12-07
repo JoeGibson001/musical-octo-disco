@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from app.deps import (
     ContentGate,
     DbDep,
+    NotObsessed,
     SettingsDep,
     UserDep,
     ViewerDep,
@@ -49,7 +50,7 @@ def _out(db: DbDep, user: User | None, items: list[Recipe]) -> list[RecipeOut]:
     return [RecipeOut.from_recipe(r, kinds[r.id], mine.get(r.id), r.id in hearts) for r in items]
 
 
-@router.get("/feed", response_model=RecipeFeedOut, dependencies=[ContentGate])
+@router.get("/feed", response_model=RecipeFeedOut, dependencies=[ContentGate, NotObsessed])
 def get_feed(
     viewer: ViewerDep,
     db: DbDep,
@@ -123,7 +124,7 @@ def get_feed(
     )
 
 
-@router.get("/categories", response_model=RecipeCategoriesOut)
+@router.get("/categories", response_model=RecipeCategoriesOut, dependencies=[NotObsessed])
 def get_categories(viewer: ViewerDep, db: DbDep) -> RecipeCategoriesOut:
     """Tags to pick a category by (course, cuisine, site category, ingredient), with the
     number of recipes each would show: for a user, the ones they haven't judged yet."""
@@ -162,7 +163,7 @@ def _recipe_or_404(db: DbDep, user: User | None, recipe_id: int) -> Recipe:
     return recipe
 
 
-@router.get("/{recipe_id}", response_model=RecipeOut, dependencies=[ContentGate])
+@router.get("/{recipe_id}", response_model=RecipeOut, dependencies=[ContentGate, NotObsessed])
 def get_recipe(recipe_id: int, viewer: ViewerDep, db: DbDep) -> RecipeOut:
     recipe = _recipe_or_404(db, viewer.user, recipe_id)
     return _out(db, viewer.user, [recipe])[0]

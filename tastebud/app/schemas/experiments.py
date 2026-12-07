@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.feed import ObsessionOut
 from app.services.experiments import SETTINGS, limit
 
 TimerStateName = Literal["off", "needs_timer", "running", "cooldown"]
@@ -39,6 +40,10 @@ class ExperimentsOut(BaseModel):
     friction_enabled: bool
     friction_after: int
     friction_step: float
+    obsession_enabled: bool
+    obsession_every: int
+    # Today's obsession (the only creator until midnight), if there is one.
+    obsession: ObsessionOut | None = None
     # Timed mode right now. until: when the running timer (or the cooldown) ends.
     state: TimerStateName
     until: datetime | None
@@ -73,6 +78,8 @@ class ExperimentsIn(BaseModel):
     friction_enabled: bool | None = None
     friction_after: _int("friction_after")  # type: ignore[valid-type]
     friction_step: _float("friction_step")  # type: ignore[valid-type]
+    obsession_enabled: bool | None = None
+    obsession_every: _int("obsession_every")  # type: ignore[valid-type]
 
 
 class TimerIn(BaseModel):
@@ -87,3 +94,7 @@ class CookIn(BaseModel):
 class CookOut(BaseModel):
     collection_id: int
     name: str
+
+
+class ObsessionIn(BaseModel):
+    video_id: int

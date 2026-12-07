@@ -18,6 +18,8 @@ front end does the rest.
 
 from __future__ import annotations
 
+import logging
+import random
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -28,14 +30,22 @@ from sqlalchemy.orm import Session
 from app.db import utcnow
 from app.models import (
     COLLECTION_CUSTOM,
+    DISLIKE,
     Collection,
+    Creator,
     ExperimentSettings,
     RecipeVerdict,
+    Source,
     User,
     Verdict,
+    Video,
     View,
 )
-from app.services import collections
+from app.services import collections, sources
+from app.services.importer_client import ImporterClient, ImporterError
+from app.services.visibility import Rule
+
+log = logging.getLogger(__name__)
 
 STATE_OFF = "off"  # timed mode isn't on: nothing is blocked
 STATE_NEEDS_TIMER = "needs_timer"  # on, but no timer yet: set one to watch
@@ -63,6 +73,8 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "friction_enabled": (False, None, None),
     "friction_after": (20, 1, 500),
     "friction_step": (0.5, 0.1, 3.0),
+    "obsession_enabled": (False, None, None),
+    "obsession_every": (5, 2, 20),
 }
 LABELS = {
     "timer_max_minutes": "The longest timer",
@@ -75,9 +87,11 @@ LABELS = {
     "allowance_daily": "The daily allowance",
     "friction_after": "The number of items before slowing down",
     "friction_step": "The extra wait",
+    "obsession_every": "The number of likes",
 }
 TIMED_FIELDS = ("timed_enabled", "timer_max_minutes", "cooldown_minutes")
 ALLOWANCE_FIELDS = ("allowance_enabled", "allowance_daily")
+OBSESSION_FIELDS = ("obsession_enabled", "obsession_every")
 
 
 def limit(field: str) -> tuple[float, float]:
@@ -255,6 +269,10 @@ def update(
 
     if changing(TIMED_FIELDS) and timer_state(user, row, now).locked:
         raise LockedError("Timed mode can't be changed until the timer and its cooldown are over.")
+    if obsession_for(db, user, row, now) is not None and (
+        changing(OBSESSION_FIELDS) or changes.get("cook_enabled") is True
+    ):
+        raise LockedError("Obsession mode can't be changed until midnight.")
     if changing(ALLOWANCE_FIELDS):
         today = allowance_for(db, user, row, now)
         if today is not None and today.used_up:
@@ -264,6 +282,11 @@ def update(
         if low is not None and high is not None and not low <= float(value) <= high:  # type: ignore[arg-type]
             raise ExperimentError(f"{LABELS[field]} must be {low:g} to {high:g}.")
         setattr(row, field, value)
+    # Cook one and obsession mode both ask after a few likes: only one at a time.
+    if changes.get("obsession_enabled") is True:
+        row.cook_enabled = False
+    elif changes.get("cook_enabled") is True:
+        row.obsession_enabled = False
     if not row.timed_enabled:
         # Off: forget any old timer, so turning it on again starts fresh.
         row.timer_ends_at = None
@@ -348,3 +371,178 @@ def allowance_page(db: Session, user: User | None, kind: str, have: set[int], pa
     if left <= 0:
         raise AllowanceUsedUp(today)
     return min(page, left)
+
+
+# --- obsession mode ---------------------------------------------------------------------
+
+# Fetching more of the creator: at most every FETCH_GAP, only while fewer than
+# FETCH_WHEN_UNSEEN of their videos are new to the user, each fetch twice as deep as the
+# last, up to MAX_DEPTH (then the feed just loops what there is).
+FETCH_GAP = timedelta(minutes=3)
+FETCH_WHEN_UNSEEN = 10
+MAX_DEPTH = 1000
+LOOP_GAP = 5  # when looping, don't repeat any of the last few videos
+
+
+@dataclass(frozen=True)
+class Obsession:
+    creator: Creator
+    until: datetime
+
+
+def obsession_for(
+    db: Session,
+    user: User | None,
+    row: ExperimentSettings | None = None,
+    now: datetime | None = None,
+) -> Obsession | None:
+    """The creator this user is obsessed with today, or None."""
+    if user is None or not user.experimental:
+        return None
+    row = row or db.get(ExperimentSettings, user.id)
+    if row is None or row.obsession_creator_id is None or row.obsession_until is None:
+        return None
+    if (now or utcnow()) >= row.obsession_until:
+        return None
+    creator = db.get(Creator, row.obsession_creator_id)
+    return Obsession(creator, row.obsession_until) if creator is not None else None
+
+
+def start_obsession(
+    db: Session, user: User, video_id: int, now: datetime | None = None
+) -> tuple[ExperimentSettings, Obsession]:
+    """Make the creator of this (liked) video the only one until midnight."""
+    from app.services import feed  # here: it imports a lot
+
+    _allowed(user)
+    row = get_settings(db, user)
+    now = now or utcnow()
+    if not row.obsession_enabled:
+        raise ExperimentError("Obsession mode isn't on.")
+    if obsession_for(db, user, row, now) is not None:
+        raise LockedError("You already have an obsession today.")
+    video = feed.viewable_video(db, user, video_id)
+    if video is None or video.creator_id is None:
+        raise NotFoundError("Not found.")
+    row.obsession_creator_id = video.creator_id
+    row.obsession_until = day_bounds(now)[1]
+    row.obsession_depth = 0
+    row.obsession_fetched_at = None
+    row.obsession_job_id = None
+    db.add(row)
+    db.commit()
+    obsession = obsession_for(db, user, row, now)
+    assert obsession is not None
+    return row, obsession
+
+
+def _ordered_ids(raw: str | None) -> list[int]:
+    """'1,2,3' -> [1, 2, 3], keeping the order (the last ones are the most recent)."""
+    if not raw:
+        return []
+    return [int(p) for p in raw.split(",") if p.strip().isdigit() and len(p.strip()) <= 9][-450:]
+
+
+def obsession_feed(
+    db: Session,
+    user: User,
+    rule: Rule,
+    obsession: Obsession,
+    exclude: str | None,
+    page: int,
+) -> tuple[list[Video], int]:
+    """A page of the obsession feed and how many of the creator's videos are new to the
+    user. First everything the app doesn't have yet (new to the user first, then ones
+    they've watched or liked; never disliked ones), most popular first. Once it has them
+    all, it loops: a shuffle of the lot, leaving out the last few shown."""
+    from app.services import feed  # here: it imports a lot
+
+    disliked = select(Verdict.video_id).where(Verdict.user_id == user.id, Verdict.value == DISLIKE)
+    videos = list(
+        db.scalars(
+            feed.visible_videos(rule)
+            .where(Video.creator_id == obsession.creator.id, Video.id.not_in(disliked))
+            .order_by(Video.popularity.desc().nulls_last(), Video.id.desc())
+        )
+    )
+    ids = [v.id for v in videos]
+    seen = set(
+        db.scalars(select(View.video_id).where(View.user_id == user.id, View.video_id.in_(ids)))
+    ) | set(
+        db.scalars(
+            select(Verdict.video_id).where(Verdict.user_id == user.id, Verdict.video_id.in_(ids))
+        )
+    )
+    unseen = sum(1 for v in videos if v.id not in seen)
+    shown = _ordered_ids(exclude)
+    have = set(shown)
+    fresh = [v for v in videos if v.id not in have]
+    if fresh:
+        fresh.sort(key=lambda v: v.id in seen)  # stable: new to the user first
+        return fresh[:page], unseen
+    return _loop(videos, shown, page), unseen
+
+
+def _loop(videos: list[Video], shown: list[int], page: int) -> list[Video]:
+    """A full page of shuffles of all the videos, where none comes back within LOOP_GAP
+    of being shown (or fewer, when there aren't that many)."""
+    if not videos:
+        return []
+    gap = min(LOOP_GAP, len(videos) - 1)
+    recent = shown[-gap:] if gap > 0 else []
+    out: list[Video] = []
+    while len(out) < page:
+        batch = list(videos)
+        random.shuffle(batch)
+        added = 0
+        for video in batch:
+            if gap > 0 and video.id in recent[-gap:]:
+                continue
+            out.append(video)
+            recent.append(video.id)
+            added += 1
+            if len(out) >= page:
+                break
+        if not added:
+            break
+    return out
+
+
+def maybe_fetch_more(
+    db: Session,
+    user: User,
+    obsession: Obsession,
+    importer: ImporterClient,
+    first_limit: int,
+    unseen: int,
+    now: datetime | None = None,
+) -> None:
+    """Ask the importer for more of the creator when it's time (see FETCH_GAP)."""
+    row = get_settings(db, user)
+    now = now or utcnow()
+    depth = row.obsession_depth or 0
+    if depth:
+        if row.obsession_fetched_at and now - row.obsession_fetched_at < FETCH_GAP:
+            return
+        if depth >= MAX_DEPTH or unseen >= FETCH_WHEN_UNSEEN:
+            return
+    creator = obsession.creator
+    source = db.get(Source, creator.source_id)
+    if source is None or not source.is_enabled:
+        return
+    try:
+        if row.obsession_job_id is not None:
+            job = importer.get_job(row.obsession_job_id)
+            if job.get("status") in ("queued", "running"):
+                return
+        url = sources.build_watch_url(source, "creator", creator.handle or creator.name)
+        next_depth = min(MAX_DEPTH, depth * 2) if depth else first_limit
+        job = importer.start_import(url, next_depth)
+        row.obsession_job_id = job.get("id")
+        row.obsession_depth = next_depth
+    except (ImporterError, sources.SourceError) as exc:
+        log.warning("Obsession fetch for creator %s: %s", creator.id, exc)
+        row.obsession_depth = max(depth, first_limit)
+    row.obsession_fetched_at = now
+    db.add(row)
+    db.commit()

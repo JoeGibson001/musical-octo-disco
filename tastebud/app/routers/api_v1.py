@@ -10,12 +10,14 @@ from sqlalchemy import select
 from app.deps import (
     ContentGate,
     DbDep,
+    ImporterDep,
     SettingsDep,
     UserDep,
     ViewerDep,
     allowance_page,
     client_ip,
     csrf_protect,
+    obsession_guard,
 )
 from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
@@ -27,9 +29,10 @@ from app.schemas.feed import (
     VideoOut,
     ViewIn,
     ViewOut,
+    obsession_out,
 )
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, collections, feed, taste, users, verdicts, visibility
+from app.services import auth, collections, experiments, feed, taste, users, verdicts, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -138,6 +141,7 @@ def get_feed(
     viewer: ViewerDep,
     db: DbDep,
     settings: SettingsDep,
+    importer: ImporterDep,
     filter: str | None = None,
     cursor: str | None = None,
     exclude: str | None = None,
@@ -157,6 +161,11 @@ def get_feed(
     seed (for shuffle) override them. Only-new feeds page by exclusion (next_cursor
     'more': send exclude like the main feed).
     """
+    obsession = experiments.obsession_for(db, viewer.user) if viewer.user else None
+    if obsession is not None:
+        return _obsession_feed(
+            viewer.user, db, settings, importer, obsession, filter, exclude, limit
+        )
     view = None
     try:
         flt = feed.parse_filter(filter)
@@ -205,6 +214,40 @@ def get_feed(
     )
 
 
+def _obsession_feed(
+    user: User,
+    db: DbDep,
+    settings: SettingsDep,
+    importer: ImporterDep,
+    obsession: experiments.Obsession,
+    filter: str | None,
+    exclude: str | None,
+    limit: int,
+) -> FeedOut:
+    """Experimental obsession mode: only the creator's videos until midnight, watched and
+    liked ones too, looping in a shuffle once the app has them all. Asks the importer for
+    more of the creator as it goes."""
+    if filter:
+        obsession_guard(db, user, None)  # 423: nothing else until midnight
+    rule = visibility.rule_for(db, user)
+    videos, unseen = experiments.obsession_feed(
+        db, user, rule, obsession, exclude, max(1, min(limit, feed.PAGE_SIZE * 3))
+    )
+    experiments.maybe_fetch_more(
+        db, user, obsession, importer, settings.request_import_limit, unseen
+    )
+    ids = [v.id for v in videos]
+    mine = verdicts.verdicts_for(db, user.id, ids)
+    hearts = collections.favourite_ids(db, user.id, ids)
+    return FeedOut(
+        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts) for v in videos],
+        next_cursor="more",
+        filter=None,
+        title=None,
+        obsession=obsession_out(obsession.creator, obsession.until),
+    )
+
+
 def _video_or_404(db: DbDep, user: User | None, video_id: int) -> Video:
     video = feed.viewable_video(db, user, video_id)
     if video is None:
@@ -217,6 +260,7 @@ def _video_or_404(db: DbDep, user: User | None, video_id: int) -> Video:
 )
 def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     video = _video_or_404(db, viewer.user, video_id)
+    obsession_guard(db, viewer.user, video.creator_id)
     if viewer.user is None:
         return VideoOut.from_video(video)
     mine = verdicts.get_verdict(db, viewer.user.id, video.id)

@@ -164,6 +164,12 @@ export class Player {
         if (first) this.root.scrollTop = 0;
         this.options.onPage?.(data);
         this.setStatus(this.nextCursor ? "more" : this.items.length ? "end" : "empty");
+        // Obsession mode with nothing to show yet: more of the creator is on its way.
+        if (data.obsession && !data.items.length) {
+          setTimeout(() => {
+            if (generation === this.generation) this.loadMore();
+          }, 5000);
+        }
         return data;
       })
       .catch((err) => {

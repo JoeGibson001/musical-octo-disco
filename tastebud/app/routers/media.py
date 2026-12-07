@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import FileResponse
 
-from app.deps import ContentGate, DbDep, SettingsDep, ViewerDep
+from app.deps import ContentGate, DbDep, SettingsDep, ViewerDep, obsession_guard
 from app.models import Creator
 from app.services import feed, media, recipes, visibility
 
@@ -39,6 +39,7 @@ def video_file(video_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDe
     video = feed.viewable_video(db, viewer.user, video_id)
     if video is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    obsession_guard(db, viewer.user, video.creator_id)
     path = _resolve(settings.media_dir, video.file_path)
     return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": CACHE_CONTROL})
 
@@ -48,6 +49,7 @@ def thumb_file(video_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDe
     video = feed.viewable_video(db, viewer.user, video_id)
     if video is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    obsession_guard(db, viewer.user, video.creator_id)
     path = _resolve(settings.media_dir, video.thumb_path)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": CACHE_CONTROL})
 
@@ -60,6 +62,7 @@ def avatar_file(
     creator = db.get(Creator, creator_id)
     if creator is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    obsession_guard(db, viewer.user, creator.id)
     user = viewer.user
     super_admin = user is not None and user.is_super_admin
     if not super_admin and not visibility.rule_for(db, user).allows(creator.source_id):
@@ -80,6 +83,7 @@ def recipe_thumb_file(
     recipe_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDep
 ) -> FileResponse:
     """A recipe's photo, for viewers who can see the recipe."""
+    obsession_guard(db, viewer.user, None)
     recipe = recipes.viewable_recipe(db, viewer.user, recipe_id)
     if recipe is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")

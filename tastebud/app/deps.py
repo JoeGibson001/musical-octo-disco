@@ -108,6 +108,31 @@ def content_gate(viewer: ViewerDep, db: DbDep) -> None:
 ContentGate = Depends(content_gate)
 
 
+def obsession_guard(db: Session, user: User | None, creator_id: int | None) -> None:
+    """Experimental obsession mode: anything not by the obsession creator is 423 (with
+    who it is and until when) until midnight. creator_id None: not a video at all."""
+    obsession = experiments.obsession_for(db, user)
+    if obsession is None or obsession.creator.id == creator_id:
+        return
+    creator = obsession.creator
+    raise HTTPException(
+        status.HTTP_423_LOCKED,
+        {
+            "code": "obsession",
+            "creator_id": creator.id,
+            "name": f"@{creator.handle}" if creator.handle else creator.name,
+            "until": obsession.until.isoformat(),
+        },
+    )
+
+
+def not_obsessed(viewer: ViewerDep, db: DbDep) -> None:
+    obsession_guard(db, viewer.user, None)
+
+
+NotObsessed = Depends(not_obsessed)
+
+
 def allowance_page(db: Session, user: User | None, kind: str, have: set[int], page: int) -> int:
     """Experimental daily allowance: the size of the next main feed page, or 423 when
     today's allowance is used up (counting what the app already has)."""

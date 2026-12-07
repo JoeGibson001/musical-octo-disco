@@ -51,6 +51,11 @@ export function initExperiments(options) {
   window.addEventListener("tastebud:locked", () => {
     refresh().then(() => showLock(true));
   });
+  // Obsession mode: anything else was refused, so back to the obsession feed.
+  window.addEventListener("tastebud:obsession", (event) => {
+    refresh();
+    hooks.onObsessionBlocked?.(event.detail);
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && data) refresh();
   });
@@ -78,6 +83,7 @@ function set(next) {
   );
   fade.configure(data?.fade_enabled ? { userId, rate: data.fade_rate, restoreMinutes: data.fade_restore_minutes } : null);
   if (!data?.cook_enabled) liked.video = liked.recipe = [];
+  if (!data?.obsession_enabled || data?.obsession) obsessLiked = [];
   if (!blocking()) hideLock();
   else if (lock) renderLock();
   clearInterval(ticker);
@@ -103,6 +109,14 @@ function tick() {
   shrink.tick(Boolean(free && hooks.isWatching?.()));
   fade.tick(Boolean(free && hooks.isBrowsing?.()));
   if (!data) return;
+  if (data.obsession && serverNow() >= Date.parse(data.obsession.until)) {
+    // Midnight: the obsession is over, so the normal feed comes back.
+    data = { ...data, obsession: null };
+    renderPill();
+    refresh();
+    hooks.onObsessionEnded?.();
+    return;
+  }
   if (data.until && serverNow() >= untilMs()) {
     // The timer (or the cooldown) just ended.
     data = { ...data, until: null };
@@ -130,7 +144,22 @@ function clock(ms) {
   return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+function renderObsessionPill() {
+  const pill = document.getElementById("obsession-pill");
+  if (!pill) return;
+  const obsession = data?.obsession;
+  pill.hidden = !obsession || Boolean(lock);
+  if (!obsession || pill.dataset.creator === `${obsession.creator_id}`) return;
+  pill.dataset.creator = obsession.creator_id;
+  pill.replaceChildren(
+    el("img", { src: obsession.avatar_url, alt: "", decoding: "async" }),
+    el("span", {}, `Only ${obsession.name} today`),
+  );
+  pill.setAttribute("aria-label", `Obsession mode: only ${obsession.name} until midnight`);
+}
+
 function renderPill() {
+  renderObsessionPill();
   const pill = document.getElementById("timer-pill");
   if (!pill) return;
   const running = data?.state === "running" && data.until && !lock;
@@ -308,6 +337,7 @@ let picker = null;
 /** A like, dislike or undo in a feed (kind: "video" or "recipe"). After every
  * cook_every likes, asks which one you'll cook. */
 export function noteVerdict(kind, item, value) {
+  if (kind === "video") noteObsessionVerdict(item, value);
   if (!data?.cook_enabled || !item) return;
   liked[kind] = liked[kind].filter((x) => x.id !== item.id);
   if (value !== "like") return;
@@ -362,6 +392,90 @@ function showCookPicker(kind, items) {
       { className: "cook-box" },
       el("h2", {}, "Which one will you cook?"),
       el("p", { className: "muted small" }, `You liked these ${items.length}. Pick one for your To cook collection.`),
+      el("div", { className: "cook-tiles" }, ...tiles),
+      el("button", { type: "button", className: "button small", onClick: close }, "None of these"),
+    ),
+  );
+  document.body.append(picker);
+}
+
+// --- obsession mode ----------------------------------------------------------------------
+
+let obsessLiked = [];
+
+/** The obsession the feed says is on (it may have started on another device). */
+export function noteObsession(obsession) {
+  if (!data || (data.obsession?.creator_id ?? null) === (obsession?.creator_id ?? null)) return;
+  data = { ...data, obsession: obsession || null };
+  renderPill();
+}
+
+function noteObsessionVerdict(item, value) {
+  if (!data?.obsession_enabled || data.obsession || !item) return;
+  obsessLiked = obsessLiked.filter((x) => x.id !== item.id);
+  if (value !== "like" || !item.creator) return;
+  obsessLiked.push(item);
+  if (obsessLiked.length >= data.obsession_every && !lock) {
+    const items = obsessLiked;
+    obsessLiked = [];
+    setTimeout(() => showObsessionPicker(items), 350);
+  }
+}
+
+function showObsessionPicker(items) {
+  if (picker || lock || data?.obsession) return;
+  // One tile per creator, with the most recent like's thumbnail.
+  const byCreator = new Map();
+  for (const item of [...items].reverse()) if (!byCreator.has(item.creator.id)) byCreator.set(item.creator.id, item);
+  closeOverlay();
+  hooks.pause?.();
+  const close = () => {
+    picker?.remove();
+    picker = null;
+    hooks.resume?.();
+  };
+  const tiles = [...byCreator.values()].map((item) => {
+    const creator = item.creator;
+    const name = `@${creator.handle || creator.name}`;
+    return el(
+      "button",
+      {
+        type: "button",
+        className: "cook-tile obsession-tile",
+        onClick: async (event) => {
+          const tile = event.currentTarget;
+          tile.disabled = true;
+          try {
+            set(await api("POST", "/experiments/obsession", { video_id: item.id }));
+            picker?.remove();
+            picker = null;
+            toast(`Only ${name} until midnight.`);
+            hooks.onObsessionStarted?.();
+          } catch (err) {
+            tile.disabled = false;
+            toast(err instanceof ApiError ? err.message : "Could not start that.");
+          }
+        },
+      },
+      item.thumb_url
+        ? el("img", { src: item.thumb_url, alt: "", loading: "lazy", decoding: "async" })
+        : el("span", { className: "cook-tile-empty" }, "\u{1F37D}"),
+      el(
+        "span",
+        { className: "obsession-who" },
+        creator.avatar_url ? el("img", { className: "avatar", src: creator.avatar_url, alt: "", decoding: "async" }) : null,
+        el("span", {}, name),
+      ),
+    );
+  });
+  picker = el(
+    "div",
+    { className: "cook-pick", role: "dialog", "aria-modal": "true", "aria-label": "Obsession mode" },
+    el(
+      "div",
+      { className: "cook-box" },
+      el("h2", {}, "Who's your obsession?"),
+      el("p", { className: "muted small" }, "Pick one. Until midnight your feed is only them, and nothing else opens."),
       el("div", { className: "cook-tiles" }, ...tiles),
       el("button", { type: "button", className: "button small", onClick: close }, "None of these"),
     ),
@@ -443,6 +557,8 @@ export function experimentsSettings({ videos }) {
         ? `Used up for today, so it's locked until midnight.`
         : `${data.allowance_used} of ${data.allowance_daily} used today.`;
     }
+    const obsessed = data.obsession;
+    const obsessionNote = obsessed ? `Only ${obsessed.name} until midnight, so it's locked until then.` : null;
     const parts = [
       el("p", { className: "muted small" }, "Ways to browse a bit less. They're still being tried out, so they may change."),
       ...feature({
@@ -475,6 +591,7 @@ export function experimentsSettings({ videos }) {
         on: "Cook one is on.",
         off: "Cook one is off.",
         fields: [["cook_every", "Ask after this many likes"]],
+        locked: Boolean(obsessed),
       }),
       ...feature({
         key: "friction",
@@ -501,6 +618,16 @@ export function experimentsSettings({ videos }) {
     ];
     if (videos) {
       parts.push(
+        ...feature({
+          key: "obsession",
+          label: "Obsession mode",
+          hint: "After every few likes, pick one creator. Until midnight the feed is only them, more of them are fetched as you go, and nothing else opens.",
+          on: "Obsession mode is on, so Cook one is off.",
+          off: "Obsession mode is off.",
+          fields: [["obsession_every", "Ask after this many likes"]],
+          note: obsessionNote,
+          locked: Boolean(obsessed),
+        }),
         ...feature({
           key: "shrink",
           label: "Shrinking videos",

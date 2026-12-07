@@ -46,4 +46,14 @@ class ExperimentSettings(Base):
     friction_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     friction_after: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
     friction_step: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    # Obsession mode: after every obsession_every likes, pick a creator; until midnight
+    # (Sydney) the feed is only them. The app keeps fetching more of them, each fetch
+    # looking twice as deep (obsession_depth) as the last.
+    obsession_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    obsession_every: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    obsession_creator_id: Mapped[int | None] = mapped_column(Integer)
+    obsession_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    obsession_depth: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    obsession_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    obsession_job_id: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

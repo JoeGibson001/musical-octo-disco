@@ -17,6 +17,7 @@ import {
   frictionDelay,
   initExperiments,
   loadExperiments,
+  noteObsession,
   noteVerdict,
   showVeil,
 } from "./experiments.js";
@@ -119,6 +120,7 @@ const player = new Player($("feed"), {
   ],
   onPage: (data) => {
     state.newOnly = Boolean(data.new_only);
+    if (state.user) noteObsession(data.obsession);
     if (data.filter) setFilterChip(data.title || "Filtered");
   },
   allowanceMessage: (err) => allowanceMessage(err),
@@ -422,6 +424,7 @@ const deck = new RecipeDeck($("recipes"), {
   onCategory: (title) => setCategoryChip(title),
   onPage: (data) => {
     state.newOnly = Boolean(data.new_only);
+    if (state.user) noteObsession(data.obsession);
   },
   onMatch: (item, users) => {
     if (!state.user) return;
@@ -799,6 +802,15 @@ function setMe(me) {
 initExperiments({
   onLocked: () => player.pause(),
   onUnlocked: () => route(),
+  // Obsession mode: picked, over at midnight, or something else was refused.
+  onObsessionStarted: () => go(null),
+  onObsessionEnded: () => {
+    if (state.mode === "videos" && !state.filter) route();
+  },
+  onObsessionBlocked: (detail) => {
+    toast(`Only ${detail.name} until midnight.`);
+    if (state.videos && (state.mode !== "videos" || state.filter)) go(null);
+  },
   logout: () => logout(),
   pause: () => player.currentVideo?.pause(),
   resume: () => resumeVideo(),

@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.28 - 7 Dec 2026
+
+- New experimental feature, Obsession mode (Settings > Experimental features, with videos on): after every few likes, pick one creator from a grid. Until midnight the feed is only them, watched and liked videos included, and nothing else opens. More of their videos are fetched as you go, and when there's nothing new the feed loops in a shuffle. It replaces Cook one while it's on.
+
 ## 0.1.27 - 7 Dec 2026
 
 - Video captions show only the creator's profile picture and username; the title is in the info sheet.

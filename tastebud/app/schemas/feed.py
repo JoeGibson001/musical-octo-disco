@@ -122,6 +122,15 @@ class VideoOut(BaseModel):
         )
 
 
+class ObsessionOut(BaseModel):
+    """Experimental obsession mode: the only creator in the feed until `until`."""
+
+    creator_id: int
+    name: str  # @handle, or the name if there's no handle
+    avatar_url: str
+    until: datetime
+
+
 class FeedOut(BaseModel):
     items: list[VideoOut]
     next_cursor: str | None
@@ -131,6 +140,8 @@ class FeedOut(BaseModel):
     # Collections and moods: the sort in use and whether it shows only new ones.
     sort: str | None = None
     new_only: bool | None = None
+    # Set while the experimental obsession mode is on: the feed is only this creator.
+    obsession: ObsessionOut | None = None
 
 
 VisibilityMode = Literal["all", "all_except", "only"]
@@ -210,3 +221,12 @@ class ScoreOut(BaseModel):
     dislikes: int
     score: float
     hidden: bool = False
+
+
+def obsession_out(creator: Creator, until: datetime) -> ObsessionOut:
+    return ObsessionOut(
+        creator_id=creator.id,
+        name=f"@{creator.handle}" if creator.handle else creator.name,
+        avatar_url=f"/media/avatars/{creator.id}",
+        until=until,
+    )

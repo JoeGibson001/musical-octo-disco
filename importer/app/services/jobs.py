@@ -5,11 +5,12 @@ metadata JSON to the media volume, registers each video with tastebud, and
 sends fresh metrics for videos it already has (while they're younger than
 METRICS_REFRESH_DAYS).
 
-Watch jobs (kind "watch") check a watch: the first check takes the most recent
-INITIAL_IMPORT_LIMIT videos; later ones stop downloading once they reach a few
-videos in a row they already have, but still refresh metrics for the rest of
-the listing. When a watch job ends, the watch, its source's rate-limit cooldown
-and the day's schedule are updated.
+Watch jobs (kind "watch") check a watch: they download up to INITIAL_IMPORT_LIMIT
+(first check) or WATCH_CHECK_LIMIT (later checks) videos they don't have yet,
+listing further back until they find that many, reach the end of the listing or
+have looked WATCH_SCAN_MAX deep, and refresh metrics for the ones they have.
+When a watch job ends, the watch, its source's rate-limit cooldown and the day's
+schedule are updated.
 """
 
 from __future__ import annotations
@@ -253,29 +254,19 @@ class JobRunner(RecipeJobsMixin):
         self._retry_unregistered(db, write_log)
         self._backfill_thumbs(db, write_log)
         limit = job.max_items or self.settings.default_import_limit
-        listing = downloader.list(job.url, limit)
-        job.found = len(listing.entries)
-        write_log(f"Found {job.found} video(s).")
-        stop_after = self._stop_after(db, job)
         refresh: list[tuple[Download, dict[str, int | None]]] = []
-        seen_in_a_row = 0
-        looking = True
         already_had: list[Download] = []
-        for entry in listing.entries:
-            seen = self._handle_entry(
-                db,
-                job,
-                downloader,
-                entry,
-                refresh,
-                write_log,
-                download=looking,
-                already_had=already_had,
-            )
-            seen_in_a_row = seen_in_a_row + 1 if seen else 0
-            if looking and stop_after and seen_in_a_row >= stop_after:
-                looking = False
-                write_log("Reached videos already imported; only refreshing metrics now.")
+        if job.kind == JOB_KIND_WATCH:
+            self._scan_watch(db, job, downloader, limit, refresh, already_had, write_log)
+        else:
+            # A one-off import: everything in the listing, up to the limit.
+            listing = downloader.list(job.url, limit)
+            job.found = len(listing.entries)
+            write_log(f"Found {job.found} video(s).")
+            for entry in listing.entries:
+                self._handle_entry(
+                    db, job, downloader, entry, refresh, write_log, already_had=already_had
+                )
         self._backfill_avatars(db, job, downloader, already_had, write_log)
         if refresh:
             self._send_metrics(db, job, refresh, write_log)
@@ -310,14 +301,60 @@ class JobRunner(RecipeJobsMixin):
         write_log("Network: through the proxy.")
         return True
 
-    def _stop_after(self, db: Session, job: Job) -> int | None:
-        """Later watch checks stop downloading after this many already-imported videos in a row."""
-        if job.kind != JOB_KIND_WATCH or job.watch_id is None:
-            return None
-        watch = db.get(Watch, job.watch_id)
-        if watch is None or not watch.initial_done:
-            return None
-        return max(1, self.settings.stop_after_seen)
+    def _scan_watch(
+        self,
+        db: Session,
+        job: Job,
+        downloader: Downloader,
+        want: int,
+        refresh: list[tuple[Download, dict[str, int | None]]],
+        already_had: list[Download],
+        write_log: LogFn,
+    ) -> None:
+        """Check a watch: download up to `want` videos we don't have yet, listing further
+        back (twice as deep each time) until we have that many, reach the end of the
+        listing, or have looked WATCH_SCAN_MAX deep. Sites that rarely post would
+        otherwise only ever show videos we already have. Videos we already have only
+        get their metrics refreshed."""
+        want = max(1, want)
+        cap = max(want, self.settings.watch_scan_max)
+        depth = want
+        handled: set[tuple[str | None, str | None] | str] = set()
+        while True:
+            listing = downloader.list(job.url, depth)
+            listed = listing.listed if listing.listed is not None else len(listing.entries)
+            for entry in listing.entries:
+                key = (
+                    (entry.platform, entry.external_id)
+                    if entry.platform and entry.external_id
+                    else entry.url
+                )
+                if key in handled:
+                    continue  # already dealt with in a shallower listing
+                handled.add(key)
+                self._handle_entry(
+                    db,
+                    job,
+                    downloader,
+                    entry,
+                    refresh,
+                    write_log,
+                    download=job.new < want,
+                    already_had=already_had,
+                )
+            job.found = len(handled)
+            if job.new >= want:
+                write_log(f"Found {job.new} new video(s) in the latest {job.found}.")
+                return
+            if listing.is_single or listed < depth:
+                write_log(f"Reached the end of the listing ({job.found} video(s)).")
+                return
+            if depth >= cap:
+                write_log(f"Looked {job.found} deep, the most a check looks (WATCH_SCAN_MAX).")
+                return
+            depth = min(depth * 2, cap)
+            write_log(f"{job.new} new so far; looking further back ({depth} deep).")
+            db.commit()
 
     # --- profile pictures -------------------------------------------------------------
 

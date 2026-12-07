@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.23 - 7 Dec 2026
+
+- Watches look further back: instead of only the latest 30 videos (and stopping after three it already had), a check keeps listing further back, twice as deep each time, until it finds `WATCH_CHECK_LIMIT` (30) videos it doesn't have, reaches the end of the listing, or has looked `WATCH_SCAN_MAX` (new, default 1000) deep. Sources that rarely post now fill in their older videos.
+
 ## 0.1.22 - 7 Dec 2026
 
 - Matches: link your account with someone else's (burger > Matches; one of you shows a code, the other enters it) to compare recipe likes. Each link shows how many recipes you both like and how many they like that you haven't judged yet, and opens either as a recipe feed. Liking a recipe a linked account already likes shows an "It's a match!" screen; matches they make while you're away show the next time you open Recipes. Only recipe likes are shared. Either side can unlink.

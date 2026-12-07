@@ -40,10 +40,11 @@ class Settings:
     # How many videos a channel/playlist import takes when no limit is given, and
     # how many a new watch imports on its first check (INITIAL_IMPORT_LIMIT).
     default_import_limit: int = 30
-    # How far down the listing later watch checks look (for new videos and metrics).
+    # How many new videos a later watch check looks for (WATCH_CHECK_LIMIT). A check
+    # keeps listing further back until it finds that many it doesn't have, reaches the
+    # end of the listing, or has looked WATCH_SCAN_MAX deep.
     watch_check_limit: int = 30
-    # Later checks stop downloading after this many videos in a row they already have.
-    stop_after_seen: int = 3
+    watch_scan_max: int = 1000
     # Metrics are refreshed for videos published within this many days.
     metrics_refresh_days: int = 30
     # Recipes (services/recipes.py): seconds between page fetches, how many recipes a
@@ -102,6 +103,7 @@ class Settings:
             max_sleep_interval=float(_env("MAX_SLEEP_INTERVAL", "5") or 5),
             default_import_limit=int(_env("INITIAL_IMPORT_LIMIT", "30") or 30),
             watch_check_limit=int(_env("WATCH_CHECK_LIMIT", "30") or 30),
+            watch_scan_max=int(_env("WATCH_SCAN_MAX", "1000") or 1000),
             metrics_refresh_days=int(_env("METRICS_REFRESH_DAYS", "30") or 30),
             cooldown_hours=float(_env("RATE_LIMIT_COOLDOWN_HOURS", "2") or 2),
             recipe_sleep=float(_env("RECIPE_SLEEP", "3") or 3),

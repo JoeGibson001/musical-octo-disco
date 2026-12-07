@@ -46,6 +46,9 @@ class Listing:
     is_single: bool
     entries: list[ListedEntry]
     title: str | None = None
+    # How many entries the site listed, before any without a link were dropped (so a
+    # caller can tell a full page from the end of the listing). None: len(entries).
+    listed: int | None = None
 
 
 @dataclass
@@ -163,7 +166,9 @@ class YtDlpDownloader:
                         metrics=metrics_from_info(e),
                     )
                 )
-            return Listing(is_single=False, entries=entries, title=info.get("title"))
+            return Listing(
+                is_single=False, entries=entries, title=info.get("title"), listed=len(raw)
+            )
         single = ListedEntry(
             url=info.get("webpage_url") or url,
             platform=platform_of(info),

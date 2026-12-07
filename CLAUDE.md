@@ -271,7 +271,7 @@ A watch is something the importer checks for new videos:
 
 - Watches are added and managed in the admin menu (Watches screen, or "Watch this creator / tag" buttons). A changed URL is matched to a source by host again and starts like a new watch (the first check takes `INITIAL_IMPORT_LIMIT` videos).
 - Each check downloads **only new content**. Use a yt-dlp download archive plus the importer DB, so nothing is downloaded twice and videos an admin deleted aren't fetched again.
-- A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Later checks look `WATCH_CHECK_LIMIT` deep (default 30) and stop downloading after 3 already-seen videos in a row, but still refresh metrics for the rest of the listing.
+- A new watch imports only the most recent `INITIAL_IMPORT_LIMIT` videos (default 30) **(assumed)**, not the full history. Every check downloads up to that many (first check) or `WATCH_CHECK_LIMIT` (later checks, default 30) videos it doesn't have yet, listing further back (twice as deep each time) until it has that many, reaches the end of the listing, or has looked `WATCH_SCAN_MAX` deep (default 1000), because sources that rarely post would otherwise never turn up anything (Joe, 7 Dec 2026). Videos it already has get their metrics refreshed.
 - Watches, the daily schedule (`schedule` table, one row per planned check) and cooldowns live in the importer DB. tastebud's admin API builds creator and tag URLs from the source suffixes and passes them to the importer; a URL watch is matched to a source by host. Cooldowns are keyed by platform (or host for unmatched URL watches).
 
 ### Scheduling (avoiding "too many requests")

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -214,9 +216,19 @@ def test_watch_check_updates_the_watch_and_slot(factory, settings: Settings, h26
         assert watches.create_watch_job(db, watch, settings).max_items == settings.watch_check_limit
 
 
-def test_later_checks_stop_downloading_after_seen_videos(
-    factory, settings: Settings, h264_clip
-) -> None:
+class DepthDownloader(FakeDownloader):
+    """Remembers how deep each listing asked for."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.depths: list[int] = []
+
+    def list(self, url: str, limit: int) -> Listing:
+        self.depths.append(limit)
+        return super().list(url, limit)
+
+
+def test_later_checks_look_past_videos_they_have(factory, settings: Settings, h264_clip) -> None:
     downloader = FakeDownloader(h264_clip, ["s1", "s2", "s3"])
     runner = _runner(factory, settings, downloader, FakeTastebud())
     with factory() as db:
@@ -226,10 +238,45 @@ def test_later_checks_stop_downloading_after_seen_videos(
     downloader.ids = ["n1", "s1", "s2", "s3", "old"]
     job = run_watch(factory, settings, runner, w.id)
     assert job.status == JOB_DONE, job.log
-    assert job.new == 1
-    assert "n1" in downloader.downloaded
+    assert job.new == 2
+    assert {"n1", "old"} <= set(downloader.downloaded)
+    assert "Reached the end of the listing" in job.log
+
+
+def test_checks_list_further_back_until_enough_new(factory, settings: Settings, h264_clip) -> None:
+    settings = replace(settings, default_import_limit=2, watch_check_limit=2, watch_scan_max=8)
+    downloader = DepthDownloader(h264_clip, ["s1", "s2", "s3"])
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    with factory() as db:
+        w = add_watch(db, "andy_cooks")
+    run_watch(factory, settings, runner, w.id)  # takes s1, s2
+    run_watch(factory, settings, runner, w.id)  # s3, at depth 4
+    # A site that rarely posts: everything at the top is old news.
+    downloader.ids = ["s1", "s2", "s3", "o1", "o2", "o3", "o4"]
+    downloader.depths = []
+    downloader.downloaded = []
+    job = run_watch(factory, settings, runner, w.id)
+    assert job.status == JOB_DONE, job.log
+    assert downloader.depths == [2, 4, 8]
+    assert downloader.downloaded == ["o1", "o2"]  # stops at WATCH_CHECK_LIMIT new
+    assert job.new == 2
+    assert "Found 2 new" in job.log
+
+
+def test_checks_stop_at_the_scan_max(factory, settings: Settings, h264_clip) -> None:
+    settings = replace(settings, default_import_limit=10, watch_check_limit=2, watch_scan_max=6)
+    downloader = DepthDownloader(h264_clip, [f"s{i}" for i in range(6)])
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    with factory() as db:
+        w = add_watch(db, "andy_cooks")
+    assert run_watch(factory, settings, runner, w.id).new == 6
+    downloader.ids = [*downloader.ids, "old"]
+    downloader.depths = []
+    job = run_watch(factory, settings, runner, w.id)
+    assert job.status == JOB_DONE, job.log
+    assert downloader.depths == [2, 4, 6]
     assert "old" not in downloader.downloaded
-    assert "only refreshing metrics" in job.log
+    assert "WATCH_SCAN_MAX" in job.log
 
 
 def test_one_off_imports_never_stop_early(factory, settings: Settings, h264_clip) -> None:

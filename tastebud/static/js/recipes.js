@@ -55,6 +55,9 @@ export class RecipeDeck {
    *   openFeed(filter): open another recipe feed ("source:3")
    *   openSave(item): the "save to collection" sheet
    *   emptyMessage(filter): a Node for when there's nothing to show
+   *   allowanceMessage(err): a Node for when today's allowance is used up (experimental)
+   *   onJudged(item, value): a verdict was saved or undone (value null: none)
+   *   onAdvance(): the next card came up
    */
   constructor(root, options) {
     this.root = root;
@@ -95,6 +98,7 @@ export class RecipeDeck {
     this.seed = Math.floor(Math.random() * 1_000_000_000) + 1; // shuffle order for this visit
     this.nextCursor = null;
     this.loading = null;
+    this.allowance = null;
     this.lastVerdict = null;
     this.stack.replaceChildren(el("div", { className: "deck-status" }, el("span", { className: "spinner" })));
     this.renderButtons();
@@ -134,6 +138,13 @@ export class RecipeDeck {
       })
       .catch((err) => {
         if (generation !== this.generation) return null;
+        // Experimental daily allowance: used up, so the feed ends after these cards.
+        if (err?.code === "allowance") {
+          this.allowance = err;
+          this.nextCursor = null;
+          if (!this.current) this.render();
+          return null;
+        }
         if (!this.items.length) {
           this.stack.replaceChildren(
             el(
@@ -158,6 +169,11 @@ export class RecipeDeck {
     const top = this.items[this.index];
     const under = this.items[this.index + 1];
     if (!top) {
+      if (this.allowance) {
+        this.stack.replaceChildren(el("div", { className: "deck-status" }, this.options.allowanceMessage(this.allowance)));
+        this.renderButtons();
+        return;
+      }
       this.stack.replaceChildren(el("div", { className: "deck-status" }, this.options.emptyMessage(this.filter, this.category)));
       this.renderButtons();
       return;
@@ -313,6 +329,7 @@ export class RecipeDeck {
     this.index += 1;
     this.busy = false;
     this.render();
+    this.options.onAdvance?.();
   }
 
   // --- verdicts ------------------------------------------------------------
@@ -328,6 +345,7 @@ export class RecipeDeck {
       const result = await api("PUT", `/recipes/${item.id}/verdict`, { value });
       this.lastVerdict = { item, index, previous: result.previous };
       this.renderButtons();
+      this.options.onJudged?.(item, value);
       if (result.matches?.length) this.options.onMatch?.(item, result.matches);
     } catch (err) {
       item.verdict = before;
@@ -345,6 +363,7 @@ export class RecipeDeck {
       } else {
         await api("DELETE", `/recipes/${last.item.id}/verdict`);
       }
+      this.options.onJudged?.(last.item, last.previous);
       last.item.verdict = last.previous;
       // Put it back on top.
       const at = this.items.indexOf(last.item);

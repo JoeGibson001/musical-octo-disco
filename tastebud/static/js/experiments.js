@@ -4,12 +4,20 @@
 // runs out, a cooldown starts and nothing loads until it ends (the server enforces this:
 // content requests get 423). The settings are locked while a timer or cooldown runs.
 //
-// Shrinking videos: see shrink.js. The settings live on the server with the others.
+// Shrinking videos and fading colour: see wear.js. Cook one: after every few likes, pick
+// one to cook from a grid of them. Growing friction: after a while, each next item
+// waits a little longer behind a dark veil. Daily allowance: the server stops the main
+// feeds; the app shows why (allowanceMessage in app.js). Settings live on the server.
 
 import { api, ApiError } from "./api.js";
 import { el } from "./format.js";
-import { configureShrink, shrinkScale } from "./shrink.js";
+import { IDLE_MS, Wear } from "./wear.js";
 import { closeOverlay, overlayOpen, toast } from "./sheets.js";
+
+const root = document.documentElement;
+const shrink = new Wear("shrink", 0.7, (a) => root.style.setProperty("--video-scale", (1 - a).toFixed(4)));
+const fade = new Wear("fade", 1, (a) => root.style.setProperty("--feed-grey", a.toFixed(4)));
+const MAX_FRICTION_S = 10;
 
 const LAST_TIMER_KEY = "tastebud.timer.last";
 const TIME_FORMAT = new Intl.DateTimeFormat("en-AU", {
@@ -64,11 +72,12 @@ export async function loadExperiments(user) {
 function set(next) {
   data = next;
   if (data) offset = Date.parse(data.now) - Date.now();
-  configureShrink(
-    data?.shrink_enabled
-      ? { userId: hooks.userId?.(), rate: data.shrink_rate, restoreMinutes: data.shrink_restore_minutes }
-      : null,
+  const userId = hooks.userId?.();
+  shrink.configure(
+    data?.shrink_enabled ? { userId, rate: data.shrink_rate, restoreMinutes: data.shrink_restore_minutes } : null,
   );
+  fade.configure(data?.fade_enabled ? { userId, rate: data.fade_rate, restoreMinutes: data.fade_restore_minutes } : null);
+  if (!data?.cook_enabled) liked.video = liked.recipe = [];
   if (!blocking()) hideLock();
   else if (lock) renderLock();
   clearInterval(ticker);
@@ -90,7 +99,9 @@ async function refresh() {
 
 function tick() {
   renderPill();
-  shrinkScale(Boolean(data?.shrink_enabled && !lock && hooks.isWatching?.()));
+  const free = !lock && !picker && !veil;
+  shrink.tick(Boolean(free && hooks.isWatching?.()));
+  fade.tick(Boolean(free && hooks.isBrowsing?.()));
   if (!data) return;
   if (data.until && serverNow() >= untilMs()) {
     // The timer (or the cooldown) just ended.
@@ -251,6 +262,113 @@ function plural(minutes) {
   return `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
+// --- growing friction ------------------------------------------------------------------
+
+let veil = null;
+const frictionKey = () => `tastebud.friction.${hooks.userId?.() ?? "guest"}`;
+
+/** Count one more item (a video or recipe coming on screen) and return how long, in
+ * ms, it should wait. The count starts again after IDLE_MS without browsing. */
+export function frictionDelay() {
+  if (!data?.friction_enabled) return 0;
+  const now = Date.now();
+  let saved = { count: 0, at: 0 };
+  try {
+    saved = JSON.parse(localStorage.getItem(frictionKey()) || "null") || saved;
+  } catch {
+    // start fresh
+  }
+  const count = now - saved.at > IDLE_MS ? 1 : saved.count + 1;
+  localStorage.setItem(frictionKey(), JSON.stringify({ count, at: now }));
+  const over = count - data.friction_after;
+  return over > 0 ? Math.min(MAX_FRICTION_S, over * data.friction_step) * 1000 : 0;
+}
+
+/** A dark veil over the feed that fades away over ms, then done(). Blocks the feed. */
+export function showVeil(ms, done) {
+  veil?.remove();
+  const node = el("div", { className: "friction-veil", "aria-hidden": "true" });
+  node.style.transitionDuration = `${ms}ms`;
+  document.body.append(node);
+  veil = node;
+  void node.getBoundingClientRect();
+  node.classList.add("lifting");
+  setTimeout(() => {
+    node.remove();
+    if (veil === node) veil = null;
+    done?.();
+  }, ms);
+}
+
+// --- cook one ---------------------------------------------------------------------------
+
+const liked = { video: [], recipe: [] };
+let picker = null;
+
+/** A like, dislike or undo in a feed (kind: "video" or "recipe"). After every
+ * cook_every likes, asks which one you'll cook. */
+export function noteVerdict(kind, item, value) {
+  if (!data?.cook_enabled || !item) return;
+  liked[kind] = liked[kind].filter((x) => x.id !== item.id);
+  if (value !== "like") return;
+  liked[kind].push(item);
+  if (liked[kind].length >= data.cook_every && !lock) {
+    const items = liked[kind];
+    liked[kind] = [];
+    // Let the card or video finish moving first.
+    setTimeout(() => showCookPicker(kind, items), 350);
+  }
+}
+
+function showCookPicker(kind, items) {
+  if (picker || lock) return;
+  closeOverlay();
+  hooks.pause?.();
+  const close = () => {
+    picker?.remove();
+    picker = null;
+    hooks.resume?.();
+  };
+  const tiles = items.map((item) =>
+    el(
+      "button",
+      {
+        type: "button",
+        className: "cook-tile",
+        onClick: async (event) => {
+          const tile = event.currentTarget;
+          tile.disabled = true;
+          try {
+            const saved = await api("POST", "/experiments/cook", { kind, id: item.id });
+            toast(`Added to ${saved.name}. Enjoy!`);
+            close();
+          } catch (err) {
+            tile.disabled = false;
+            toast(err instanceof ApiError ? err.message : "Could not save that.");
+          }
+        },
+      },
+      item.thumb_url
+        ? el("img", { src: item.thumb_url, alt: "", loading: "lazy", decoding: "async" })
+        : el("span", { className: "cook-tile-empty" }, "🍽"),
+      el("span", { className: "cook-tile-title" }, item.title || "Untitled"),
+    ),
+  );
+  picker = el(
+    "div",
+    { className: "cook-pick", role: "dialog", "aria-modal": "true", "aria-label": "Cook one" },
+    el(
+      "div",
+      { className: "cook-box" },
+      el("h2", {}, "Which one will you cook?"),
+      el("p", { className: "muted small" }, `You liked these ${items.length}. Pick one for your To cook collection.`),
+      el("div", { className: "cook-tiles" }, ...tiles),
+      el("button", { type: "button", className: "button small", onClick: close }, "None of these"),
+    ),
+  );
+  document.body.append(picker);
+}
+
 // --- Settings > Experimental features -------------------------------------------------
 
 function toggle(label, hint, checked, onChange) {
@@ -278,9 +396,12 @@ function numberField(label, value, { min, max, step = 1 }, onSave) {
   return el("label", {}, label, input);
 }
 
-/** The Settings section. videos: false hides the shrinking videos feature. */
+/** The Settings section. videos: false leaves out video-only features and wording. */
 export function experimentsSettings({ videos }) {
   const box = el("div", { className: "experiments" }, el("p", { className: "muted small" }, "Loading..."));
+  const things = videos ? "videos and recipes" : "recipes";
+  const item = videos ? "video or recipe" : "recipe";
+  const at = (ms) => TIME_FORMAT.format(new Date(ms - offset));
 
   async function save(changes, done) {
     try {
@@ -292,70 +413,105 @@ export function experimentsSettings({ videos }) {
     render();
   }
 
+  // One feature: its switch, a note, and its number fields (shown while it's on).
+  // fields: [[name, label, step]]
+  function feature({ key, label, hint, on, off, fields, note = null, locked = false }) {
+    const enabled = data[`${key}_enabled`];
+    const sw = toggle(label, hint, enabled, (value) => save({ [`${key}_enabled`]: value }, value ? on : off));
+    const inputs = fields.map(([name, text, step = 1]) => {
+      const [min, max] = data.limits[name];
+      return numberField(text, data[name], { min, max, step }, (v) => save({ [name]: v }, "Saved."));
+    });
+    const group = el("div", { className: "form experiment-fields", hidden: !enabled }, ...inputs);
+    if (locked) for (const input of [sw, group].flatMap((n) => [...n.querySelectorAll("input")])) input.disabled = true;
+    return [sw, note ? el("p", { className: "muted small experiment-note" }, note) : null, group];
+  }
+
   function render() {
     if (!data) {
       box.replaceChildren(el("p", { className: "muted small" }, "Experimental features aren't available right now."));
       return;
     }
-    const limits = data.limits;
-    const locked = data.locked;
-    const timedFields = el(
-      "div",
-      { className: "form experiment-fields", hidden: !data.timed_enabled },
-      numberField("Longest timer (minutes)", data.timer_max_minutes, { min: 1, max: limits.timer_max_minutes }, (v) =>
-        save({ timer_max_minutes: v }, "Saved."),
-      ),
-      numberField("Cooldown after the timer (minutes)", data.cooldown_minutes, { min: 0, max: limits.cooldown_minutes }, (v) =>
-        save({ cooldown_minutes: v }, "Saved."),
-      ),
-    );
-    const timed = toggle(
-      "Timed mode",
-      "Set a timer before you browse. When it runs out, nothing loads until the cooldown is over.",
-      data.timed_enabled,
-      (on) => save({ timed_enabled: on }, on ? "Timed mode is on. Close Settings to set a timer." : "Timed mode is off."),
-    );
-    if (locked) {
-      for (const input of [timed, timedFields].flatMap((n) => [...n.querySelectorAll("input")])) input.disabled = true;
+    const timedNote = !data.locked
+      ? null
+      : data.state === "running"
+        ? `Locked while your timer runs (until ${at(untilMs())}) and during the cooldown after it.`
+        : `Locked until the cooldown ends at ${at(untilMs())}.`;
+    let allowanceNote = null;
+    if (data.allowance_enabled && data.allowance_used !== null) {
+      allowanceNote = data.allowance_locked
+        ? `Used up for today, so it's locked until midnight.`
+        : `${data.allowance_used} of ${data.allowance_daily} used today.`;
     }
     const parts = [
       el("p", { className: "muted small" }, "Ways to browse a bit less. They're still being tried out, so they may change."),
-      timed,
-      locked
-        ? el(
-            "p",
-            { className: "muted small" },
-            data.state === "running"
-              ? `Locked while your timer runs (until ${TIME_FORMAT.format(new Date(untilMs() - offset))}) and during the cooldown after it.`
-              : `Locked until the cooldown ends at ${TIME_FORMAT.format(new Date(untilMs() - offset))}.`,
-          )
-        : null,
-      timedFields,
+      ...feature({
+        key: "timed",
+        label: "Timed mode",
+        hint: "Set a timer before you browse. When it runs out, nothing loads until the cooldown is over.",
+        on: "Timed mode is on. Close Settings to set a timer.",
+        off: "Timed mode is off.",
+        fields: [
+          ["timer_max_minutes", "Longest timer (minutes)"],
+          ["cooldown_minutes", "Cooldown after the timer (minutes)"],
+        ],
+        note: timedNote,
+        locked: data.locked,
+      }),
+      ...feature({
+        key: "allowance",
+        label: "Daily allowance",
+        hint: `At most this many new ${things} a day in the main feed. Your collections stay open, and it starts again at midnight.`,
+        on: "Daily allowance is on.",
+        off: "Daily allowance is off.",
+        fields: [["allowance_daily", `New ${things} a day`]],
+        note: allowanceNote,
+        locked: data.allowance_locked,
+      }),
+      ...feature({
+        key: "cook",
+        label: "Cook one",
+        hint: "After every few likes, pick the one you'll actually cook. It goes into a To cook collection.",
+        on: "Cook one is on.",
+        off: "Cook one is off.",
+        fields: [["cook_every", "Ask after this many likes"]],
+      }),
+      ...feature({
+        key: "friction",
+        label: "Slowing down",
+        hint: `After a while, each next ${item} takes a little longer to appear. It starts again after 5 minutes away.`,
+        on: "Slowing down is on.",
+        off: "Slowing down is off.",
+        fields: [
+          ["friction_after", `Start after this many ${things}`],
+          ["friction_step", "Extra wait each time (seconds)", 0.1],
+        ],
+      }),
+      ...feature({
+        key: "fade",
+        label: "Fading colour",
+        hint: "The feed slowly loses its colour as you browse. After 5 minutes away the colour comes back.",
+        on: "The feed will slowly lose its colour as you browse.",
+        off: "Fading colour is off.",
+        fields: [
+          ["fade_rate", "Fade rate (% of the colour per minute)", 0.1],
+          ["fade_restore_minutes", "Time for the colour to come back (minutes)"],
+        ],
+      }),
     ];
     if (videos) {
       parts.push(
-        toggle(
-          "Shrinking videos",
-          "Videos slowly get smaller as you watch, with black bars around them. After 5 minutes without videos they grow back.",
-          data.shrink_enabled,
-          (on) => save({ shrink_enabled: on }, on ? "Videos will slowly shrink as you watch." : "Shrinking videos is off."),
-        ),
-        el(
-          "div",
-          { className: "form experiment-fields", hidden: !data.shrink_enabled },
-          numberField(
-            "Shrink rate (% of the screen per minute of watching)",
-            data.shrink_rate,
-            { min: limits.shrink_rate_min, max: limits.shrink_rate_max, step: 0.1 },
-            (v) => save({ shrink_rate: v }, "Saved."),
-          ),
-          numberField(
-            "Time to grow back to full size (minutes)",
-            data.shrink_restore_minutes,
-            { min: 1, max: limits.shrink_restore_minutes },
-            (v) => save({ shrink_restore_minutes: v }, "Saved."),
-          ),
-        ),
+        ...feature({
+          key: "shrink",
+          label: "Shrinking videos",
+          hint: "Videos slowly get smaller as you watch, with black bars around them. After 5 minutes without videos they grow back.",
+          on: "Videos will slowly shrink as you watch.",
+          off: "Shrinking videos is off.",
+          fields: [
+            ["shrink_rate", "Shrink rate (% of the screen per minute of watching)", 0.1],
+            ["shrink_restore_minutes", "Time to grow back to full size (minutes)"],
+          ],
+        }),
       );
     }
     box.replaceChildren(...parts.filter(Boolean));

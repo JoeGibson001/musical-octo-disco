@@ -31,4 +31,19 @@ class ExperimentSettings(Base):
     shrink_rate: Mapped[float] = mapped_column(Float, default=1.0, server_default="1.0")
     # How long it takes to grow back to full size (after 5 minutes without videos).
     shrink_restore_minutes: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    # Fading colour: the feed loses colour as you browse (percent a minute), like shrinking.
+    fade_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    fade_rate: Mapped[float] = mapped_column(Float, default=2.0, server_default="2.0")
+    fade_restore_minutes: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
+    # Cook one: after every cook_every likes, pick one to cook (added to "To cook").
+    cook_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    cook_every: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    # Daily allowance: this many new videos and recipes a day in the main feeds.
+    allowance_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    allowance_daily: Mapped[int] = mapped_column(Integer, default=40, server_default="40")
+    # Growing friction: after friction_after items, each next one waits friction_step
+    # seconds longer (the front end does it).
+    friction_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    friction_after: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
+    friction_step: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

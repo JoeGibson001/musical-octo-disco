@@ -109,13 +109,13 @@ Core tables (names indicative):
 - `video_metrics`: video_id, view_count, like_count, comment_count, repost_count, fetched_at, plus a computed `popularity` (section 6). Keep a small history (one row per refresh) so the trend can be used later; the feed uses the latest.
 - `tags`: id, name (lowercased, trimmed, unique), is_hidden. `video_tags`: video_id, tag_id.
 - `verdicts`: user_id, video_id, value (`like` / `dislike`), created_at, updated_at. One row per user and video; changing your mind updates it.
-- `views`: user_id, video_id, watched_s, completed, last_viewed_at.
+- `views`: user_id, video_id, watched_s, completed, last_viewed_at, first_viewed_at (null before v0.1.27; the daily allowance counts it).
 - `scores`: user_id, entity_type (`creator` / `tag`), entity_id, likes, dislikes, score.
 - `collections`: id, user_id, name, kind (`liked` / `favourites` / `custom`), sort_order. `collection_items`: collection_id, video_id, added_at.
 - `moods`: id, user_id, name, icon, sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
 - `visibility`: subject (`guest`, `new_users` or a user_id), mode (`all` / `all_except` / `only`), `videos` (off = recipes only), plus `visibility_sources` listing source ids (section 8).
 - `account_links`: two linked users (lower id first), created_at, and each side's seen time for new matches. `link_invites`: one short-lived link code per user (SHA-256 only), expires_at (section 18).
-- `experiment_settings`: one row per user with experimental features: timed mode (enabled, longest timer, cooldown, timer and cooldown end times) and shrinking videos (enabled, rate, restore time) (section 19).
+- `experiment_settings`: one row per user with experimental features: timed mode (enabled, longest timer, cooldown, timer and cooldown end times) shrinking videos and fading colour (enabled, rate, restore time each), cook one (enabled, likes between asks), daily allowance (enabled, items a day) and slowing down (enabled, items before it starts, extra seconds each) (section 19).
 
 Each user gets two built-in collections on creation:
 - **Liked**: every like is added automatically, and removing the like removes it. It can't be edited by hand, renamed or deleted.
@@ -157,7 +157,7 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 
 - One video fills the screen, autoplays muted and loops. Sound only changes with the mute icon; a tap never turns it on (Joe, 6 Dec 2026).
 - **Favourites heart** at the right of the caption (logged-in users): one tap adds the video to Favourites or takes it out (filled pink when in). It fades with the caption and comes back on tap. Keyboard: `f`.
-- The only permanent overlays are a small, semi-transparent **burger icon at the top right** and a small mute icon. The title and creator line at the bottom fades out after a few seconds and comes back on tap.
+- The only permanent overlays are a small, semi-transparent **burger icon at the top right** and a small mute icon. The caption at the bottom is only the creator's profile picture and username (no title, which is in the info sheet; Joe, 7 Dec 2026). It fades out after a few seconds and comes back on tap.
 - **Scroll up / down**: next or previous video, with snap scrolling.
 - **Swipe right**: like. **Swipe left**: dislike. The video follows the finger and tilts, a LIKE or NOPE stamp fades in, and releasing past a threshold commits the verdict and moves to the next video. Releasing early snaps it back. Guests can scroll but not swipe.
 - Decide on the gesture axis in the first few pixels so swiping never fights scrolling.
@@ -241,7 +241,7 @@ Used by the front end (session cookie, CSRF protection on writes) and documented
 - Collections and moods: CRUD plus items or rules
 - Scores: `GET /scores?type=creator|tag`
 - Linked accounts: `GET /links`, `POST /links/invite`, `DELETE /links/invite`, `POST /links` (`{code}`), `DELETE /links/{user_id}`; `GET /recipes/matches/new`, `POST /recipes/matches/seen`. A recipe like returns `matches` (linked users who like it too).
-- Experimental features: `GET` / `PUT /experiments` (the user's settings and timed mode state), `POST /experiments/timer` (`{minutes}`). While timed mode blocks a user, the feeds, video and recipe pages and `/media` files answer 423 with `{code: "timed", state, until}`.
+- Experimental features: `GET` / `PUT /experiments` (the user's settings and timed mode state), `POST /experiments/timer` (`{minutes}`). `POST /experiments/cook` (`{kind: video|recipe, id}`) adds to "To cook". While timed mode blocks a user, the feeds, video and recipe pages and `/media` files answer 423 with `{code: "timed", state, until}`. When today's allowance is used up, the main video and recipe feeds answer 423 with `{code: "allowance", daily, used, resets_at}`.
 - Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
@@ -436,7 +436,11 @@ Two users link their accounts to compare recipe likes (Joe, 7 Dec 2026):
 
 ## 19. Experimental features (Joe, 7 Dec 2026)
 
-Ways to discourage endless scrolling. An admin turns experimental features on per account (Admin > Users and access > Experimental); the user then turns each feature on or off and sets it up in Settings > Experimental features. Code: `services/experiments.py`, `routers/experiments.py`, `static/js/experiments.js`, `static/js/shrink.js`.
+Ways to discourage endless scrolling. An admin turns experimental features on per account (Admin > Users and access > Experimental); the user then turns each feature on or off and sets it up in Settings > Experimental features. Code: `services/experiments.py`, `routers/experiments.py`, `static/js/experiments.js`, `static/js/wear.js`.
 
 - **Timed mode**: before browsing, the user sets a timer (1 minute up to their own "longest timer", default 30, at most 240). The time left shows small and faint at the top left. When it runs out a cooldown starts (default 60 minutes, 0 to 1440), and nothing loads until it ends: a full-screen "Time's up" countdown with only Log out. After it, the next visit asks for a new timer. The server enforces it (`deps.content_gate`: the video and recipe feeds, video and recipe pages, and every `/media` file answer 423), and the timed mode settings are locked while a timer or its cooldown runs, so it can't be switched off half-way. Before a timer starts it can be turned off from the timer screen. An admin turning experimental features off lifts everything. Timer state is on the server, so it follows the user across devices.
 - **Shrinking videos** (only shown with videos on): while a video plays, it slowly gets smaller with black bars around it, at the user's rate in percent of full size per minute of watching (default 1, 0.1 to 10), down to 30%. After 5 minutes without watching videos it grows back to full size over the user's restore time (default 10 minutes, 1 to 120). The progress is kept per user on each device (localStorage); the settings are on the server.
+- **Fading colour**: the same idea for both feeds: the video and the recipe photos slowly turn grey as you browse (playing a video, or touching the recipe feed in the last 30 seconds), at the user's rate in percent of the colour per minute (default 2, 0.1 to 20), and the colour comes back after 5 minutes away over the restore time (default 10 minutes). `static/js/wear.js` does both.
+- **Cook one**: after every `cook_every` likes (default 5, 2 to 20) in a feed, a grid of tiles shows the ones just liked (photo and title) and asks "Which one will you cook?". The pick goes into a custom collection called "To cook" (made when first needed); "None of these" carries on. Undoing or changing a like takes it out of the next grid.
+- **Daily allowance**: at most `allowance_daily` (default 40, 5 to 500) new videos and recipes a day in the main feeds (including a recipe category), counted per Sydney day: videos first watched or judged today plus recipes judged today. A page holds no more than what's left after the items the app already has, and once it's used up the feed ends with "That's your 40 for today" and a button to Collections. Collections, moods, history, filtered feeds and matches stay open. While it's used up the allowance settings are locked until midnight.
+- **Slowing down**: after `friction_after` items in a session (default 20; a session starts again after 5 minutes away), each next video or recipe waits `friction_step` seconds longer (default 0.5, 0.1 to 3, at most 10 s) behind a dark veil that slowly lifts; the video starts once it's gone.

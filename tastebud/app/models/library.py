@@ -63,6 +63,8 @@ class View(Base):
     watched_s: Mapped[float] = mapped_column(Float, default=0.0)
     completed: Mapped[bool] = mapped_column(default=False)
     last_viewed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # When it was first watched (null for views from before v0.1.27): the daily allowance.
+    first_viewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class Score(Base):

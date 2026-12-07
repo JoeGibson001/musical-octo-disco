@@ -108,6 +108,23 @@ def content_gate(viewer: ViewerDep, db: DbDep) -> None:
 ContentGate = Depends(content_gate)
 
 
+def allowance_page(db: Session, user: User | None, kind: str, have: set[int], page: int) -> int:
+    """Experimental daily allowance: the size of the next main feed page, or 423 when
+    today's allowance is used up (counting what the app already has)."""
+    try:
+        return experiments.allowance_page(db, user, kind, have, page)
+    except experiments.AllowanceUsedUp as exc:
+        raise HTTPException(
+            status.HTTP_423_LOCKED,
+            {
+                "code": "allowance",
+                "daily": exc.today.daily,
+                "used": exc.today.used,
+                "resets_at": exc.today.resets_at.isoformat(),
+            },
+        ) from None
+
+
 def csrf_protect(request: Request, viewer: ViewerDep) -> None:
     """Writes made with a session cookie must echo the session's CSRF token in a header."""
     if request.method not in UNSAFE_METHODS or viewer.session is None:

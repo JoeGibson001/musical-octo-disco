@@ -1,9 +1,13 @@
 // Small wrapper around fetch for /api/v1. Adds the CSRF header on writes.
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  // code and detail: set for structured errors (e.g. "allowance", the experimental
+  // daily allowance, with daily, used and resets_at in detail).
+  constructor(status, message, code = null, detail = null) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -38,6 +42,9 @@ export async function api(method, path, body) {
     if (response.status === 423 && data?.detail?.code === "timed") {
       window.dispatchEvent(new CustomEvent("tastebud:locked", { detail: data.detail }));
       throw new ApiError(423, "Set a timer to keep going.");
+    }
+    if (response.status === 423 && data?.detail?.code === "allowance") {
+      throw new ApiError(423, `That's your ${data.detail.daily} for today.`, "allowance", data.detail);
     }
     const detail = typeof data?.detail === "string" ? data.detail : "Something went wrong.";
     throw new ApiError(response.status, detail);

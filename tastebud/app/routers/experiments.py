@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.db import utcnow
 from app.deps import DbDep, UserDep, csrf_protect
 from app.models import ExperimentSettings, User
-from app.schemas.experiments import ExperimentsIn, ExperimentsOut, TimerIn
+from app.schemas.experiments import CookIn, CookOut, ExperimentsIn, ExperimentsOut, TimerIn
 from app.services import experiments
 
 router = APIRouter(
@@ -19,19 +19,18 @@ router = APIRouter(
 )
 
 
-def _out(user: User, row: ExperimentSettings) -> ExperimentsOut:
+def _out(db: DbDep, user: User, row: ExperimentSettings) -> ExperimentsOut:
     now = utcnow()
     state = experiments.timer_state(user, row, now)
+    today = experiments.allowance_for(db, user, row, now)
     return ExperimentsOut(
-        timed_enabled=row.timed_enabled,
-        timer_max_minutes=row.timer_max_minutes,
-        cooldown_minutes=row.cooldown_minutes,
-        shrink_enabled=row.shrink_enabled,
-        shrink_rate=row.shrink_rate,
-        shrink_restore_minutes=row.shrink_restore_minutes,
+        **{name: getattr(row, name) for name in experiments.SETTINGS},
         state=state.state,  # type: ignore[arg-type]
         until=state.until,
         locked=state.locked,
+        allowance_used=today.used if today else None,
+        allowance_resets_at=today.resets_at if today else None,
+        allowance_locked=bool(today and today.used_up),
         now=now,
     )
 
@@ -54,7 +53,7 @@ def _allowed(user: User) -> None:
 @router.get("", response_model=ExperimentsOut)
 def get_experiments(user: UserDep, db: DbDep) -> ExperimentsOut:
     _allowed(user)
-    return _out(user, experiments.get_settings(db, user))
+    return _out(db, user, experiments.get_settings(db, user))
 
 
 @router.put("", response_model=ExperimentsOut)
@@ -63,7 +62,7 @@ def put_experiments(body: ExperimentsIn, user: UserDep, db: DbDep) -> Experiment
         row = experiments.update(db, user, **body.model_dump())
     except experiments.ExperimentError as exc:
         raise _error(exc) from None
-    return _out(user, row)
+    return _out(db, user, row)
 
 
 @router.post("/timer", response_model=ExperimentsOut)
@@ -73,4 +72,16 @@ def start_timer(body: TimerIn, user: UserDep, db: DbDep) -> ExperimentsOut:
         row = experiments.start_timer(db, user, body.minutes)
     except experiments.ExperimentError as exc:
         raise _error(exc) from None
-    return _out(user, row)
+    return _out(db, user, row)
+
+
+@router.post("/cook", response_model=CookOut)
+def add_to_cook(body: CookIn, user: UserDep, db: DbDep) -> CookOut:
+    """Cook one: put the picked video or recipe in the "To cook" collection."""
+    try:
+        collection = experiments.add_to_cook(db, user, body.kind, body.id)
+    except experiments.NotFoundError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None
+    except experiments.ExperimentError as exc:
+        raise _error(exc) from None
+    return CookOut(collection_id=collection.id, name=collection.name)

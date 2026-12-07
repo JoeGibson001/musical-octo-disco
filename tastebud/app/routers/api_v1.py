@@ -13,6 +13,7 @@ from app.deps import (
     SettingsDep,
     UserDep,
     ViewerDep,
+    allowance_page,
     client_ip,
     csrf_protect,
 )
@@ -161,9 +162,9 @@ def get_feed(
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
         if flt is None:
-            videos, next_cursor = feed.main_feed(
-                db, viewer.user, rule, settings, feed.parse_exclude(exclude), limit
-            )
+            have = feed.parse_exclude(exclude)
+            page = allowance_page(db, viewer.user, "video", have, limit)
+            videos, next_cursor = feed.main_feed(db, viewer.user, rule, settings, have, page)
         else:
             view = feed.view_for_filter(db, viewer.user, flt, sort, new_only, seed)
             videos, next_cursor = feed.filtered_feed(

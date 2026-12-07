@@ -168,6 +168,12 @@ export class Player {
       })
       .catch((err) => {
         if (generation !== this.generation) return null;
+        // Experimental daily allowance: used up, so the feed ends here for today.
+        if (err instanceof ApiError && err.code === "allowance") {
+          this.nextCursor = null;
+          this.setStatus("allowance", err);
+          return null;
+        }
         this.setStatus("error", err instanceof ApiError ? err.message : "Could not load videos.");
         return null;
       })
@@ -197,6 +203,8 @@ export class Player {
       box.append(el("p", {}, "You're all caught up."), el("p", { className: "muted" }, "New videos appear here as they're imported."));
     } else if (state === "empty") {
       box.append(this.options.emptyMessage());
+    } else if (state === "allowance") {
+      box.append(this.options.allowanceMessage(message));
     } else if (state === "error") {
       box.append(
         el("p", {}, message),
@@ -237,7 +245,8 @@ export class Player {
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
     video.addEventListener("timeupdate", () => this.trackProgress(index, video));
 
-    const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : "";
+    // Just who made it: profile picture and username (the title is in the info sheet).
+    const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : item.source.name;
     const avatar = item.creator?.avatar_url;
     const caption = el(
       "div",
@@ -251,12 +260,7 @@ export class Player {
             onError: (e) => e.target.remove(),
           })
         : null,
-      el(
-        "div",
-        { className: "caption-text" },
-        el("div", { className: "caption-title" }, item.title || "Untitled"),
-        el("div", { className: "caption-meta" }, [creator, item.source.name].filter(Boolean).join(" · ")),
-      ),
+      el("div", { className: "caption-text" }, el("div", { className: "caption-user" }, creator)),
       this.heartButton(item),
     );
     const failed = el("div", { className: "slide-message" }, "This video can't be played.");

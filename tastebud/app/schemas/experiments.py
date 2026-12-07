@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from app.services.experiments import (
-    MAX_COOLDOWN_MINUTES,
-    MAX_RESTORE_MINUTES,
-    MAX_SHRINK_RATE,
-    MAX_TIMER_MINUTES,
-    MIN_SHRINK_RATE,
-)
+from app.services.experiments import SETTINGS, limit
 
 TimerStateName = Literal["off", "needs_timer", "running", "cooldown"]
+
+
+def _int(field: str) -> object:
+    low, high = limit(field)
+    return Annotated[int | None, Field(default=None, ge=low, le=high)]
+
+
+def _float(field: str) -> object:
+    low, high = limit(field)
+    return Annotated[float | None, Field(default=None, ge=low, le=high)]
 
 
 class ExperimentsOut(BaseModel):
@@ -25,30 +29,61 @@ class ExperimentsOut(BaseModel):
     shrink_enabled: bool
     shrink_rate: float
     shrink_restore_minutes: int
+    fade_enabled: bool
+    fade_rate: float
+    fade_restore_minutes: int
+    cook_enabled: bool
+    cook_every: int
+    allowance_enabled: bool
+    allowance_daily: int
+    friction_enabled: bool
+    friction_after: int
+    friction_step: float
     # Timed mode right now. until: when the running timer (or the cooldown) ends.
     state: TimerStateName
     until: datetime | None
     # True while a timer or its cooldown runs: timed mode can't be changed.
     locked: bool
+    # Today's allowance (when it's on): new items used, and when it starts again.
+    allowance_used: int | None = None
+    allowance_resets_at: datetime | None = None
+    allowance_locked: bool = False
     # The server's clock, so the app can count down without trusting the phone's.
     now: datetime
-    limits: dict[str, float] = {
-        "timer_max_minutes": MAX_TIMER_MINUTES,
-        "cooldown_minutes": MAX_COOLDOWN_MINUTES,
-        "shrink_rate_min": MIN_SHRINK_RATE,
-        "shrink_rate_max": MAX_SHRINK_RATE,
-        "shrink_restore_minutes": MAX_RESTORE_MINUTES,
+    # Each number setting's lowest and highest value.
+    limits: dict[str, list[float]] = {
+        name: [low, high] for name, (_d, low, high) in SETTINGS.items() if low is not None
     }
 
 
 class ExperimentsIn(BaseModel):
     timed_enabled: bool | None = None
-    timer_max_minutes: int | None = Field(default=None, ge=1, le=MAX_TIMER_MINUTES)
-    cooldown_minutes: int | None = Field(default=None, ge=0, le=MAX_COOLDOWN_MINUTES)
+    timer_max_minutes: _int("timer_max_minutes")  # type: ignore[valid-type]
+    cooldown_minutes: _int("cooldown_minutes")  # type: ignore[valid-type]
     shrink_enabled: bool | None = None
-    shrink_rate: float | None = Field(default=None, ge=MIN_SHRINK_RATE, le=MAX_SHRINK_RATE)
-    shrink_restore_minutes: int | None = Field(default=None, ge=1, le=MAX_RESTORE_MINUTES)
+    shrink_rate: _float("shrink_rate")  # type: ignore[valid-type]
+    shrink_restore_minutes: _int("shrink_restore_minutes")  # type: ignore[valid-type]
+    fade_enabled: bool | None = None
+    fade_rate: _float("fade_rate")  # type: ignore[valid-type]
+    fade_restore_minutes: _int("fade_restore_minutes")  # type: ignore[valid-type]
+    cook_enabled: bool | None = None
+    cook_every: _int("cook_every")  # type: ignore[valid-type]
+    allowance_enabled: bool | None = None
+    allowance_daily: _int("allowance_daily")  # type: ignore[valid-type]
+    friction_enabled: bool | None = None
+    friction_after: _int("friction_after")  # type: ignore[valid-type]
+    friction_step: _float("friction_step")  # type: ignore[valid-type]
 
 
 class TimerIn(BaseModel):
-    minutes: int = Field(ge=1, le=MAX_TIMER_MINUTES)
+    minutes: int = Field(ge=1, le=limit("timer_max_minutes")[1])
+
+
+class CookIn(BaseModel):
+    kind: Literal["video", "recipe"]
+    id: int
+
+
+class CookOut(BaseModel):
+    collection_id: int
+    name: str

@@ -3,7 +3,7 @@ without a running timer and during the cooldown after one; the settings are the 
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -13,8 +13,10 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.db import utcnow
 from app.models import ExperimentSettings
+from app.services import experiments
 from tests.conftest import csrf
 from tests.test_feed import add_video
+from tests.test_recipes import add_recipe
 
 
 def me_id(client: TestClient) -> int:
@@ -221,3 +223,147 @@ def test_timer_state_uses_utc(
 
 def _ts(iso: str) -> float:
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+
+
+def view(client: TestClient, video_id: int) -> None:
+    response = client.post(
+        f"/api/v1/videos/{video_id}/view",
+        json={"watched_s": 5, "completed": False},
+        headers=csrf(client),
+    )
+    assert response.status_code == 200, response.text
+
+
+def test_daily_allowance(
+    admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    videos = [add_video(admin_client, settings, f"v{i}", 1000 + i) for i in range(8)]
+    recipe = add_recipe(admin_client, settings, "pie")
+    set_experimental(admin_client, me_id(user_client), True)
+    data = put(user_client, {"allowance_enabled": True, "allowance_daily": 5}).json()
+    assert data["allowance_used"] == 0
+    assert data["allowance_locked"] is False
+
+    # A page holds no more than what's left.
+    page = user_client.get("/api/v1/feed").json()["items"]
+    assert len(page) == 5
+    # The app already has those 5 (unwatched): nothing more today.
+    have = ",".join(str(v["id"]) for v in page)
+    response = user_client.get(f"/api/v1/feed?exclude={have}")
+    assert response.status_code == 423
+    detail = response.json()["detail"]
+    assert detail["code"] == "allowance"
+    assert detail["daily"] == 5
+    assert detail["used"] == 0
+
+    # Watching two of them uses two.
+    view(user_client, page[0]["id"])
+    view(user_client, page[1]["id"])
+    view(user_client, page[1]["id"])  # watching again doesn't count twice
+    assert user_client.get("/api/v1/experiments").json()["allowance_used"] == 2
+    assert user_client.get(f"/api/v1/feed?exclude={have}").status_code == 423
+    # Without the loaded ones, there's room for 3.
+    seen = f"{page[0]['id']},{page[1]['id']}"
+    assert len(user_client.get(f"/api/v1/feed?exclude={seen}").json()["items"]) == 3
+
+    for item in page[2:]:
+        view(user_client, item["id"])
+    data = user_client.get("/api/v1/experiments").json()
+    assert data["allowance_used"] == 5
+    assert data["allowance_locked"] is True
+    assert user_client.get("/api/v1/feed").status_code == 423
+    assert user_client.get("/api/v1/recipes/feed").status_code == 423
+    # Locked once used up: can't be raised or turned off today.
+    assert put(user_client, {"allowance_daily": 50}).status_code == 409
+    assert put(user_client, {"allowance_enabled": False}).status_code == 409
+    # Other settings still change; collections and history stay open.
+    assert put(user_client, {"fade_enabled": True}).status_code == 200
+    assert user_client.get("/api/v1/feed?filter=history").status_code == 200
+    assert user_client.get(f"/api/v1/videos/{videos[7]}").status_code == 200
+    assert user_client.get(f"/api/v1/recipes/{recipe}").status_code == 200
+    # Nobody else is affected.
+    assert admin_client.get("/api/v1/feed").status_code == 200
+
+
+def test_recipes_count_towards_the_allowance(
+    admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    recipes = [add_recipe(admin_client, settings, f"pie-{i}") for i in range(6)]
+    set_experimental(admin_client, me_id(user_client), True)
+    put(user_client, {"allowance_enabled": True, "allowance_daily": 5})
+    assert len(user_client.get("/api/v1/recipes/feed").json()["items"]) == 5
+    for recipe in recipes[:5]:
+        response = user_client.put(
+            f"/api/v1/recipes/{recipe}/verdict", json={"value": "like"}, headers=csrf(user_client)
+        )
+        assert response.status_code == 200, response.text
+    assert user_client.get("/api/v1/recipes/feed").status_code == 423
+    assert user_client.get("/api/v1/experiments").json()["allowance_used"] == 5
+
+
+def test_day_starts_at_midnight_in_sydney() -> None:
+    # 14:00 UTC on 7 Dec is 1 am on 8 Dec in Sydney (summer time, UTC+11).
+    now = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    start, end = experiments.day_bounds(now)
+    assert start == datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
+    assert end == datetime(2026, 12, 8, 13, 0, tzinfo=UTC)
+
+
+def test_cook_one_adds_to_a_to_cook_collection(
+    admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    video = add_video(admin_client, settings, "v1", 1000)
+    recipe = add_recipe(admin_client, settings, "pie")
+
+    def cook(kind: str, item_id: int) -> httpx.Response:
+        return user_client.post(
+            "/api/v1/experiments/cook",
+            json={"kind": kind, "id": item_id},
+            headers=csrf(user_client),
+        )
+
+    assert cook("video", video).status_code == 403
+    set_experimental(admin_client, me_id(user_client), True)
+    first = cook("video", video)
+    assert first.status_code == 200, first.text
+    assert first.json()["name"] == "To cook"
+    second = cook("recipe", recipe)
+    assert second.json()["collection_id"] == first.json()["collection_id"]
+    assert cook("recipe", 999_999).status_code == 404
+
+    collection = first.json()["collection_id"]
+    names = {c["name"]: c for c in user_client.get("/api/v1/collections").json()}
+    assert names["To cook"]["id"] == collection
+    feed = user_client.get(f"/api/v1/feed?filter=collection:{collection}").json()
+    assert [v["id"] for v in feed["items"]] == [video]
+    recipes = user_client.get(f"/api/v1/recipes/feed?filter=collection:{collection}").json()
+    assert [r["id"] for r in recipes["items"]] == [recipe]
+
+
+def test_new_settings_are_checked(admin_client: TestClient, user_client: TestClient) -> None:
+    set_experimental(admin_client, me_id(user_client), True)
+    for body in (
+        {"fade_rate": 0},
+        {"fade_restore_minutes": 121},
+        {"cook_every": 1},
+        {"allowance_daily": 4},
+        {"friction_after": 0},
+        {"friction_step": 3.5},
+    ):
+        assert put(user_client, body).status_code == 422, body
+    data = put(
+        user_client,
+        {
+            "fade_enabled": True,
+            "fade_rate": 5,
+            "cook_enabled": True,
+            "cook_every": 3,
+            "friction_enabled": True,
+            "friction_after": 10,
+            "friction_step": 1.5,
+        },
+    ).json()
+    assert (data["fade_rate"], data["cook_every"], data["friction_after"]) == (5, 3, 10)
+    assert data["friction_step"] == 1.5
+    assert data["limits"]["cook_every"] == [2, 20]
+    assert data["allowance_used"] is None  # the allowance is off

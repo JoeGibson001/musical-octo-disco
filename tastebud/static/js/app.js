@@ -12,7 +12,14 @@ import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
-import { experimentsSettings, initExperiments, loadExperiments } from "./experiments.js";
+import {
+  experimentsSettings,
+  frictionDelay,
+  initExperiments,
+  loadExperiments,
+  noteVerdict,
+  showVeil,
+} from "./experiments.js";
 import { captureInstallPrompt, openInstallHelp } from "./install.js";
 import { checkNewMatches, openLinked, showMatch } from "./links.js";
 import { openMenu } from "./menu.js";
@@ -114,6 +121,7 @@ const player = new Player($("feed"), {
     state.newOnly = Boolean(data.new_only);
     if (data.filter) setFilterChip(data.title || "Filtered");
   },
+  allowanceMessage: (err) => allowanceMessage(err),
   emptyMessage: () => {
     if (state.filter) return filteredEmpty();
     if (!state.user) {
@@ -137,6 +145,7 @@ const player = new Player($("feed"), {
 
 player.on((type, detail) => {
   if (type === "muted") renderMute(detail);
+  if (type === "active" && state.user) slowDown(() => player.currentVideo?.pause(), () => resumeVideo());
   if (type === "watched") {
     if (state.user) postView(detail.item, detail.seconds, false);
     else guestWatched.add(detail.item.id);
@@ -161,6 +170,7 @@ async function sendVerdict(item, value, index) {
   try {
     const result = await api("PUT", `/videos/${item.id}/verdict`, { value });
     state.lastVerdict = { item, index, previous: result.previous };
+    noteVerdict("video", item, value);
   } catch (err) {
     item.verdict = before;
     toast(err instanceof ApiError ? err.message : "Could not save that.");
@@ -179,6 +189,7 @@ async function undoVerdict() {
     }
     last.item.verdict = last.previous;
     player.goTo(last.index);
+    noteVerdict("video", last.item, last.previous);
     toast("Undone.");
   } catch (err) {
     state.lastVerdict = last;
@@ -368,6 +379,41 @@ function filteredEmpty() {
   );
 }
 
+// --- experimental: daily allowance and slowing down ------------------------------------
+
+// The main feed ran out of today's allowance (experimental): say so, and point to
+// what's still open.
+function allowanceMessage(err) {
+  const what = state.videos ? "new videos and recipes" : "new recipes";
+  return el(
+    "div",
+    {},
+    el("p", {}, err?.message || "That's all for today."),
+    el("p", { className: "muted" }, `You've had your ${what} for today. The feed starts again at midnight.`),
+    el("button", { type: "button", className: "button primary", onClick: () => openCollections(library) }, "Your collections"),
+  );
+}
+
+// Experimental slowing down: hold the next item behind a fading veil for a while.
+function slowDown(onStart, onDone) {
+  const ms = frictionDelay();
+  if (!ms) return;
+  onStart?.();
+  showVeil(ms, onDone);
+}
+
+function resumeVideo() {
+  if (state.mode === "videos" && prefs.autoplay() && !overlayOpen()) player.play();
+}
+
+// When the user last touched or scrolled, for fading colour on the recipe cards.
+let lastInteraction = 0;
+for (const type of ["pointerdown", "keydown", "wheel", "touchmove"]) {
+  document.addEventListener(type, () => {
+    lastInteraction = Date.now();
+  }, { passive: true, capture: true });
+}
+
 // --- recipes -----------------------------------------------------------------------------
 
 const deck = new RecipeDeck($("recipes"), {
@@ -384,6 +430,11 @@ const deck = new RecipeDeck($("recipes"), {
   openFeed: (filter) => openRecipesFiltered(filter),
   openEntity: (kind, entity) => openRecipesFiltered(`${kind}:${entity.id}`),
   openSave: (item) => openAddToCollection(item, "recipe"),
+  allowanceMessage: (err) => allowanceMessage(err),
+  onJudged: (item, value) => noteVerdict("recipe", item, value),
+  onAdvance: () => {
+    if (state.user) slowDown();
+  },
   emptyMessage: (filter, category) => {
     if (filter) return filteredEmpty();
     if (category) {
@@ -749,11 +800,18 @@ initExperiments({
   onLocked: () => player.pause(),
   onUnlocked: () => route(),
   logout: () => logout(),
+  pause: () => player.currentVideo?.pause(),
+  resume: () => resumeVideo(),
   userId: () => state.user?.id,
   isWatching: () =>
     state.mode === "videos" &&
     document.visibilityState === "visible" &&
     Boolean(player.currentVideo && !player.currentVideo.paused),
+  isBrowsing: () =>
+    document.visibilityState === "visible" &&
+    (state.mode === "videos"
+      ? Boolean(player.currentVideo && !player.currentVideo.paused)
+      : Date.now() - lastInteraction < 30_000),
 });
 
 async function boot() {

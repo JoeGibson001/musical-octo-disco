@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.27 - 7 Dec 2026
+
+- Video captions show only the creator's profile picture and username; the title is in the info sheet.
+- New experimental features (Settings > Experimental features): Fading colour (the feed slowly turns grey as you browse, and comes back after 5 minutes away), Cook one (after every few likes, pick the one you'll cook from a grid; it goes into a To cook collection), Daily allowance (at most so many new videos and recipes a day in the main feed; collections stay open; locked once used up until midnight) and Slowing down (after a while each next video or recipe waits a little longer behind a fading veil).
+
 ## 0.1.26 - 7 Dec 2026
 
 - Experimental features, turned on per account by an admin (Admin > Users and access > Experimental). The user sets them up in Settings > Experimental features.

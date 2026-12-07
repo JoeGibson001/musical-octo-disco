@@ -422,6 +422,47 @@ function noteObsessionVerdict(item, value) {
   }
 }
 
+function timesText(times) {
+  return times === 1 ? "Picked once before" : `Picked ${times} times before`;
+}
+
+function obsessionTile({ name, thumbUrl, avatarUrl, times, body }) {
+  const tile = el(
+    "button",
+    { type: "button", className: "cook-tile obsession-tile" },
+    thumbUrl
+      ? el("img", { src: thumbUrl, alt: "", loading: "lazy", decoding: "async" })
+      : el("span", { className: "cook-tile-empty" }, "\u{1F37D}"),
+    el(
+      "span",
+      { className: "obsession-who" },
+      avatarUrl ? el("img", { className: "avatar", src: avatarUrl, alt: "", decoding: "async" }) : null,
+      el("span", {}, name),
+    ),
+  );
+  if (times) setTimes(tile, times);
+  tile.addEventListener("click", async () => {
+    tile.disabled = true;
+    try {
+      set(await api("POST", "/experiments/obsession", body));
+      picker?.remove();
+      picker = null;
+      toast(`Only ${name} until midnight.`);
+      hooks.onObsessionStarted?.();
+    } catch (err) {
+      tile.disabled = false;
+      toast(err instanceof ApiError ? err.message : "Could not start that.");
+    }
+  });
+  return tile;
+}
+
+/** The badge on a tile: how many times they've been the obsession before. */
+function setTimes(tile, times) {
+  tile.querySelector(".obsession-times")?.remove();
+  tile.prepend(el("span", { className: "obsession-times", title: timesText(times), "aria-label": timesText(times) }, `${times}x`));
+}
+
 function showObsessionPicker(items) {
   if (picker || lock || data?.obsession) return;
   // One tile per creator, with the most recent like's thumbnail.
@@ -434,40 +475,22 @@ function showObsessionPicker(items) {
     picker = null;
     hooks.resume?.();
   };
-  const tiles = [...byCreator.values()].map((item) => {
+  const liked = new Map();
+  for (const item of byCreator.values()) {
     const creator = item.creator;
-    const name = `@${creator.handle || creator.name}`;
-    return el(
-      "button",
-      {
-        type: "button",
-        className: "cook-tile obsession-tile",
-        onClick: async (event) => {
-          const tile = event.currentTarget;
-          tile.disabled = true;
-          try {
-            set(await api("POST", "/experiments/obsession", { video_id: item.id }));
-            picker?.remove();
-            picker = null;
-            toast(`Only ${name} until midnight.`);
-            hooks.onObsessionStarted?.();
-          } catch (err) {
-            tile.disabled = false;
-            toast(err instanceof ApiError ? err.message : "Could not start that.");
-          }
-        },
-      },
-      item.thumb_url
-        ? el("img", { src: item.thumb_url, alt: "", loading: "lazy", decoding: "async" })
-        : el("span", { className: "cook-tile-empty" }, "\u{1F37D}"),
-      el(
-        "span",
-        { className: "obsession-who" },
-        creator.avatar_url ? el("img", { className: "avatar", src: creator.avatar_url, alt: "", decoding: "async" }) : null,
-        el("span", {}, name),
-      ),
+    liked.set(
+      creator.id,
+      obsessionTile({
+        name: `@${creator.handle || creator.name}`,
+        thumbUrl: item.thumb_url,
+        avatarUrl: creator.avatar_url,
+        body: { video_id: item.id },
+      }),
     );
-  });
+  }
+  // Past obsessions come in once they load: after the likes, under their own heading.
+  const pastHead = el("h3", { className: "obsession-past-head", hidden: true }, "Or revisit an old obsession");
+  const pastTiles = el("div", { className: "cook-tiles", hidden: true });
   picker = el(
     "div",
     { className: "cook-pick", role: "dialog", "aria-modal": "true", "aria-label": "Obsession mode" },
@@ -476,11 +499,33 @@ function showObsessionPicker(items) {
       { className: "cook-box" },
       el("h2", {}, "Who's your obsession?"),
       el("p", { className: "muted small" }, "Pick one. Until midnight your feed is only them, and nothing else opens."),
-      el("div", { className: "cook-tiles" }, ...tiles),
+      el("div", { className: "cook-scroll" }, el("div", { className: "cook-tiles" }, ...liked.values()), pastHead, pastTiles),
       el("button", { type: "button", className: "button small", onClick: close }, "None of these"),
     ),
   );
   document.body.append(picker);
+  const shown = picker;
+  api("GET", "/experiments/obsessions?limit=24")
+    .then((past) => {
+      if (picker !== shown) return;
+      const others = [];
+      for (const p of past) {
+        if (liked.has(p.creator_id)) setTimes(liked.get(p.creator_id), p.times);
+        else
+          others.push(
+            obsessionTile({
+              name: p.name,
+              thumbUrl: p.thumb_url,
+              avatarUrl: p.avatar_url,
+              times: p.times,
+              body: { creator_id: p.creator_id },
+            }),
+          );
+      }
+      pastTiles.replaceChildren(...others);
+      pastHead.hidden = pastTiles.hidden = !others.length;
+    })
+    .catch(() => {});
 }
 
 // --- Settings > Experimental features -------------------------------------------------

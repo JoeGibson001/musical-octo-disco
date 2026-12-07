@@ -245,3 +245,124 @@ def test_turning_experiments_off_ends_it(
     assert user_client.get(f"/api/v1/videos/{other}").status_code == 423
     set_experimental(admin_client, user_id, False)
     assert user_client.get(f"/api/v1/videos/{other}").status_code == 200
+
+
+def creator_of(client: TestClient, video_id: int) -> int:
+    return client.get(f"/api/v1/videos/{video_id}").json()["creator"]["id"]
+
+
+def past(client: TestClient) -> list[tuple[str, int]]:
+    response = client.get("/api/v1/experiments/obsessions")
+    assert response.status_code == 200, response.text
+    return [(p["name"], p["times"]) for p in response.json()]
+
+
+def test_past_obsessions_are_counted_and_can_be_picked_again(
+    app: FastAPI, admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    andy = add_video(admin_client, settings, "a1", 100)
+    nagi = add_video(admin_client, settings, "b1", 900, creator="nagi")
+    vimeo = add_video(admin_client, settings, "v1", 900, creator="vic", platform="vimeo")
+    andy_id, nagi_id, vic_id = (creator_of(admin_client, v) for v in (andy, nagi, vimeo))
+    user_id = me_id(user_client)
+    assert past(user_client) == []
+    set_experimental(admin_client, user_id, True)
+    put(user_client, {"obsession_enabled": True})
+
+    assert obsess(user_client, andy).status_code == 200
+    shift(app, user_id, obsession_until=utcnow() - timedelta(seconds=1))
+    assert obsess(user_client, nagi).status_code == 200
+    shift(app, user_id, obsession_until=utcnow() - timedelta(seconds=1))
+    # Picked again from the past ones, by creator.
+    response = user_client.post(
+        "/api/v1/experiments/obsession", json={"creator_id": andy_id}, headers=csrf(user_client)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["obsession"]["name"] == "@andy_cooks"
+    # Most picked first, with a thumbnail of their most popular video.
+    assert past(user_client) == [("@andy_cooks", 2), ("@nagi", 1)]
+    first = user_client.get("/api/v1/experiments/obsessions").json()[0]
+    assert first["creator_id"] == andy_id
+    assert first["thumb_url"] == f"/media/thumbs/{andy}"
+    # Only the user's own.
+    assert past(admin_client) == []
+
+    shift(app, user_id, obsession_until=utcnow() - timedelta(seconds=1))
+    h = csrf(user_client)
+    for body, code in (
+        ({"creator_id": 999_999}, 404),
+        ({}, 422),
+        ({"video_id": andy, "creator_id": andy_id}, 422),
+    ):
+        response = user_client.post("/api/v1/experiments/obsession", json=body, headers=h)
+        assert response.status_code == code, body
+    # A creator on a source the user can't see can't be picked, and isn't listed.
+    response = admin_client.put(
+        f"/api/v1/admin/visibility/users/{user_id}",
+        json={"mode": "only", "source_ids": [1]},
+        headers=csrf(admin_client),
+    )
+    assert response.status_code == 200, response.text
+    response = user_client.post(
+        "/api/v1/experiments/obsession", json={"creator_id": vic_id}, headers=h
+    )
+    assert response.status_code == 404
+
+    # Still listed (for the Taste screen) once experimental features are off.
+    set_experimental(admin_client, user_id, False)
+    assert past(user_client) == [("@andy_cooks", 2), ("@nagi", 1)]
+
+    # Merging creators adds their counts up.
+    response = admin_client.post(
+        "/api/v1/admin/creators/merge",
+        json={"target_id": nagi_id, "source_ids": [andy_id]},
+        headers=csrf(admin_client),
+    )
+    assert response.status_code == 200, response.text
+    assert past(user_client) == [("@nagi", 3)]
+
+
+def test_a_running_obsession_counts_once_after_the_upgrade(tmp_path: Any) -> None:
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+
+    from app.db import MIGRATIONS_DIR
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.upgrade(cfg, "0016")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        for name in ("joe", "sam"):
+            conn.execute(
+                text(
+                    "INSERT INTO users (username, password_hash, role, is_active, created_at) "
+                    "VALUES (:n, 'x', 'user', 1, '2026-12-01 00:00:00')"
+                ),
+                {"n": name},
+            )
+        # YouTube (source 1) is seeded by the migrations.
+        conn.execute(
+            text(
+                "INSERT INTO creators (id, source_id, name, handle, is_hidden) "
+                "VALUES (7, 1, 'Andy', 'andy', 0)"
+            )
+        )
+        conn.execute(
+            text(
+                "INSERT INTO experiment_settings (user_id, obsession_enabled, "
+                "obsession_creator_id, obsession_until, obsession_fetched_at, updated_at) VALUES "
+                "(1, 1, 7, '2026-12-08 13:00:00', '2026-12-08 02:00:00', '2026-12-08 02:00:00'), "
+                "(2, 0, NULL, NULL, NULL, '2026-12-08 02:00:00')"
+            )
+        )
+    command.upgrade(cfg, "head")
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT user_id, creator_id, times, last_at FROM obsession_counts")
+        ).all()
+    assert [tuple(r) for r in rows] == [(1, 7, 1, "2026-12-08 02:00:00")]
+    engine.dispose()

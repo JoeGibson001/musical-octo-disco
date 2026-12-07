@@ -4,7 +4,7 @@
 // feed through the openFeed callback ("collection:4", "mood:2", "history"...).
 
 import { api, ApiError } from "./api.js";
-import { el, formatCount } from "./format.js";
+import { el, formatCount, formatDate } from "./format.js";
 import { openOverlay, toast } from "./sheets.js";
 
 const errorText = (err, fallback) => (err instanceof ApiError ? err.message : fallback);
@@ -567,6 +567,9 @@ export function openTaste({ openFeed, videos = true }) {
   const tags = el("div", { className: "taste-list" }, loading());
   const hidden = el("div", { className: "taste-list" });
   const hiddenHead = el("h3", {}, "Hidden");
+  // Obsession mode history: creators by how many times they've been picked.
+  const obsessions = el("div", { className: "taste-list" });
+  const obsessionsHead = el("h3", { hidden: true }, "Obsessions");
   const body = el(
     "div",
     { className: "library" },
@@ -577,6 +580,8 @@ export function openTaste({ openFeed, videos = true }) {
     tags,
     hiddenHead,
     hidden,
+    obsessionsHead,
+    obsessions,
   );
   const overlay = openOverlay({ title: "Taste", body });
 
@@ -618,12 +623,27 @@ export function openTaste({ openFeed, videos = true }) {
     );
   }
 
+  function obsessionRow(o) {
+    return el(
+      "div",
+      { className: "taste-row" },
+      el(
+        "button",
+        { type: "button", className: "taste-open", onClick: () => go(`creator:${o.creator_id}`) },
+        el("span", { className: "taste-name" }, o.name),
+        el("span", { className: "taste-times", title: plural(o.times, "time") }, `${o.times}x`),
+        el("span", { className: "taste-when muted small" }, `Picked ${plural(o.times, "time")}, last on ${formatDate(o.last_at)}`),
+      ),
+    );
+  }
+
   async function load() {
     try {
-      const [c, t, h] = await Promise.all([
+      const [c, t, h, o] = await Promise.all([
         api("GET", "/scores?type=creator&limit=50"),
         api("GET", "/scores?type=tag&limit=50"),
         api("GET", "/hidden"),
+        api("GET", "/experiments/obsessions").catch(() => []),
       ]);
       creators.replaceChildren(...(c.length ? c.map((s) => row("creator", s)) : [el("p", { className: "muted" }, videosOn ? "Like or dislike some videos or recipes to see your creators." : "Like or dislike some recipes to see your creators.")]));
       tags.replaceChildren(...(t.length ? t.map((s) => row("tag", s)) : [el("p", { className: "muted" }, videosOn ? "Like some videos or recipes to see your tags." : "Like some recipes to see your tags.")]));
@@ -638,6 +658,8 @@ export function openTaste({ openFeed, videos = true }) {
           ),
         ),
       );
+      obsessionsHead.hidden = !o.length;
+      obsessions.replaceChildren(...o.map(obsessionRow));
     } catch (err) {
       creators.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your taste.")));
       tags.replaceChildren();

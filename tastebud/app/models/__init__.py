@@ -1,6 +1,6 @@
 """Database models. Import from here so every table is registered."""
 
-from app.models.experiments import ExperimentSettings
+from app.models.experiments import ExperimentSettings, ObsessionCount
 from app.models.library import (
     COLLECTION_CUSTOM,
     COLLECTION_FAVOURITES,
@@ -113,6 +113,7 @@ __all__ = [
     "LoginFailure",
     "Mood",
     "MoodRule",
+    "ObsessionCount",
     "Recipe",
     "RecipeCollectionItem",
     "RecipeVerdict",

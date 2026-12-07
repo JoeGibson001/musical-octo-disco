@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.feed import ObsessionOut
 from app.services.experiments import SETTINGS, limit
@@ -97,4 +97,24 @@ class CookOut(BaseModel):
 
 
 class ObsessionIn(BaseModel):
-    video_id: int
+    """The creator of a liked video, or a past obsession picked again."""
+
+    video_id: int | None = None
+    creator_id: int | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> ObsessionIn:
+        if (self.video_id is None) == (self.creator_id is None):
+            raise ValueError("Give a video_id or a creator_id.")
+        return self
+
+
+class PastObsessionOut(BaseModel):
+    """A creator this user picked in obsession mode before, and how many times."""
+
+    creator_id: int
+    name: str
+    avatar_url: str
+    thumb_url: str | None
+    times: int
+    last_at: datetime

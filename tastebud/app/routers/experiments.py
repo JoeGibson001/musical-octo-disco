@@ -6,7 +6,9 @@ user's own; timed mode locks itself while a timer or its cooldown runs.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.db import utcnow
 from app.deps import DbDep, ImporterDep, SettingsDep, UserDep, csrf_protect
@@ -17,6 +19,7 @@ from app.schemas.experiments import (
     ExperimentsIn,
     ExperimentsOut,
     ObsessionIn,
+    PastObsessionOut,
     TimerIn,
 )
 from app.schemas.feed import obsession_out
@@ -108,10 +111,31 @@ def start_obsession(
     """Obsession mode: the picked video's creator is the only one until midnight. Starts
     fetching more of them straight away."""
     try:
-        row, obsession = experiments.start_obsession(db, user, body.video_id)
+        row, obsession = experiments.start_obsession(
+            db, user, video_id=body.video_id, creator_id=body.creator_id
+        )
     except experiments.NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None
     except experiments.ExperimentError as exc:
         raise _error(exc) from None
     experiments.maybe_fetch_more(db, user, obsession, importer, settings.request_import_limit, 0)
     return _out(db, user, row)
+
+
+@router.get("/obsessions", response_model=list[PastObsessionOut])
+def past_obsessions(
+    user: UserDep, db: DbDep, limit: Annotated[int, Query(ge=1, le=200)] = 100
+) -> list[PastObsessionOut]:
+    """The creators this user picked in obsession mode before, most picked first. Open
+    even when experimental features are off again (the Taste screen lists them)."""
+    return [
+        PastObsessionOut(
+            creator_id=p.creator.id,
+            name=f"@{p.creator.handle}" if p.creator.handle else p.creator.name,
+            avatar_url=f"/media/avatars/{p.creator.id}",
+            thumb_url=f"/media/thumbs/{p.video.id}" if p.video.thumb_path else None,
+            times=p.times,
+            last_at=p.last_at,
+        )
+        for p in experiments.past_obsessions(db, user, limit)
+    ]

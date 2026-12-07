@@ -57,3 +57,19 @@ class ExperimentSettings(Base):
     obsession_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     obsession_job_id: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class ObsessionCount(Base):
+    """Obsession mode history: how many times a user picked each creator, and when last.
+    The picker offers them again, and the Taste screen lists them."""
+
+    __tablename__ = "obsession_counts"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    creator_id: Mapped[int] = mapped_column(
+        ForeignKey("creators.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    times: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

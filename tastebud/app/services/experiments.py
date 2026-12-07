@@ -34,6 +34,7 @@ from app.models import (
     Collection,
     Creator,
     ExperimentSettings,
+    ObsessionCount,
     RecipeVerdict,
     Source,
     User,
@@ -43,7 +44,7 @@ from app.models import (
 )
 from app.services import collections, sources
 from app.services.importer_client import ImporterClient, ImporterError
-from app.services.visibility import Rule
+from app.services.visibility import Rule, rule_for
 
 log = logging.getLogger(__name__)
 
@@ -409,9 +410,14 @@ def obsession_for(
 
 
 def start_obsession(
-    db: Session, user: User, video_id: int, now: datetime | None = None
+    db: Session,
+    user: User,
+    video_id: int | None = None,
+    creator_id: int | None = None,
+    now: datetime | None = None,
 ) -> tuple[ExperimentSettings, Obsession]:
-    """Make the creator of this (liked) video the only one until midnight."""
+    """Make a creator the only one until midnight: the creator of a (liked) video, or one
+    picked again from the user's past obsessions. Counts the pick."""
     from app.services import feed  # here: it imports a lot
 
     _allowed(user)
@@ -421,19 +427,97 @@ def start_obsession(
         raise ExperimentError("Obsession mode isn't on.")
     if obsession_for(db, user, row, now) is not None:
         raise LockedError("You already have an obsession today.")
-    video = feed.viewable_video(db, user, video_id)
-    if video is None or video.creator_id is None:
+    if video_id is not None:
+        video = feed.viewable_video(db, user, video_id)
+        if video is None or video.creator_id is None:
+            raise NotFoundError("Not found.")
+        creator_id = video.creator_id
+    elif creator_id is None or _best_video(db, user, creator_id) is None:
         raise NotFoundError("Not found.")
-    row.obsession_creator_id = video.creator_id
+    row.obsession_creator_id = creator_id
     row.obsession_until = day_bounds(now)[1]
     row.obsession_depth = 0
     row.obsession_fetched_at = None
     row.obsession_job_id = None
     db.add(row)
+    count = db.get(ObsessionCount, (user.id, creator_id))
+    if count is None:
+        count = ObsessionCount(user_id=user.id, creator_id=creator_id, times=0)
+        db.add(count)
+    count.times = (count.times or 0) + 1
+    count.last_at = now
     db.commit()
     obsession = obsession_for(db, user, row, now)
     assert obsession is not None
     return row, obsession
+
+
+@dataclass(frozen=True)
+class PastObsession:
+    creator: Creator
+    times: int
+    last_at: datetime
+    video: Video  # their most popular video the user can see (for a thumbnail)
+
+
+def _best_video(db: Session, user: User, creator_id: int) -> Video | None:
+    """The creator's most popular video this user can see, or None (then they can't be
+    picked: the obsession feed would be empty)."""
+    from app.services import feed  # here: it imports a lot
+
+    return db.scalar(
+        feed.visible_videos(rule_for(db, user))
+        .where(Video.creator_id == creator_id)
+        .order_by(Video.thumb_path.is_(None), Video.popularity.desc().nulls_last(), Video.id.desc())
+        .limit(1)
+    )
+
+
+def past_obsessions(db: Session, user: User, limit: int = 100) -> list[PastObsession]:
+    """The creators this user has picked before, most picked first (then most recent).
+    Only ones with a video the user can still see."""
+    rows = db.execute(
+        select(ObsessionCount, Creator)
+        .join(Creator, Creator.id == ObsessionCount.creator_id)
+        .where(ObsessionCount.user_id == user.id, ObsessionCount.times > 0)
+        .order_by(ObsessionCount.times.desc(), ObsessionCount.last_at.desc())
+    ).all()
+    out: list[PastObsession] = []
+    for count, creator in rows:
+        video = _best_video(db, user, creator.id)
+        if video is None:
+            continue
+        out.append(PastObsession(creator, count.times, count.last_at, video))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def merge_creators(db: Session, target_id: int, source_ids: set[int]) -> None:
+    """Creators merged into target_id: add up their obsession counts and move today's
+    obsessions over. The caller commits."""
+    for count in db.scalars(
+        select(ObsessionCount).where(ObsessionCount.creator_id.in_(source_ids))
+    ).all():
+        into = db.get(ObsessionCount, (count.user_id, target_id))
+        if into is None:
+            db.add(
+                ObsessionCount(
+                    user_id=count.user_id,
+                    creator_id=target_id,
+                    times=count.times,
+                    last_at=count.last_at,
+                )
+            )
+        else:
+            into.times += count.times
+            into.last_at = max(into.last_at, count.last_at)
+        db.delete(count)
+    for row in db.scalars(
+        select(ExperimentSettings).where(ExperimentSettings.obsession_creator_id.in_(source_ids))
+    ).all():
+        row.obsession_creator_id = target_id
+    db.flush()
 
 
 def _ordered_ids(raw: str | None) -> list[int]:

@@ -629,6 +629,9 @@ def merge_creators(db: Session, target: Creator, source_ids: Iterable[int]) -> C
     db.execute(update(Video).where(Video.creator_id.in_(ids)).values(creator_id=target.id))
     db.execute(update(Recipe).where(Recipe.creator_id.in_(ids)).values(creator_id=target.id))
     _move_user_rows(db, ENTITY_CREATOR, target.id, ids)
+    from app.services import experiments  # here: avoids an import cycle
+
+    experiments.merge_creators(db, target.id, ids)
     _forget(db, ENTITY_CREATOR, ids)
     db.execute(delete(Creator).where(Creator.id.in_(ids)))
     db.expire_all()

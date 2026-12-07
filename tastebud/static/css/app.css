@@ -2318,3 +2318,51 @@ body.recipe-mode #mute {
   border-radius: 50%;
   object-fit: cover;
 }
+
+/* Obsession mode picker: the likes, then past obsessions, scrolling together. */
+.cook-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.cook-scroll .cook-tiles {
+  overflow: visible;
+}
+
+.cook-tiles[hidden],
+.obsession-past-head[hidden] {
+  display: none;
+}
+
+.obsession-past-head {
+  margin: 0.5rem 0 0;
+  font-size: 1rem;
+}
+
+.obsession-times {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  z-index: 1;
+  min-width: 1.6rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Taste: creators by how many times they've been the obsession. */
+.taste-times {
+  font-weight: 700;
+}
+
+.taste-when {
+  grid-column: 1 / -1;
+}

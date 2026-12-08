@@ -22,7 +22,6 @@ from sqlalchemy import (
     and_,
     case,
     delete,
-    false,
     func,
     insert,
     or_,
@@ -288,15 +287,9 @@ def not_hidden_by(user_id: int) -> ColumnElement[bool]:
 
 
 def mood_clause(mood: Mood) -> ColumnElement[bool]:
-    """The recipe is in this mood: its author or any tag is one of the mood's rules."""
-    creators = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_CREATOR]
-    tags = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_TAG]
-    parts: list[ColumnElement[bool]] = []
-    if creators:
-        parts.append(Recipe.creator_id.in_(creators))
-    if tags:
-        parts.append(Recipe.tags.any(Tag.id.in_(tags)))
-    return or_(*parts) if parts else false()
+    """The recipe is in this mood: its author or any tag is one of the mood's rules (or,
+    for an exclusionary mood, none of them)."""
+    return moods.clause(mood, Recipe)
 
 
 def judged_ids(user_id: int) -> Select[tuple[int]]:

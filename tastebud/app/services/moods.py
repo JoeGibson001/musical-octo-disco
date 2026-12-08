@@ -8,15 +8,18 @@ andy_cooks. Moods are per user. Collections are lists; moods are rules.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
-from sqlalchemy import ColumnElement, false, func, or_, select
+from sqlalchemy import ColumnElement, and_, false, func, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
     ENTITY_CREATOR,
     ENTITY_TAG,
+    MOOD_EXCLUDE,
     MOOD_FOLLOWING,
+    MOOD_MODES,
     Creator,
     Mood,
     MoodRule,
@@ -134,6 +137,11 @@ def _check_sort(feed_sort: str | None) -> None:
         raise MoodError("Moods can't be sorted by date added.")
 
 
+def _check_mode(mode: str | None) -> None:
+    if mode is not None and mode not in MOOD_MODES:
+        raise MoodError(f"Unknown mood mode {mode!r}.")
+
+
 def create_mood(
     db: Session,
     user_id: int,
@@ -142,8 +150,10 @@ def create_mood(
     rules: Iterable[tuple[str, int]] = (),
     feed_sort: str | None = None,
     new_only: bool = False,
+    mode: str | None = None,
 ) -> Mood:
     _check_sort(feed_sort)
+    _check_mode(mode)
     clean_name, clean_icon = _clean(name, icon)
     assert clean_name is not None
     if _name_taken(db, user_id, clean_name):
@@ -161,6 +171,8 @@ def create_mood(
         feed_sort=feed_sort,
         new_only=new_only,
     )
+    if mode is not None:
+        mood.mode = mode
     db.add(mood)
     try:
         db.commit()
@@ -180,11 +192,15 @@ def update_mood(
     rules: Iterable[tuple[str, int]] | None = None,
     feed_sort: str | None = None,
     new_only: bool | None = None,
+    mode: str | None = None,
 ) -> Mood:
     _check_sort(feed_sort)
+    _check_mode(mode)
     clean_name, clean_icon = _clean(name, icon)
     if mood.kind == MOOD_FOLLOWING and (
-        (clean_name is not None and clean_name != mood.name) or rules is not None
+        (clean_name is not None and clean_name != mood.name)
+        or rules is not None
+        or (mode is not None and mode != mood.mode)
     ):
         raise MoodError("Following is kept up to date with the creators you follow.")
     if clean_name is not None and clean_name != mood.name:
@@ -199,6 +215,8 @@ def update_mood(
         mood.feed_sort = feed_sort
     if new_only is not None:
         mood.new_only = new_only
+    if mode is not None:
+        mood.mode = mode
     if rules is not None:
         wanted = _check_rules(db, rules)
         current = {(r.entity_type, r.entity_id): r for r in mood.rules}
@@ -218,15 +236,24 @@ def delete_mood(db: Session, mood: Mood) -> None:
     db.commit()
 
 
-def clause(mood: Mood) -> ColumnElement[bool]:
-    """SQL condition: the video is in this mood."""
+def matches(mood: Mood, model: Any = Video) -> ColumnElement[bool]:
+    """SQL condition: the video (or recipe, with model=Recipe) has one of the mood's
+    creators or tags, whatever the mood's mode."""
     creators = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_CREATOR]
     tags = [r.entity_id for r in mood.rules if r.entity_type == ENTITY_TAG]
     parts: list[ColumnElement[bool]] = []
     if creators:
-        parts.append(Video.creator_id.in_(creators))
+        # NOT NULL first, so an exclusionary mood keeps videos without a creator.
+        parts.append(and_(model.creator_id.is_not(None), model.creator_id.in_(creators)))
     if tags:
-        parts.append(Video.tags.any(Tag.id.in_(tags)))
-    if not parts:
-        return false()  # a mood without rules is empty
-    return or_(*parts)
+        parts.append(model.tags.any(Tag.id.in_(tags)))
+    return or_(*parts) if parts else false()
+
+
+def clause(mood: Mood, model: Any = Video) -> ColumnElement[bool]:
+    """SQL condition: the video (or recipe, with model=Recipe) is in this mood. An
+    exclusionary mood holds everything except its creators and tags (and with no rules,
+    everything); an empty ordinary mood holds nothing."""
+    if mood.mode == MOOD_EXCLUDE:
+        return not_(matches(mood, model)) if mood.rules else true()
+    return matches(mood, model)

@@ -1098,56 +1098,12 @@ select:focus {
   color: #ff8a93;
 }
 
-.mood-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin-bottom: 1rem;
-}
-
-.mood {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.5rem 0.4rem 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-}
-
-.mood-open {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 0.7rem;
-  padding: 0.3rem 0.6rem;
-  border: 0;
-  background: none;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.mood-icon {
-  font-size: 1.8rem;
-  line-height: 1;
-}
-
-.mood-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.mood-text .small {
+.tile-rules {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mood-name {
-  font-weight: 600;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .form-row {

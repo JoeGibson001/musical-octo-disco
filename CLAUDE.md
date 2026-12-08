@@ -112,7 +112,7 @@ Core tables (names indicative):
 - `views`: user_id, video_id, watched_s, completed, last_viewed_at, first_viewed_at (null before v0.1.27; the daily allowance counts it).
 - `scores`: user_id, entity_type (`creator` / `tag`), entity_id, likes, dislikes, score.
 - `collections`: id, user_id, name, kind (`liked` / `favourites` / `custom`), sort_order. `collection_items`: collection_id, video_id, added_at.
-- `moods`: id, user_id, name, icon, kind (`custom` / `following`), sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). Moods are smart groups from rules; collections are lists.
+- `moods`: id, user_id, name, icon, kind (`custom` / `following`), mode (`include` / `exclude`, v0.1.35), sort_order, plus `mood_rules` holding the tags and creators that put a video in the mood (e.g. "Comfort food" = tags curry, pie, stew; creator andy_cooks). An `exclude` mood holds everything except those (with no rules, everything); `services/moods.py` `clause(mood, model)` works for videos and recipes. Moods are smart groups from rules; collections are lists.
 - `visibility`: subject (`guest`, `new_users` or a user_id), mode (`all` / `all_except` / `only`), `videos` (off = recipes only), plus `visibility_sources` listing source ids (section 8).
 - `account_links`: two linked users (lower id first), created_at, and each side's seen time for new matches. `link_invites`: one short-lived link code per user (SHA-256 only), expires_at (section 18).
 - `experiment_settings`: one row per user with experimental features: timed mode (enabled, longest timer, cooldown, timer and cooldown end times) shrinking videos and fading colour (enabled, rate, restore time each), cook one (enabled, likes between asks), daily allowance (enabled, items a day), slowing down (enabled, items before it starts, extra seconds each) and obsession mode (enabled, likes between asks, today's creator and end time, fetch depth, last fetch and its job) (section 19). `obsession_counts`: user_id, creator_id, times, last_at (how often each creator was the obsession; merged creators add up).
@@ -171,7 +171,7 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 Slides in from the right over the video, and closes when you tap outside it. Items:
 - Videos (the video feed)
 - Recipes (the recipe card feed, section 17)
-- Moods
+- Moods (tiles laid out like Collections: the thumbnail of the mood's most popular video, or recipe, with its counts; no plate icon. Joe, 8 Dec 2026)
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
 - Matches: linked accounts and the recipes you both like (section 18)

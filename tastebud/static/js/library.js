@@ -344,96 +344,131 @@ export function openAddToCollection(item, kind = "video") {
 
 // --- moods ------------------------------------------------------------------------------
 
-const DEFAULT_ICON = "\u{1F37D}️";
 
 function ruleLabel(rule) {
   return rule.entity_type === "tag" ? `#${rule.name}` : rule.name;
 }
 
-export function openMoods({ openFeed, videos = true }) {
+export function openMoods({ openFeed, openRecipes, videos = true }) {
   videosOn = videos !== false;
-  const list = el("div", { className: "mood-list" }, loading());
+  // Laid out like Collections: a tile per mood with the thumbnail of its most popular
+  // video (or recipe), its counts, and a button to edit it.
+  const grid = el("div", { className: "tiles" }, loading());
   const body = el(
     "div",
     { className: "library" },
+    grid,
+    el("button", { type: "button", className: "button primary", onClick: () => openMoodEditor(null, reopen) }, "New mood"),
     el(
       "p",
       { className: "muted small" },
-      videosOn ? "A mood gathers videos and recipes by creator and tag." : "A mood gathers recipes by creator and tag.",
+      videosOn
+        ? "A mood gathers videos and recipes by creator and tag, or everything except them."
+        : "A mood gathers recipes by creator and tag, or everything except them.",
     ),
-    list,
-    el("button", { type: "button", className: "button primary", onClick: () => openMoodEditor(null, reopen) }, "New mood"),
   );
   const overlay = openOverlay({ title: "Moods", body });
 
   function reopen() {
-    openMoods({ openFeed, videos: videosOn });
+    openMoods({ openFeed, openRecipes, videos: videosOn });
+  }
+
+  function go(filter) {
+    overlay.close();
+    openFeed(filter);
+  }
+
+  function goRecipes(filter) {
+    overlay.close();
+    (openRecipes || openFeed)(filter);
+  }
+
+  function tile(mood) {
+    const videoCount = videosOn ? mood.count : 0;
+    const recipesOnly = !videosOn || (!videoCount && mood.recipe_count);
+    const filter = `mood:${mood.id}`;
+    const counts = [
+      videosOn && (videoCount || !mood.recipe_count) ? plural(videoCount, "video") : null,
+      !videosOn && !mood.recipe_count ? plural(0, "recipe") : null,
+      mood.recipe_count ? plural(mood.recipe_count, "recipe") : null,
+    ].filter(Boolean);
+    const view = viewSummary("mood", mood.feed_sort, mood.new_only);
+    const fallback = mood.icon || (mood.kind === "following" ? "@" : "□");
+    const open = el(
+      "button",
+      { type: "button", className: "tile-open", onClick: () => (recipesOnly ? goRecipes(filter) : go(filter)) },
+      cover(mood.cover_url, fallback),
+      el("span", { className: "tile-name" }, mood.name),
+      el("span", { className: "muted small" }, counts.join(" · ")),
+      el("span", { className: "muted small tile-rules" }, moodSummary(mood)),
+      view ? el("span", { className: "muted small tile-view" }, view) : null,
+    );
+    const node = el("div", { className: "tile" }, open);
+    if (videoCount && mood.recipe_count) {
+      node.append(
+        el(
+          "button",
+          { type: "button", className: "button small tile-recipes", onClick: () => goRecipes(filter) },
+          plural(mood.recipe_count, "recipe"),
+        ),
+      );
+    }
+    node.append(
+      el(
+        "button",
+        {
+          type: "button",
+          className: "tile-edit",
+          "aria-label": `Edit ${mood.name}`,
+          onClick: () => {
+            overlay.close();
+            openMoodEditor(mood, reopen);
+          },
+        },
+        "⋯",
+      ),
+    );
+    return node;
   }
 
   (async () => {
     try {
       const moods = await api("GET", "/moods");
       if (!moods.length) {
-        list.replaceChildren(el("p", { className: "muted" }, "No moods yet. Make one, e.g. Comfort food with #curry and #pie."));
+        grid.replaceChildren(el("p", { className: "muted" }, "No moods yet. Make one, e.g. Comfort food with #curry and #pie."));
         return;
       }
-      list.replaceChildren(
-        ...moods.map((mood) =>
-          el(
-            "div",
-            { className: "mood" },
-            el(
-              "button",
-              {
-                type: "button",
-                className: "mood-open",
-                onClick: () => {
-                  overlay.close();
-                  openFeed(`mood:${mood.id}`);
-                },
-              },
-              el("span", { className: "mood-icon" }, mood.icon || DEFAULT_ICON),
-              el(
-                "span",
-                { className: "mood-text" },
-                el("span", { className: "mood-name" }, mood.name),
-                el(
-                  "span",
-                  { className: "muted small" },
-                  mood.rules.length
-                    ? mood.rules.map(ruleLabel).join(", ")
-                    : mood.kind === "following"
-                      ? "Creators you follow show up here"
-                      : "No creators or tags yet",
-                ),
-                viewSummary("mood", mood.feed_sort, mood.new_only)
-                  ? el("span", { className: "muted small" }, viewSummary("mood", mood.feed_sort, mood.new_only))
-                  : null,
-              ),
-            ),
-            el(
-              "button",
-              { type: "button", className: "button small", onClick: () => openMoodEditor(mood, reopen) },
-              "Edit",
-            ),
-          ),
-        ),
-      );
+      grid.replaceChildren(...moods.map(tile));
     } catch (err) {
-      list.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your moods.")));
+      grid.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your moods.")));
     }
   })();
+  return overlay;
+}
+
+/** "#curry, Andy Cooks", "Everything except #curry", or a hint when it has no rules. */
+function moodSummary(mood) {
+  const names = mood.rules.map(ruleLabel).join(", ");
+  if (mood.mode === "exclude") return names ? `Everything except ${names}` : "Everything";
+  if (names) return names;
+  return mood.kind === "following" ? "Creators you follow show up here" : "No creators or tags yet";
 }
 
 function openMoodEditor(mood, done) {
   const rules = new Map((mood?.rules || []).map((r) => [`${r.entity_type}:${r.entity_id}`, r]));
   const name = el("input", { value: mood?.name || "", maxLength: 60, required: true, placeholder: "Comfort food" });
-  const icon = el("input", { value: mood?.icon || "", maxLength: 16, placeholder: DEFAULT_ICON, className: "icon-input" });
+  const icon = el("input", { value: mood?.icon || "", maxLength: 16, placeholder: "Optional", className: "icon-input" });
   const chosen = el("div", { className: "chips" });
   const search = el("input", { type: "search", placeholder: "Find a tag or creator", autocomplete: "off" });
   const results = el("div", { className: "chips results" });
   const error = el("p", { className: "error", role: "alert" });
   const settings = feedSettings({ kind: "mood", sort: mood?.feed_sort || "popular", newOnly: mood?.new_only });
+  const mode = el(
+    "select",
+    { "aria-label": "Which videos and recipes" },
+    el("option", { value: "include", selected: mood?.mode !== "exclude" }, "Only these creators and tags"),
+    el("option", { value: "exclude", selected: mood?.mode === "exclude" }, "Everything except these"),
+  );
 
   function renderChosen() {
     if (!rules.size) {
@@ -510,11 +545,7 @@ function openMoodEditor(mood, done) {
         { className: "form mood-editor" },
         el("label", {}, "Icon", icon),
         el("h3", {}, "In this mood"),
-        el(
-          "p",
-          { className: "muted small" },
-          mood.rules.length ? mood.rules.map(ruleLabel).join(", ") : "Nobody yet.",
-        ),
+        el("p", { className: "muted small" }, mood.rules.length ? moodSummary(mood) : "Nobody yet."),
         el("p", { className: "muted small" }, "Follow or unfollow a creator from the info sheet: tap their name."),
         el("h3", {}, "Showing"),
         settings,
@@ -525,7 +556,7 @@ function openMoodEditor(mood, done) {
         "form",
         { className: "form mood-editor" },
         el("div", { className: "form-row" }, el("label", { className: "grow" }, "Name", name), el("label", {}, "Icon", icon)),
-        el("h3", {}, "In this mood"),
+        el("label", {}, "In this mood", mode),
         chosen,
         el("label", {}, "Add", search),
         results,
@@ -564,6 +595,7 @@ function openMoodEditor(mood, done) {
       : {
           name: name.value.trim(),
           icon: icon.value.trim(),
+          mode: mode.value,
           rules: [...rules.values()].map((r) => ({ entity_type: r.entity_type, entity_id: r.entity_id })),
           ...settings.value(),
         };

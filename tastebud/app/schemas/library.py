@@ -65,6 +65,8 @@ class MoodIn(BaseModel):
     rules: list[RuleIn] = Field(default_factory=list, max_length=100)
     feed_sort: FeedSort | None = None
     new_only: bool = False
+    # "exclude": everything except these creators and tags.
+    mode: Literal["include", "exclude"] = "include"
 
 
 class MoodPatch(BaseModel):
@@ -74,6 +76,7 @@ class MoodPatch(BaseModel):
     rules: list[RuleIn] | None = Field(default=None, max_length=100)
     feed_sort: FeedSort | None = None
     new_only: bool | None = None
+    mode: Literal["include", "exclude"] | None = None
 
 
 class MoodOut(BaseModel):
@@ -82,10 +85,16 @@ class MoodOut(BaseModel):
     icon: str
     # "following": built in, holds the creators you follow (not renamed, edited or deleted)
     kind: Literal["custom", "following"] = "custom"
+    mode: Literal["include", "exclude"] = "include"
     sort_order: int
     rules: list[RuleOut]
     feed_sort: FeedSort = "popular"
     new_only: bool = False
+    # Like collections: how many videos and recipes you can see in it, and a cover (the
+    # thumbnail of its most popular video, or recipe when it has no videos).
+    count: int = 0
+    recipe_count: int = 0
+    cover_url: str | None = None
 
 
 class EntityOut(BaseModel):

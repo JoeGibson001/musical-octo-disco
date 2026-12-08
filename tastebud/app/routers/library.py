@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import func, select
 
 from app.deps import DbDep, UserDep, csrf_protect
 from app.models import (
@@ -13,6 +14,7 @@ from app.models import (
     MOOD_FOLLOWING,
     Collection,
     Mood,
+    Recipe,
     User,
     Video,
 )
@@ -28,7 +30,7 @@ from app.schemas.library import (
     MoodPatch,
     RuleOut,
 )
-from app.services import collections, feed, moods, taste, visibility
+from app.services import collections, feed, moods, recipes, taste, visibility
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -187,10 +189,41 @@ def remove_collection_item(
 # --- moods -------------------------------------------------------------------------------
 
 
-def _moods_out(db: DbDep, items: list[Mood]) -> list[MoodOut]:
+def _mood_counts(db: DbDep, user: User, mood: Mood) -> tuple[int, int, str | None]:
+    """Videos and recipes in the mood that the user can see (as its feeds show them),
+    and its cover: the most popular video's thumbnail, else the most popular recipe's."""
+    rule = visibility.rule_for(db, user)
+    videos = feed.visible_videos(rule).where(moods.clause(mood), taste.not_hidden_by(user.id))
+    count = db.scalar(select(func.count()).select_from(videos.subquery())) or 0
+    cover_url = None
+    if count:
+        cover = db.scalar(
+            videos.where(Video.thumb_path.is_not(None))
+            .with_only_columns(Video.id)
+            .order_by(Video.popularity.desc().nulls_last(), Video.id.desc())
+            .limit(1)
+        )
+        cover_url = f"/media/thumbs/{cover}" if cover else None
+    found = recipes.visible_recipes(rule).where(
+        recipes.mood_clause(mood), recipes.not_hidden_by(user.id)
+    )
+    recipe_count = db.scalar(select(func.count()).select_from(found.subquery())) or 0
+    if recipe_count and cover_url is None:
+        cover = db.scalar(
+            found.where(Recipe.thumb_path.is_not(None))
+            .with_only_columns(Recipe.id)
+            .order_by(Recipe.popularity.desc().nulls_last(), Recipe.id.desc())
+            .limit(1)
+        )
+        cover_url = f"/media/recipe-thumbs/{cover}" if cover else None
+    return count, recipe_count, cover_url
+
+
+def _moods_out(db: DbDep, items: list[Mood], user: User) -> list[MoodOut]:
     names = moods.rule_names(db, items)
     result = []
     for mood in items:
+        count, recipe_count, cover_url = _mood_counts(db, user, mood)
         rules = [
             RuleOut(
                 entity_type=r.entity_type,  # type: ignore[arg-type]
@@ -206,10 +239,14 @@ def _moods_out(db: DbDep, items: list[Mood]) -> list[MoodOut]:
                 name=mood.name,
                 icon=mood.icon,
                 kind=mood.kind,  # type: ignore[arg-type]
+                mode=mood.mode,  # type: ignore[arg-type]
                 sort_order=mood.sort_order,
                 rules=rules,
                 feed_sort=mood.feed_sort or feed.DEFAULT_SORT["mood"],  # type: ignore[arg-type]
                 new_only=mood.new_only,
+                count=count,
+                recipe_count=recipe_count,
+                cover_url=cover_url,
             )
         )
     return result
@@ -228,7 +265,7 @@ def list_moods(user: UserDep, db: DbDep) -> list[MoodOut]:
     if not user.can_request:
         # Only requesters and up can follow creators, so Following would stay empty.
         items = [m for m in items if m.kind != MOOD_FOLLOWING or m.rules]
-    return _moods_out(db, items)
+    return _moods_out(db, items, user)
 
 
 @router.post("/moods", response_model=MoodOut, status_code=status.HTTP_201_CREATED, tags=["moods"])
@@ -242,10 +279,11 @@ def create_mood(body: MoodIn, user: UserDep, db: DbDep) -> MoodOut:
             [(r.entity_type, r.entity_id) for r in body.rules],
             feed_sort=body.feed_sort,
             new_only=body.new_only,
+            mode=body.mode,
         )
     except moods.MoodError as exc:
         raise _bad(exc) from None
-    return _moods_out(db, [mood])[0]
+    return _moods_out(db, [mood], user)[0]
 
 
 @router.patch("/moods/{mood_id}", response_model=MoodOut, tags=["moods"])
@@ -263,10 +301,11 @@ def update_mood(mood_id: int, body: MoodPatch, user: UserDep, db: DbDep) -> Mood
             else [(r.entity_type, r.entity_id) for r in body.rules],
             feed_sort=body.feed_sort,
             new_only=body.new_only,
+            mode=body.mode,
         )
     except moods.MoodError as exc:
         raise _bad(exc) from None
-    return _moods_out(db, [mood])[0]
+    return _moods_out(db, [mood], user)[0]
 
 
 @router.delete("/moods/{mood_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["moods"])

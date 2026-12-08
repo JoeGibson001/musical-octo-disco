@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.35 - 8 Dec 2026
+
+- Moods now look like Collections: a tile for each with the thumbnail of its most popular video (or recipe), how many videos and recipes it holds, and a button to edit it. The plate icon is gone (a mood's own icon still shows when it has nothing to show yet).
+- Exclusionary moods: set "In this mood" to "Everything except these" to get everything but the chosen creators and tags.
+
 ## 0.1.34 - 8 Dec 2026
 
 - Follow creators (requesters and admins): tap a creator's name in the info sheet and choose Follow. It fetches their latest videos straight away and keeps a watch on them; Unfollow takes them out again, and their watch goes once nobody follows them (a watch someone added by hand stays). Follow replaces Fetch more and Watch for creators; tags keep both.

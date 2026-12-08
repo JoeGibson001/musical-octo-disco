@@ -124,6 +124,9 @@ class CollectionItem(Base):
 MOOD_CUSTOM = "custom"
 MOOD_FOLLOWING = "following"  # built in: the creators you follow, kept in step by follows
 MOOD_KINDS = (MOOD_CUSTOM, MOOD_FOLLOWING)
+MOOD_INCLUDE = "include"  # videos and recipes from its creators or with its tags
+MOOD_EXCLUDE = "exclude"  # everything except those
+MOOD_MODES = (MOOD_INCLUDE, MOOD_EXCLUDE)
 
 
 class Mood(Base):
@@ -137,6 +140,7 @@ class Mood(Base):
     name: Mapped[str] = mapped_column(String(60))
     icon: Mapped[str] = mapped_column(String(16), default="")
     kind: Mapped[str] = mapped_column(String(16), default=MOOD_CUSTOM, server_default=MOOD_CUSTOM)
+    mode: Mapped[str] = mapped_column(String(8), default=MOOD_INCLUDE, server_default=MOOD_INCLUDE)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     # Feed sort (None = the default, most popular) and only-new switch.
     feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)

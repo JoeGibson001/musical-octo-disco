@@ -446,6 +446,54 @@ export function openMoods({ openFeed, openRecipes, videos = true }) {
   return overlay;
 }
 
+/** Choose one of your moods, from tiles like the Moods and Collections screens.
+ * onPick(mood) runs with the chosen one; currentId is marked as chosen. */
+export function openMoodPicker({ title = "Choose a mood", intro = null, currentId = null, videos = true, onPick, onClose }) {
+  videosOn = videos !== false;
+  const grid = el("div", { className: "tiles" }, loading());
+  const body = el("div", { className: "library" }, intro ? el("p", { className: "muted small" }, intro) : null, grid);
+  const overlay = openOverlay({ title, body, onClose });
+  (async () => {
+    try {
+      const moods = await api("GET", "/moods");
+      if (!moods.length) {
+        grid.replaceChildren(el("p", { className: "muted" }, "No moods yet. Make one in Moods first."));
+        return;
+      }
+      grid.replaceChildren(
+        ...moods.map((mood) => {
+          const counts = [
+            videosOn ? plural(mood.count, "video") : null,
+            mood.recipe_count ? plural(mood.recipe_count, "recipe") : null,
+          ].filter(Boolean);
+          return el(
+            "div",
+            { className: mood.id === currentId ? "tile picked" : "tile" },
+            el(
+              "button",
+              {
+                type: "button",
+                className: "tile-open",
+                onClick: async () => {
+                  await onPick(mood); // saved before closing, so whatever opens next sees it
+                  overlay.close();
+                },
+              },
+              cover(mood.cover_url, mood.icon || (mood.kind === "following" ? "@" : "□")),
+              el("span", { className: "tile-name" }, mood.name),
+              el("span", { className: "muted small" }, counts.join(" · ")),
+              el("span", { className: "muted small tile-rules" }, moodSummary(mood)),
+            ),
+          );
+        }),
+      );
+    } catch (err) {
+      grid.replaceChildren(el("p", { className: "error" }, errorText(err, "Could not load your moods.")));
+    }
+  })();
+  return overlay;
+}
+
 /** "#curry, Andy Cooks", "Everything except #curry", or a hint when it has no rules. */
 function moodSummary(mood) {
   const names = mood.rules.map(ruleLabel).join(", ");

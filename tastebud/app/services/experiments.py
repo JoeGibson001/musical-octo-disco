@@ -19,6 +19,7 @@ front end does the rest.
 from __future__ import annotations
 
 import logging
+import math
 import random
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -34,6 +35,7 @@ from app.models import (
     Collection,
     Creator,
     ExperimentSettings,
+    Mood,
     ObsessionCount,
     RecipeVerdict,
     Source,
@@ -76,6 +78,8 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "friction_step": (0.5, 0.1, 3.0),
     "obsession_enabled": (False, None, None),
     "obsession_every": (5, 2, 20),
+    "deeper_enabled": (False, None, None),
+    "deeper_minutes": (30, 5, 240),
 }
 LABELS = {
     "timer_max_minutes": "The longest timer",
@@ -89,6 +93,7 @@ LABELS = {
     "friction_after": "The number of items before slowing down",
     "friction_step": "The extra wait",
     "obsession_every": "The number of likes",
+    "deeper_minutes": "The time to go all the way",
 }
 TIMED_FIELDS = ("timed_enabled", "timer_max_minutes", "cooldown_minutes")
 ALLOWANCE_FIELDS = ("allowance_enabled", "allowance_daily")
@@ -261,6 +266,17 @@ def update(
     _allowed(user)
     row = get_settings(db, user)
     changes = {k: v for k, v in changes.items() if v is not None}
+    mood_id = changes.pop("deeper_mood_id", None)
+    if mood_id is not None:
+        mood = db.get(Mood, mood_id)
+        if mood is None or mood.user_id != user.id:
+            raise ExperimentError("Pick one of your moods.")
+        if mood_id != row.deeper_mood_id:
+            row.deeper_mood_id = int(mood_id)  # type: ignore[call-overload]
+            row.deeper_started_at = None  # a new mood starts from the beginning
+            row.deeper_seen_at = None
+    if changes.get("deeper_enabled") is True and row.deeper_mood_id is None:
+        raise ExperimentError("Pick a mood for Go deeper first.")
     unknown = set(changes) - set(SETTINGS)
     if unknown:
         raise ExperimentError(f"Unknown setting: {sorted(unknown)[0]}")
@@ -292,9 +308,63 @@ def update(
         # Off: forget any old timer, so turning it on again starts fresh.
         row.timer_ends_at = None
         row.cooldown_ends_at = None
+    if not row.deeper_enabled:
+        row.deeper_started_at = None
+        row.deeper_seen_at = None
     db.add(row)
     db.commit()
     return row
+
+
+# --- Go deeper ----------------------------------------------------------------------------
+
+DEEPER_GAP = timedelta(minutes=5)  # this long away starts a new session
+DEEPER_CURVE = 4.0  # how sharply it escalates (0 would be a straight line)
+
+
+def deeper_share(elapsed: timedelta, minutes: float, curve: float = DEEPER_CURVE) -> float:
+    """How much of the feed the mood gets after browsing this long: 0 at the start, 1
+    once `minutes` have passed, escalating on the way (about 3% a quarter of the way in,
+    12% half way, 36% at three quarters)."""
+    x = min(1.0, max(0.0, elapsed.total_seconds() / (max(minutes, 0.01) * 60)))
+    return math.expm1(curve * x) / math.expm1(curve)
+
+
+@dataclass(frozen=True)
+class Deeper:
+    mood: Mood
+    share: float  # 0..1 of the main feed
+    elapsed: timedelta
+
+
+def deeper_for(
+    db: Session,
+    user: User | None,
+    row: ExperimentSettings | None = None,
+    now: datetime | None = None,
+    touch: bool = False,
+) -> Deeper | None:
+    """Go deeper right now, if it's on. touch: the user is browsing (a feed page or a
+    view), so start a session if the last one went quiet, and note they're here."""
+    if user is None or not user.experimental:
+        return None
+    row = row or db.get(ExperimentSettings, user.id)
+    if row is None or not row.deeper_enabled or row.deeper_mood_id is None:
+        return None
+    mood = db.get(Mood, row.deeper_mood_id)
+    if mood is None or mood.user_id != user.id:
+        return None
+    now = now or utcnow()
+    quiet = row.deeper_seen_at is None or now - row.deeper_seen_at > DEEPER_GAP
+    if touch:
+        if quiet or row.deeper_started_at is None:
+            row.deeper_started_at = now
+        row.deeper_seen_at = now
+        db.commit()
+        quiet = False
+    started = row.deeper_started_at
+    elapsed = timedelta(0) if quiet or started is None else now - started
+    return Deeper(mood, deeper_share(elapsed, row.deeper_minutes), elapsed)
 
 
 # --- cook one ---------------------------------------------------------------------------

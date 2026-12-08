@@ -12,6 +12,7 @@
 import { api, ApiError } from "./api.js";
 import { el } from "./format.js";
 import { IDLE_MS, Wear } from "./wear.js";
+import { openMoodPicker } from "./library.js";
 import { closeOverlay, overlayOpen, toast } from "./sheets.js";
 
 const root = document.documentElement;
@@ -557,7 +558,7 @@ function numberField(label, value, { min, max, step = 1 }, onSave) {
 }
 
 /** The Settings section. videos: false leaves out video-only features and wording. */
-export function experimentsSettings({ videos }) {
+export function experimentsSettings({ videos, reopen = null, focus = null }) {
   const box = el("div", { className: "experiments" }, el("p", { className: "muted small" }, "Loading..."));
   const things = videos ? "videos and recipes" : "recipes";
   const item = videos ? "video or recipe" : "recipe";
@@ -585,6 +586,58 @@ export function experimentsSettings({ videos }) {
     const group = el("div", { className: "form experiment-fields", hidden: !enabled }, ...inputs);
     if (locked) for (const input of [sw, group].flatMap((n) => [...n.querySelectorAll("input")])) input.disabled = true;
     return [sw, note ? el("p", { className: "muted small experiment-note" }, note) : null, group];
+  }
+
+  // Go deeper: a mood held back at first, then let in more and more until it's all
+  // of the main feed after the set time. Turning it on asks for the mood.
+  function pickDeeperMood(turnOn) {
+    openMoodPicker({
+      title: "Go deeper into...",
+      intro: "Its creators and tags are kept out of your feed at first, then come in more and more the longer you scroll.",
+      currentId: data.deeper_mood_id,
+      videos,
+      onClose: reopen, // back to Settings, at Go deeper
+      onPick: (mood) =>
+        save(
+          { deeper_mood_id: mood.id, ...(turnOn ? { deeper_enabled: true } : {}) },
+          turnOn ? `Go deeper into ${mood.name} is on.` : `Going deeper into ${mood.name}.`,
+        ),
+    });
+  }
+
+  function goDeeper() {
+    const enabled = data.deeper_enabled;
+    const sw = toggle(
+      "Go deeper",
+      "Pick a mood. At first it's kept out of your feed; the longer you scroll, the more of it comes in, faster and faster, until it's all you see. Its videos have a pink border. It starts again after 5 minutes away.",
+      enabled,
+      (value, input) => {
+        if (value && !data.deeper_mood_id) {
+          input.checked = false;
+          pickDeeperMood(true);
+          return;
+        }
+        save({ deeper_enabled: value }, value ? "Go deeper is on." : "Go deeper is off.");
+      },
+    );
+    const [min, max] = data.limits.deeper_minutes;
+    const minutes = numberField("Time until it's all this mood (minutes)", data.deeper_minutes, { min, max }, (v) =>
+      save({ deeper_minutes: v }, "Saved."),
+    );
+    const mood = el(
+      "div",
+      { className: "form-row" },
+      el("span", { className: "grow" }, data.deeper_mood_name ? `Mood: ${data.deeper_mood_name}` : "No mood chosen"),
+      el("button", { type: "button", className: "button small", onClick: () => pickDeeperMood(false) }, "Change"),
+    );
+    const share = Math.round((data.deeper_share || 0) * 100);
+    const note = enabled ? el("p", { className: "muted small experiment-note" }, `Right now it's ${share}% of your feed.`) : null;
+    const group = el("div", { className: "form experiment-fields", hidden: !enabled }, mood, minutes);
+    if (focus === "deeper") {
+      focus = null;
+      setTimeout(() => sw.scrollIntoView({ block: "center" }), 0);
+    }
+    return [sw, note, group];
   }
 
   function render() {
@@ -674,6 +727,7 @@ export function experimentsSettings({ videos }) {
           note: obsessionNote,
           locked: Boolean(obsessed),
         }),
+        ...goDeeper(),
         ...feature({
           key: "shrink",
           label: "Shrinking videos",

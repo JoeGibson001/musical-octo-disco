@@ -275,7 +275,7 @@ export class Player {
     const failed = el("div", { className: "slide-message" }, "This video can't be played.");
     const slide = el(
       "section",
-      { className: "slide", dataset: { index: String(index), id: String(item.id) } },
+      { className: item.deeper ? "slide deeper" : "slide", dataset: { index: String(index), id: String(item.id) } },
       video,
       el("div", { className: "slide-spinner spinner", "aria-hidden": "true" }),
       failed,

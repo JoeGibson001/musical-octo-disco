@@ -56,6 +56,13 @@ class ExperimentSettings(Base):
     obsession_depth: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     obsession_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     obsession_job_id: Mapped[int | None] = mapped_column(Integer)
+    # Go deeper: the mood's videos are held back at first, then let in more and more over
+    # deeper_minutes of browsing (a session starts again after 5 minutes away).
+    deeper_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    deeper_minutes: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    deeper_mood_id: Mapped[int | None] = mapped_column(Integer)
+    deeper_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    deeper_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 

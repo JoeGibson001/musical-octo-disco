@@ -19,6 +19,7 @@ moods, but not their lists or a feed they opened on purpose.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 from typing import Any
 
@@ -67,6 +68,9 @@ CANDIDATES = 400
 # Plus up to this many of the newest unwatched videos of creators the viewer follows,
 # so their new videos can reach the top even when they aren't popular yet.
 FOLLOWED_CANDIDATES = 100
+# Go deeper (experimental): up to this many of the mood's most popular unwatched videos
+# join the candidates, so the mood can take over the feed.
+DEEPER_CANDIDATES = 200
 MORE = "more"
 
 
@@ -205,7 +209,12 @@ def main_feed(
     settings: Settings,
     exclude: set[int] | None = None,
     limit: int = PAGE_SIZE,
+    deeper: tuple[Mood, float] | None = None,
+    rng: random.Random | None = None,
 ) -> tuple[list[Video], str | None]:
+    """deeper (experimental Go deeper): a mood and its share of the page, 0 to 1. Each
+    place on the page goes to the mood's best video with that chance, else to the best of
+    the rest; when one side runs out the other fills the page."""
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     query = visible_videos(rule)
     if exclude:
@@ -233,6 +242,17 @@ def main_feed(
             )
             if v.id not in have
         ]
+    if deeper is not None:
+        have = {v.id for v in candidates}
+        candidates += [
+            v
+            for v in db.scalars(
+                query.where(moods.clause(deeper[0]))
+                .order_by(*_POPULAR_FIRST)
+                .limit(DEEPER_CANDIDATES)
+            )
+            if v.id not in have
+        ]
     if not candidates:
         return [], None
     likes = scoring.load_taste(db, user.id)
@@ -255,7 +275,25 @@ def main_feed(
 
     ranked = sorted(candidates, key=lambda v: (-score(v), v.id))
     more = len(candidates) > limit
-    return ranked[:limit], MORE if more else None
+    if deeper is None:
+        return ranked[:limit], MORE if more else None
+    mood, share = deeper
+    inside = in_mood_ids(db, mood, [v.id for v in ranked])
+    mood_videos = [v for v in ranked if v.id in inside]
+    others = [v for v in ranked if v.id not in inside]
+    rng = rng or random.Random()
+    page: list[Video] = []
+    while len(page) < limit and (mood_videos or others):
+        take_mood = bool(mood_videos) and (not others or rng.random() < share)
+        page.append((mood_videos if take_mood else others).pop(0))
+    return page, MORE if more else None
+
+
+def in_mood_ids(db: Session, mood: Mood, ids: list[int]) -> set[int]:
+    """Which of these videos are in the mood."""
+    if not ids:
+        return set()
+    return set(db.scalars(select(Video.id).where(Video.id.in_(ids), moods.clause(mood))))
 
 
 def filtered_feed(

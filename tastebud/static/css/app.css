@@ -187,6 +187,16 @@ a {
   flex: 1;
 }
 
+/* Experimental Go deeper: a pink border around videos from the mood being let in. */
+.slide.deeper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border: 3px solid #ff5fa2;
+  pointer-events: none;
+}
+
 /* Favourites heart, right of the caption. Fades with it; tappable only while shown. */
 .caption-heart {
   flex: none;
@@ -1596,6 +1606,10 @@ body.recipe-mode #mute {
 
 .tile-view {
   color: var(--accent);
+}
+
+.tile.picked {
+  outline: 2px solid var(--accent);
 }
 
 .tile.editing {

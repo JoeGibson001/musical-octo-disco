@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.36 - 8 Dec 2026
+
+- New experimental feature, Go deeper (Settings > Experimental features): pick a mood and how long it should take. At first its creators and tags are kept out of your main feed; the longer you scroll, the more of it comes in, faster and faster (about 3% a quarter of the way in, 12% half way, 36% at three quarters), until it's all of the feed at the set time. Its videos have a pink border. It starts again after 5 minutes away. Filtered feeds, moods and collections aren't changed.
+- The mood picker for Go deeper uses the same tiles as Moods and Collections.
+
 ## 0.1.35 - 8 Dec 2026
 
 - Moods now look like Collections: a tile for each with the thumbnail of its most popular video (or recipe), how many videos and recipes it holds, and a button to edit it. The plate icon is gone (a mood's own icon still shows when it has nothing to show yet).

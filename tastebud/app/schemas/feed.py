@@ -98,6 +98,8 @@ class VideoOut(BaseModel):
     # Whether it is in the viewer's Favourites (the heart in the player).
     favourite: bool = False
     found_by: FoundByOut | None = None
+    # Experimental Go deeper: it's from the mood being let in (the player outlines it).
+    deeper: bool = False
 
     @classmethod
     def from_video(
@@ -163,6 +165,12 @@ class ObsessionOut(BaseModel):
     until: datetime
 
 
+class DeeperOut(BaseModel):
+    mood_id: int
+    name: str
+    share: float
+
+
 class FeedOut(BaseModel):
     items: list[VideoOut]
     next_cursor: str | None
@@ -174,6 +182,8 @@ class FeedOut(BaseModel):
     new_only: bool | None = None
     # Set while the experimental obsession mode is on: the feed is only this creator.
     obsession: ObsessionOut | None = None
+    # Experimental Go deeper (main feed): the mood and how much of the feed it has now.
+    deeper: DeeperOut | None = None
 
 
 VisibilityMode = Literal["all", "all_except", "only"]

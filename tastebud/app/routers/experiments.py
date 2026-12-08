@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.db import utcnow
 from app.deps import DbDep, ImporterDep, SettingsDep, UserDep, csrf_protect
-from app.models import ExperimentSettings, User
+from app.models import ExperimentSettings, Mood, User
 from app.schemas.experiments import (
     CookIn,
     CookOut,
@@ -35,8 +35,13 @@ def _out(db: DbDep, user: User, row: ExperimentSettings) -> ExperimentsOut:
     state = experiments.timer_state(user, row, now)
     today = experiments.allowance_for(db, user, row, now)
     obsession = experiments.obsession_for(db, user, row, now)
+    deeper = experiments.deeper_for(db, user, row, now)
+    mood = db.get(Mood, row.deeper_mood_id) if row.deeper_mood_id is not None else None
     return ExperimentsOut(
         **{name: getattr(row, name) for name in experiments.SETTINGS},
+        deeper_mood_id=mood.id if mood is not None and mood.user_id == user.id else None,
+        deeper_mood_name=mood.name if mood is not None and mood.user_id == user.id else None,
+        deeper_share=deeper.share if deeper else 0.0,
         state=state.state,  # type: ignore[arg-type]
         until=state.until,
         locked=state.locked,

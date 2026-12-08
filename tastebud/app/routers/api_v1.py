@@ -21,6 +21,7 @@ from app.deps import (
 )
 from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
+    DeeperOut,
     FavouriteOut,
     FeedOut,
     ScoreOut,
@@ -170,10 +171,20 @@ def get_feed(
     try:
         flt = feed.parse_filter(filter)
         rule = visibility.rule_for(db, viewer.user)
+        deeper = None
         if flt is None:
             have = feed.parse_exclude(exclude)
             page = allowance_page(db, viewer.user, "video", have, limit)
-            videos, next_cursor = feed.main_feed(db, viewer.user, rule, settings, have, page)
+            deeper = experiments.deeper_for(db, viewer.user, touch=True)
+            videos, next_cursor = feed.main_feed(
+                db,
+                viewer.user,
+                rule,
+                settings,
+                have,
+                page,
+                deeper=(deeper.mood, deeper.share) if deeper else None,
+            )
         else:
             view = feed.view_for_filter(db, viewer.user, flt, sort, new_only, seed)
             videos, next_cursor = feed.filtered_feed(
@@ -205,8 +216,16 @@ def get_feed(
     mine = verdicts.verdicts_for(db, viewer.user.id, ids) if viewer.user else {}
     hearts = collections.favourite_ids(db, viewer.user.id, ids) if viewer.user else set()
     signed_in = viewer.user is not None
+    items = [VideoOut.from_video(v, mine.get(v.id), v.id in hearts, signed_in) for v in videos]
+    if deeper is not None:
+        inside = feed.in_mood_ids(db, deeper.mood, ids)
+        for item in items:
+            item.deeper = item.id in inside
     return FeedOut(
-        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts, signed_in) for v in videos],
+        items=items,
+        deeper=DeeperOut(mood_id=deeper.mood.id, name=deeper.mood.name, share=deeper.share)
+        if deeper
+        else None,
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
@@ -306,6 +325,7 @@ def post_view(
     """Record how long you watched. After WATCHED_SECONDS it leaves your main feed."""
     video = _video_or_404(db, user, video_id)
     watched = verdicts.record_view(db, user, video, body.watched_s, body.completed, settings)
+    experiments.deeper_for(db, user, touch=True)  # watching keeps a Go deeper session going
     return ViewOut(video_id=video.id, watched=watched)
 
 

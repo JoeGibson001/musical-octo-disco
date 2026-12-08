@@ -42,6 +42,12 @@ class ExperimentsOut(BaseModel):
     friction_step: float
     obsession_enabled: bool
     obsession_every: int
+    deeper_enabled: bool
+    deeper_minutes: int
+    # Go deeper's mood (its name too), and how much of the feed it has right now.
+    deeper_mood_id: int | None = None
+    deeper_mood_name: str | None = None
+    deeper_share: float = 0.0
     # Today's obsession (the only creator until midnight), if there is one.
     obsession: ObsessionOut | None = None
     # Timed mode right now. until: when the running timer (or the cooldown) ends.
@@ -80,6 +86,9 @@ class ExperimentsIn(BaseModel):
     friction_step: _float("friction_step")  # type: ignore[valid-type]
     obsession_enabled: bool | None = None
     obsession_every: _int("obsession_every")  # type: ignore[valid-type]
+    deeper_enabled: bool | None = None
+    deeper_minutes: _int("deeper_minutes")  # type: ignore[valid-type]
+    deeper_mood_id: int | None = None
 
 
 class TimerIn(BaseModel):

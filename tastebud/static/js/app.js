@@ -249,7 +249,7 @@ $("menu-button").addEventListener("click", () => {
             onSelect: () => openLinked({ openRecipes: openRecipesFiltered, videos: state.videos }),
           }
         : null,
-      { label: "Settings", onSelect: openSettings },
+      { label: "Settings", onSelect: () => openSettings() },
       canRequest() ? { label: "Requests", hint: "Import and watch", onSelect: () => openRequestsSheet() } : null,
       isAdmin() ? { label: "Admin", onSelect: () => location.assign("/admin") } : null,
       state.user ? { label: "Log out", onSelect: logout } : { label: "Log in", onSelect: openLogin },
@@ -725,7 +725,8 @@ function toggle(label, hint, checked, onChange) {
   );
 }
 
-function openSettings() {
+/** focus: "deeper" scrolls to Go deeper (coming back from its mood picker). */
+function openSettings(focus = null) {
   const body = el("div", { className: "settings" });
   // Playback settings are for videos only.
   if (state.videos) {
@@ -739,7 +740,7 @@ function openSettings() {
     el("button", { type: "button", className: "button", onClick: () => openInstallHelp() }, "Install as an app"),
   );
   // Only for accounts an admin turned experimental features on for.
-  if (state.user?.experimental) body.append(el("h3", {}, "Experimental features"), experimentsSettings({ videos: state.videos }));
+  if (state.user?.experimental) body.append(el("h3", {}, "Experimental features"), experimentsSettings({ videos: state.videos, reopen: () => openSettings("deeper"), focus }));
   if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
   body.append(el("h3", {}, "About"), el("p", { className: "muted" }, `Tastebud v${state.version}`));
   if (state.user) body.append(el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${ROLE_NAMES[state.user.role] || state.user.role})`));

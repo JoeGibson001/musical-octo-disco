@@ -98,7 +98,8 @@ a {
 
 .slide {
   position: relative;
-  height: var(--vh);
+  /* Set by the player: the feed's height, changed only once scrolling stops. */
+  height: var(--slide-h, var(--vh));
   width: 100%;
   scroll-snap-align: start;
   scroll-snap-stop: always;

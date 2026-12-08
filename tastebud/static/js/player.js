@@ -65,14 +65,19 @@ export class Player {
       },
       { passive: true },
     );
-    // When the screen height changes (rotating, or a phone browser's address bar
-    // showing or hiding as you scroll), every slide changes height with it. The
-    // browser's scroll snapping keeps the same slide in view by itself, so this
-    // doesn't move the scroll position in proportion (that came on top of the
-    // browser's own fix, and the further down the feed, the further it jumped). Once
-    // scrolling has stopped, it only tidies up a feed left part-way between two
-    // slides, to the nearest one.
+    // Slides keep a fixed height (--slide-h) while you scroll. When the screen height
+    // changes (rotating, or a phone browser's address bar showing or hiding part-way
+    // through a swipe), resizing every slide at once would move everything above you
+    // by that much times the number of slides, and the feed would lurch. Instead the
+    // slides take the new height once scrolling has stopped, in the same moment as the
+    // scroll position moves to keep the same slide in view.
+    this.touching = false;
     this.resizeTimer = 0;
+    root.addEventListener("touchstart", () => (this.touching = true), { passive: true });
+    for (const type of ["touchend", "touchcancel"]) {
+      root.addEventListener(type, () => (this.touching = false), { passive: true });
+    }
+    this.fitSlides();
     new ResizeObserver(() => this.settleAfterResize()).observe(root);
 
     this.statusSlide = el("section", { className: "slide status-slide" });
@@ -374,17 +379,24 @@ export class Player {
   settleAfterResize() {
     clearTimeout(this.resizeTimer);
     this.resizeTimer = setTimeout(() => {
-      // Still scrolling (or the browser is still snapping): wait until it stops.
-      if (performance.now() - this.lastScrollAt < 250) return this.settleAfterResize();
-      const height = this.slideHeight();
-      if (!height) return;
-      const position = this.root.scrollTop / height;
-      const nearest = this.slides[Math.round(position)];
-      if (nearest && Math.abs(position - Math.round(position)) * height >= 2) {
-        this.root.scrollTop = nearest.offsetTop;
-      }
+      // Still swiping or scrolling (or the browser is still snapping): wait until it stops.
+      if (this.touching || performance.now() - this.lastScrollAt < 250) return this.settleAfterResize();
+      this.fitSlides();
       this.syncActive();
     }, 120);
+  }
+
+  /** Make every slide exactly the feed's height, keeping the slide in view in view. */
+  fitSlides() {
+    const height = this.root.getBoundingClientRect().height;
+    if (!height) return; // hidden (the recipe feed is showing): done when it's back
+    const old = this.slideHeight();
+    const index = old ? Math.round(this.root.scrollTop / old) : 0;
+    this.root.style.setProperty("--slide-h", `${height}px`);
+    const target = [...this.slides, this.statusSlide][index];
+    if (target?.isConnected && Math.abs(this.root.scrollTop - target.offsetTop) >= 1) {
+      this.root.scrollTop = target.offsetTop;
+    }
   }
 
   /** Make the slide that fills most of the screen the active one. */

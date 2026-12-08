@@ -163,7 +163,7 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 - Decide on the gesture axis in the first few pixels so swiping never fights scrolling.
 - **Tap** shows a minimal control row for a few seconds: dislike, add to collection, info, undo last verdict, like (thumbs up). It hides again on its own.
 - **Info sheet**: slide-up panel with title, creator, source, tags, published date, popularity metrics and the full description (recipe videos usually have the recipe there, so keep line breaks and make links clickable). Tapping a creator or tag opens a feed filtered by it; for requesters and admins it first offers Show videos, Fetch more and Watch. "Open on <source>" shows only when the source's links are on.
-- Preload the next two videos (and the previous one) so scrolling is instant; unload ones that are far away to save memory.
+- Preload the next two videos (and the previous one) so scrolling is instant; unload ones that are far away to save memory. Slides keep a fixed height (`--slide-h`) while scrolling and take the screen's new height only once it stops (a phone's address bar changes it mid-swipe), keeping the same video in view (8 Dec 2026).
 
 ### Burger menu
 

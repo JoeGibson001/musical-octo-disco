@@ -17,8 +17,10 @@ const ALL_TABS = [
   ["users", "Users and access"],
   ["sources", "Sources"],
   ["importer", "Importer"],
+  ["storage", "Storage"],
 ];
 const VIDEO_TABS = new Set(["videos", "tags", "creators"]);
+const SUPER_TABS = new Set(["storage"]); // super admins only
 let TABS = ALL_TABS;
 
 const ALL_ROLE_OPTIONS = [
@@ -208,6 +210,7 @@ function show() {
   else if (tab === "recipes") renderRecipes();
   else if (tab === "sources") renderSources();
   else if (tab === "importer") renderImporter();
+  else if (tab === "storage") renderStorage();
   else renderUsers();
   window.scrollTo(0, 0);
 }
@@ -1217,6 +1220,93 @@ function renderImporter() {
   if (isSuper) loadPlugins();
 }
 
+// --- storage ------------------------------------------------------------------------------
+
+function formatBytes(n) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let value = n;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit ? `${value.toFixed(value < 10 ? 2 : value < 100 ? 1 : 0)} ${units[unit]}` : `${n} bytes`;
+}
+
+function usageRows(rows) {
+  return rows.map((u) =>
+    el(
+      "div",
+      { className: "ap-storage-row" },
+      el("span", {}, u.label),
+      el("span", { className: "muted" }, u.files === 1 ? "1 file" : `${formatCount(u.files)} files`),
+      el("b", {}, formatBytes(u.bytes)),
+    ),
+  );
+}
+
+function diskBar(disk, tastebudBytes) {
+  // Tastebud's part of the used space, the rest of the used space, and what's free.
+  const pct = (n) => `${Math.max(0, Math.min(100, (n / disk.total) * 100)).toFixed(2)}%`;
+  const ours = Math.min(tastebudBytes, disk.used);
+  const bar = el(
+    "div",
+    { className: "ap-disk-bar", role: "img", "aria-label": `${formatBytes(disk.free)} free of ${formatBytes(disk.total)}` },
+    el("span", { className: "ap-disk-ours" }),
+    el("span", { className: "ap-disk-other" }),
+  );
+  bar.children[0].style.width = pct(ours);
+  bar.children[1].style.width = pct(disk.used - ours);
+  return el(
+    "div",
+    { className: "ap-disk" },
+    el("h3", {}, disk.label),
+    bar,
+    el(
+      "div",
+      { className: "ap-disk-legend" },
+      el("span", {}, el("i", { className: "swatch ours" }), `Tastebud ${formatBytes(ours)}`),
+      el("span", {}, el("i", { className: "swatch other" }), `Everything else ${formatBytes(disk.used - ours)}`),
+      el("span", {}, el("i", { className: "swatch free" }), `Free ${formatBytes(disk.free)}`),
+      el("span", { className: "muted" }, `of ${formatBytes(disk.total)}`),
+    ),
+  );
+}
+
+function renderStorage() {
+  const box = el("div", { className: "ap-storage" }, el("p", { className: "muted" }, "Adding it up..."));
+  async function load() {
+    try {
+      const s = await api("GET", "/admin/storage");
+      const sum = (rows) => rows.reduce((total, u) => total + u.bytes, 0);
+      const media = sum(s.media);
+      const data = sum(s.data);
+      const onDisk = (key) => (key === "media" ? media + (s.disks.length === 1 ? data : 0) : data);
+      box.replaceChildren(
+        ...s.disks.map((disk) => diskBar(disk, onDisk(disk.key))),
+        el("h3", {}, `Media: ${formatBytes(media)}`),
+        el("div", { className: "ap-storage-list" }, ...usageRows(s.media)),
+        el("h3", {}, `App data: ${formatBytes(data)}`),
+        el("div", { className: "ap-storage-list" }, ...usageRows(s.data)),
+        el("p", { className: "muted small" }, "The importer's own database and plugins aren't counted here."),
+      );
+    } catch (err) {
+      box.replaceChildren(el("p", { className: "error" }, message(err, "Could not add up the storage.")));
+    }
+  }
+  setChildren(
+    panel,
+    el(
+      "div",
+      { className: "section-head" },
+      el("h2", {}, "Storage"),
+      el("button", { type: "button", className: "button small", onClick: () => load() }, "Refresh"),
+    ),
+    box,
+  );
+  load();
+}
+
 function resetButton(key, after) {
   return el(
     "button",
@@ -1638,7 +1728,7 @@ async function start() {
     isSuper = me.role === "superadmin";
     myVideos = session.videos !== false;
     if (!isSuper) {
-      if (!myVideos) TABS = ALL_TABS.filter(([key]) => !VIDEO_TABS.has(key));
+      TABS = ALL_TABS.filter(([key]) => !SUPER_TABS.has(key) && (myVideos || !VIDEO_TABS.has(key)));
       ROLE_OPTIONS = ALL_ROLE_OPTIONS.filter(([value]) => value !== "superadmin");
     }
     sources = await api("GET", "/admin/sources");

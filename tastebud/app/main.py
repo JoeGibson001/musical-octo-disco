@@ -82,6 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 auth.prune(db, settings)
 
         async def refresher() -> None:
+            if not settings.refresh_on_start:
+                await asyncio.sleep(POPULARITY_REFRESH_SECONDS)
             while True:
                 try:
                     await asyncio.to_thread(refresh)

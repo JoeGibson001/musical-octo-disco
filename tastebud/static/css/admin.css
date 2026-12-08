@@ -347,3 +347,93 @@ body.admin-page {
   padding: 0.2rem 0;
   color: var(--text);
 }
+
+/* Storage: disk bars and how much each part takes. */
+.ap-storage {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.ap-storage h3 {
+  margin: 0.6rem 0 0;
+}
+
+.ap-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.ap-disk h3 {
+  margin: 0;
+}
+
+.ap-disk-bar {
+  display: flex;
+  height: 0.9rem;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.ap-disk-ours {
+  background: var(--accent);
+}
+
+.ap-disk-other {
+  background: #6b7280;
+}
+
+.ap-disk-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  font-size: 0.85rem;
+}
+
+.ap-disk-legend .swatch {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.35rem;
+  border-radius: 2px;
+  vertical-align: -0.05rem;
+}
+
+.swatch.ours {
+  background: var(--accent);
+}
+
+.swatch.other {
+  background: #6b7280;
+}
+
+.swatch.free {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.ap-storage-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.ap-storage-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 1rem;
+  padding: 0.55rem 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ap-storage-row + .ap-storage-row {
+  border-top: 1px solid var(--line);
+}

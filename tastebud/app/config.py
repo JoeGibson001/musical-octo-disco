@@ -63,6 +63,8 @@ class Settings:
     preference_weight: float = 0.2
     # "Fetch more" on a creator or tag imports this many of its most recent videos.
     request_import_limit: int = 30
+    # Recompute popularity as soon as the app starts (then hourly). Tests turn it off.
+    refresh_on_start: bool = True
     version: str = field(default_factory=read_version)
 
     def __post_init__(self) -> None:

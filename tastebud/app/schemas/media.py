@@ -191,3 +191,26 @@ class WatchPatch(BaseModel):
     enabled: bool | None = None
     label: str | None = Field(default=None, min_length=1, max_length=255)
     url: str | None = Field(default=None, min_length=8, max_length=2048, pattern=r"^https?://")
+
+
+class StorageUsageOut(BaseModel):
+    key: str
+    label: str
+    bytes: int
+    files: int
+
+
+class StorageDiskOut(BaseModel):
+    key: str
+    label: str
+    total: int
+    used: int
+    free: int
+
+
+class StorageOut(BaseModel):
+    """Admin > Storage: Tastebud's media and data, and the disks they're on."""
+
+    media: list[StorageUsageOut]
+    data: list[StorageUsageOut]
+    disks: list[StorageDiskOut]

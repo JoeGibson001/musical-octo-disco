@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.31 - 8 Dec 2026
+
+- New Storage tab on the admin page (super admins): how much space Tastebud's videos, thumbnails, metadata, profile pictures, database and backups take, and how much is used and free on the disk.
+- Shrinking videos (experimental) can now shrink at 0.1 to 100% a minute (was up to 10), and down to 1% of full size (was 30%).
+- The full check runs about three times faster: tests copy a database built once instead of running every migration each time, skip the startup popularity refresh, and the two services are tested side by side.
+
 ## 0.1.30 - 8 Dec 2026
 
 - Fixed the video feed jumping to the wrong video on phones when scrolling back up (worse the further down the feed). When the address bar showed or hid, the player moved the scroll position on top of the browser's own correction; now it leaves that to the browser, and works out the current video from the exact slide height.

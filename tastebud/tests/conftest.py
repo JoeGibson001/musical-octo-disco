@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -9,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.db import run_migrations
 from app.main import create_app
 from app.services.auth import CSRF_COOKIE, CSRF_HEADER
 
@@ -18,7 +21,30 @@ USER_PASSWORD = "user-password-123"
 INTERNAL_TOKEN = "internal-test-token"
 
 
+# A database with every migration run, made once per test run (see migrated_template).
+# Each test gets a copy instead of running all the migrations again (about 0.7 s each).
+_template: Path | None = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def migrated_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    global _template
+    path = tmp_path_factory.mktemp("template") / "tastebud.db"
+    run_migrations(f"sqlite:///{path.as_posix()}")
+    # Fold the write-ahead log into the file, so copying the one file is enough.
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("PRAGMA journal_mode=DELETE")
+    conn.close()
+    _template = path
+    return path
+
+
 def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
+    db_path = tmp_path / "tastebud.db"
+    if _template is not None and "database_url" not in overrides and not db_path.exists():
+        tmp_path.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(_template, db_path)
     values: dict[str, Any] = {
         "data_dir": tmp_path,
         "media_dir": tmp_path / "media",
@@ -30,6 +56,8 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "importer_api_token": "importer-api-test-token",
         "importer_url": "http://importer.invalid",
         "cookie_secure": False,
+        # The startup refresh runs on a thread every test would wait for when it stops.
+        "refresh_on_start": False,
         "version": "0.0.0-test",
     }
     values.update(overrides)

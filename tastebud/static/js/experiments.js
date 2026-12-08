@@ -15,7 +15,8 @@ import { IDLE_MS, Wear } from "./wear.js";
 import { closeOverlay, overlayOpen, toast } from "./sheets.js";
 
 const root = document.documentElement;
-const shrink = new Wear("shrink", 0.7, (a) => root.style.setProperty("--video-scale", (1 - a).toFixed(4)));
+// Shrinks down to 1% of full size (the most it can wear is 0.99).
+const shrink = new Wear("shrink", 0.99, (a) => root.style.setProperty("--video-scale", (1 - a).toFixed(4)));
 const fade = new Wear("fade", 1, (a) => root.style.setProperty("--feed-grey", a.toFixed(4)));
 const MAX_FRICTION_S = 10;
 

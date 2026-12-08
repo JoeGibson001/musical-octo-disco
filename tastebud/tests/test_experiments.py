@@ -185,7 +185,7 @@ def test_settings_are_checked(admin_client: TestClient, user_client: TestClient)
         {"cooldown_minutes": -1},
         {"cooldown_minutes": 1441},
         {"shrink_rate": 0},
-        {"shrink_rate": 11},
+        {"shrink_rate": 101},
         {"shrink_restore_minutes": 0},
         {"shrink_restore_minutes": 121},
     ):

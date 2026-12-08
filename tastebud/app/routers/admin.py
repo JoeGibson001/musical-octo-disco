@@ -6,6 +6,7 @@ own visibility allows (CLAUDE.md section 7): see services/scope.py.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -23,9 +24,9 @@ from app.deps import (
 )
 from app.models import SUBJECT_GUEST, SUBJECT_NEW_USERS, Source, User
 from app.schemas.feed import VisibilityIn, VisibilityOut
-from app.schemas.media import SourceIn, SourceOut, SourcePatch
+from app.schemas.media import SourceIn, SourceOut, SourcePatch, StorageOut
 from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
-from app.services import scope, sources, users, visibility
+from app.services import scope, sources, storage, users, visibility
 
 # require_admin runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -102,6 +103,15 @@ def update_source(source_id: int, body: SourcePatch, db: DbDep, actor: AdminDep)
 @router.get("/importer/status")
 def importer_status(importer: ImporterDep, _: SuperAdminDep) -> Any:
     return importer_call(importer.status)
+
+
+@router.get("/storage", response_model=StorageOut)
+def get_storage(settings: SettingsDep, _: SuperAdminDep) -> StorageOut:
+    """How much space Tastebud's media and data take, and what's free on their disks."""
+    url = settings.database_url
+    database = Path(url.removeprefix("sqlite:///")) if url.startswith("sqlite:///") else None
+    found = storage.storage(settings.media_dir, settings.data_dir, database)
+    return StorageOut.model_validate(found, from_attributes=True)
 
 
 @router.get("/schedule")

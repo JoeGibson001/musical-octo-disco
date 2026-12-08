@@ -62,7 +62,7 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "timer_max_minutes": (30, 1, 240),
     "cooldown_minutes": (60, 0, 1440),
     "shrink_enabled": (False, None, None),
-    "shrink_rate": (1.0, 0.1, 10.0),
+    "shrink_rate": (1.0, 0.1, 100.0),
     "shrink_restore_minutes": (10, 1, 120),
     "fade_enabled": (False, None, None),
     "fade_rate": (2.0, 0.1, 20.0),

@@ -648,6 +648,7 @@ a {
 .facts dd {
   margin: 0;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .description {

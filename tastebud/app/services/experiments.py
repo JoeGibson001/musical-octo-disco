@@ -621,7 +621,7 @@ def maybe_fetch_more(
                 return
         url = sources.build_watch_url(source, "creator", creator.handle or creator.name)
         next_depth = min(MAX_DEPTH, depth * 2) if depth else first_limit
-        job = importer.start_import(url, next_depth)
+        job = importer.start_import(url, next_depth, origin="obsession", requested_by=user.username)
         row.obsession_job_id = job.get("id")
         row.obsession_depth = next_depth
     except (ImporterError, sources.SourceError) as exc:

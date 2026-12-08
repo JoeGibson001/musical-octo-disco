@@ -9,7 +9,7 @@
 //   #/recipes/match:5      recipes you and linked account 5 both like (partner:5: theirs to try)
 
 import { api, ApiError } from "./api.js";
-import { el, formatCount, formatDate, formatDuration, richText } from "./format.js";
+import { el, formatCount, formatDate, formatDuration, foundByText, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import {
@@ -585,6 +585,7 @@ function openInfo(item) {
     m.like_count !== null ? ["Likes", formatCount(m.like_count)] : null,
     m.comment_count !== null ? ["Comments", formatCount(m.comment_count)] : null,
     item.duration_s ? ["Length", formatDuration(item.duration_s)] : null,
+    item.found_by ? ["Found by", foundByText(item.found_by)] : null,
   ].filter(Boolean);
   const factList = el(
     "dl",

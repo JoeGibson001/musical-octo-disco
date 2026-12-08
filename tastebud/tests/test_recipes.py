@@ -530,6 +530,8 @@ def test_requests_send_recipe_media_for_recipe_sites(
         "limit": None,
         "media": "recipe",
         "platform": "example",
+        "origin": "import",
+        "requested_by": "rita",
     }
     rita.post("/api/v1/requests/import", json={"url": "https://www.youtube.com/x"}, headers=rh)
     assert "media" not in importer_calls[-1][2]

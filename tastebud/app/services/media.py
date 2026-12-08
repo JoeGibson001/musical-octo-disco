@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 
 from app.db import utcnow
 from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
-from app.schemas.media import CreatorIn, MetricsIn, MetricsItemIn, ThumbItemIn, VideoIn
+from app.schemas.media import (
+    CreatorIn,
+    FoundByIn,
+    FoundByItemIn,
+    MetricsIn,
+    MetricsItemIn,
+    ThumbItemIn,
+    VideoIn,
+)
 from app.services import ranking
 from app.services.sources import ensure_source, get_source_by_platform
 
@@ -171,11 +179,40 @@ def register_video(db: Session, data: VideoIn) -> tuple[Video, bool]:
     video.tags = get_or_create_tags(db, normalise_tags(data.tags))
     db.flush()
 
+    if data.found_by is not None:
+        set_found_by(video, data.found_by)
     if data.metrics is not None:
         apply_metrics(db, video, data.metrics)
     db.commit()
     ranking.recompute_popularity(db, [video.source_id])
     return video, created
+
+
+def set_found_by(video: Video, found: FoundByIn) -> bool:
+    """Record which job found the video, only if nothing is recorded yet (the first job
+    to download it found it; later re-downloads don't change that)."""
+    if video.found_kind is not None:
+        return False
+    video.found_job_id = found.job_id
+    video.found_kind = found.kind
+    video.found_label = found.label
+    video.found_by_user = found.by
+    return True
+
+
+def fill_found_by(db: Session, items: list[FoundByItemIn]) -> int:
+    """Bulk version for videos registered before the importer sent it."""
+    updated = 0
+    for item in items:
+        video = db.scalar(
+            select(Video).where(
+                Video.platform == item.platform, Video.external_id == item.external_id
+            )
+        )
+        if video is not None and set_found_by(video, item):
+            updated += 1
+    db.commit()
+    return updated
 
 
 def update_metrics(db: Session, items: list[MetricsItemIn]) -> tuple[int, list[str]]:

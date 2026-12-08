@@ -60,11 +60,12 @@ def test_fetch_more_of_a_creator_and_a_tag(
     )
     assert response.status_code == 202, response.text
     assert response.json()["label"] == "@andy_cooks on YouTube"
-    assert sent[-1] == {"url": "https://www.youtube.com/@andy_cooks/shorts", "limit": 30}
+    fetch = {"limit": 30, "origin": "fetch", "requested_by": "rita"}
+    assert sent[-1] == {"url": "https://www.youtube.com/@andy_cooks/shorts", **fetch}
 
     body = {"kind": "tag", "id": tag, "source_id": youtube}
     assert requester.post("/api/v1/requests/fetch", json=body, headers=h).status_code == 202
-    assert sent[-1] == {"url": "https://www.youtube.com/hashtag/pasta/shorts", "limit": 30}
+    assert sent[-1] == {"url": "https://www.youtube.com/hashtag/pasta/shorts", **fetch}
 
     # A tag needs a source; unknown ids are 404.
     no_source = requester.post("/api/v1/requests/fetch", json={"kind": "tag", "id": tag}, headers=h)

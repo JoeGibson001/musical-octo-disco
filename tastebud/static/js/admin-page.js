@@ -6,7 +6,7 @@
 // no video tools (videos, tags, creators) if videos are off for their account.
 
 import { api, ApiError } from "./api.js";
-import { el, formatCount, formatDate, formatDateTime, formatDuration } from "./format.js";
+import { el, formatCount, formatDate, formatDateTime, formatDuration, foundByText } from "./format.js";
 import { toast } from "./sheets.js";
 
 const ALL_TABS = [
@@ -326,6 +326,7 @@ function renderVideos() {
         video.published_at ? el("span", {}, `Published ${formatDate(video.published_at)}`) : null,
         el("span", {}, `Imported ${formatDate(video.imported_at)}`),
         video.duration_s ? el("span", {}, formatDuration(video.duration_s)) : null,
+        video.found_by ? el("span", { className: "ap-found" }, `Found by ${foundByText(video.found_by)}`) : null,
         video.status !== "ready" ? el("span", { className: "badge" }, video.status) : null,
       ];
       const tags = video.tags.length
@@ -947,6 +948,7 @@ function renderCreators() {
       ["likes", "Sort: user likes"],
       ["dislikes", "Sort: user dislikes"],
       ["videos", "Sort: videos"],
+      ["obsessions", "Sort: obsessions"],
       ["followers", "Sort: followers"],
       ["name", "Sort: name"],
     ],
@@ -978,6 +980,7 @@ function renderCreators() {
         stat("Videos", c.videos),
         stat("User likes", c.user_likes),
         stat("User dislikes", c.user_dislikes),
+        stat("Obsessions", c.obsessions),
         stat("Followers", formatCount(c.follower_count) || "-"),
       ),
     ],

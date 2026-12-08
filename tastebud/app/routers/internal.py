@@ -13,6 +13,7 @@ from app.schemas.media import (
     CreatorAvatarOut,
     MetricsBulkIn,
     MetricsBulkOut,
+    OriginsIn,
     SourceOut,
     ThumbsIn,
     ThumbsOut,
@@ -72,6 +73,12 @@ def set_thumbs(body: ThumbsIn, db: DbDep) -> ThumbsOut:
     except media.MediaError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     return ThumbsOut(updated=updated)
+
+
+@router.post("/origins", response_model=ThumbsOut)
+def set_origins(body: OriginsIn, db: DbDep) -> ThumbsOut:
+    """Which job found videos registered earlier. Only fills in videos with none."""
+    return ThumbsOut(updated=media.fill_found_by(db, body.items))
 
 
 @router.post("/recipes", response_model=RecipeRegisteredOut)

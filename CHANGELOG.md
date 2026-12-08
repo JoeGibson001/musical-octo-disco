@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.33 - 8 Dec 2026
+
+- Each video now says what found it, in the info sheet ("Found by") and on the admin Videos tab: a watch, Fetch more, a one-off import or obsession mode, with the watch or URL, who asked and the importer job number. The importer records why every job ran, and fills this in for videos downloaded before.
+- The admin Creators tab shows how many times users picked each creator in obsession mode, and can sort by it.
+
 ## 0.1.32 - 8 Dec 2026
 
 - Smoother scrolling up on phones: when the address bar slides in or out part-way through a swipe, the videos keep their size until scrolling stops, then take the new screen height while staying on the same video (they used to all resize at once, so the feed lurched).

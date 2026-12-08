@@ -42,6 +42,9 @@ from app.models import (
     JOB_RUNNING,
     MEDIA_RECIPE,
     MEDIA_VIDEO,
+    ORIGIN_IMPORT,
+    ORIGIN_WATCH,
+    ORIGINS,
     Download,
     Job,
     Watch,
@@ -87,6 +90,8 @@ def create_import_job(
     max_items: int | None,
     media: str = MEDIA_VIDEO,
     platform: str | None = None,
+    origin: str = ORIGIN_IMPORT,
+    requested_by: str | None = None,
 ) -> Job:
     job = Job(
         kind=JOB_KIND_IMPORT,
@@ -94,12 +99,29 @@ def create_import_job(
         max_items=max_items,
         media=media,
         platform=platform,
+        origin=origin if origin in ORIGINS else ORIGIN_IMPORT,
+        requested_by=requested_by[:64] if requested_by else None,
         status=JOB_QUEUED,
         created_at=utcnow(),
     )
     db.add(job)
     db.commit()
     return job
+
+
+def found_by(db: Session, job: Job | None) -> dict[str, Any] | None:
+    """Which job found a video, and why it ran, for tastebud's video info."""
+    if job is None:
+        return None
+    watch = db.get(Watch, job.watch_id) if job.watch_id is not None else None
+    kind = job.origin or (ORIGIN_WATCH if job.kind == JOB_KIND_WATCH else ORIGIN_IMPORT)
+    return {
+        "job_id": job.id,
+        "kind": kind,
+        "label": (watch.label if watch is not None else job.url)[:255],
+        "by": job.requested_by,
+        "watch_id": job.watch_id,
+    }
 
 
 def list_jobs(db: Session, limit: int = 50) -> list[Job]:
@@ -253,6 +275,7 @@ class JobRunner(RecipeJobsMixin):
         downloader = self.downloader_factory(settings, write_log)
         self._retry_unregistered(db, write_log)
         self._backfill_thumbs(db, write_log)
+        self._backfill_origins(db, write_log)
         limit = job.max_items or self.settings.default_import_limit
         refresh: list[tuple[Download, dict[str, int | None]]] = []
         already_had: list[Download] = []
@@ -538,6 +561,7 @@ class JobRunner(RecipeJobsMixin):
                 {
                     "job_id": job.id,
                     "watch_id": job.watch_id,
+                    "origin": (found_by(db, job) or {}).get("kind"),
                     "source_url": job.url,
                     "imported_at": imported_at.isoformat(),
                     "metrics_refreshed_at": [],
@@ -553,6 +577,7 @@ class JobRunner(RecipeJobsMixin):
                 metadata_path=paths.metadata,
                 status=DOWNLOAD_OK,
                 registered=False,
+                origin_sent=True,  # the registration says which job found it
                 created_at=imported_at,
                 published_at=metadata.published_at(info),
             )
@@ -563,6 +588,7 @@ class JobRunner(RecipeJobsMixin):
             info["_tastebud_has_thumb"] = has_thumb
             info["_tastebud_avatar"] = avatar
             info["_tastebud_fetched_at"] = imported_at.isoformat()
+            info["_tastebud_found_by"] = found_by(db, job)
             payload = metadata.build_registration(
                 info, paths, downloaded.platform, downloaded.external_id
             )
@@ -630,6 +656,46 @@ class JobRunner(RecipeJobsMixin):
             return
         write_log(f"Made thumbnails for {len(made)} earlier video(s) that had none.")
 
+    def _backfill_origins(self, db: Session, write_log: LogFn) -> None:
+        """Tell tastebud which job found videos downloaded before it was recorded."""
+        pending = list(
+            db.scalars(
+                select(Download)
+                .where(
+                    Download.origin_sent.is_(False),
+                    Download.registered.is_(True),
+                    Download.status == DOWNLOAD_OK,
+                    Download.media == MEDIA_VIDEO,
+                )
+                .limit(2000)
+            )
+        )
+        if not pending:
+            return
+        jobs_by_id: dict[int, dict[str, Any] | None] = {}
+        items = []
+        for record in pending:
+            if record.job_id is None:
+                continue
+            if record.job_id not in jobs_by_id:
+                jobs_by_id[record.job_id] = found_by(db, db.get(Job, record.job_id))
+            origin = jobs_by_id[record.job_id]
+            if origin is not None:
+                items.append(
+                    {"platform": record.platform, "external_id": record.external_id, **origin}
+                )
+        try:
+            for start in range(0, len(items), 500):
+                self.client.set_origins(items[start : start + 500])
+        except TastebudError as exc:
+            write_log(f"Could not tell tastebud where earlier videos came from: {exc}")
+            return
+        for record in pending:
+            record.origin_sent = True
+        db.commit()
+        if items:
+            write_log(f"Told tastebud which job found {len(items)} earlier video(s).")
+
     def _retry_unregistered(self, db: Session, write_log: LogFn) -> None:
         pending = list(
             db.scalars(
@@ -647,6 +713,9 @@ class JobRunner(RecipeJobsMixin):
             paths = metadata.media_paths(record.platform, record.external_id)
             info["_tastebud_has_thumb"] = (self.settings.media_dir / paths.thumb).exists()
             info["_tastebud_avatar"] = self._saved_avatar(record.platform, info)
+            job = db.get(Job, record.job_id) if record.job_id is not None else None
+            info["_tastebud_found_by"] = found_by(db, job)
+            record.origin_sent = True
             payload = metadata.build_registration(info, paths, record.platform, record.external_id)
             self._register(db, record, payload, write_log)
             if record.registered:

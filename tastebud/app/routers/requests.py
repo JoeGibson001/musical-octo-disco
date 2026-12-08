@@ -76,7 +76,11 @@ def start_import(body: ImportIn, db: DbDep, user: RequesterDep, importer: Import
     website (a recipe page, a listing page or a sitemap)."""
     site = _recipe_site(db, user, body.url)
     platform = site.platform if site else None
-    return importer_call(lambda: importer.start_import(body.url, body.limit, platform))
+    return importer_call(
+        lambda: importer.start_import(
+            body.url, body.limit, platform, origin="import", requested_by=user.username
+        )
+    )
 
 
 @router.post("/fetch", status_code=status.HTTP_202_ACCEPTED)
@@ -105,7 +109,9 @@ def fetch_more(
     except sources.SourceError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
     limit = settings.request_import_limit
-    job = importer_call(lambda: importer.start_import(url, limit))
+    job = importer_call(
+        lambda: importer.start_import(url, limit, origin="fetch", requested_by=user.username)
+    )
     return {**job, "label": sources.watch_label(source, body.kind, name), "limit": limit}
 
 

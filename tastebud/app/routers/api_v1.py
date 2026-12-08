@@ -204,8 +204,9 @@ def get_feed(
     ids = [v.id for v in videos]
     mine = verdicts.verdicts_for(db, viewer.user.id, ids) if viewer.user else {}
     hearts = collections.favourite_ids(db, viewer.user.id, ids) if viewer.user else set()
+    signed_in = viewer.user is not None
     return FeedOut(
-        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts) for v in videos],
+        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts, signed_in) for v in videos],
         next_cursor=next_cursor,
         filter=str(flt) if flt else None,
         title=title,
@@ -262,7 +263,7 @@ def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     video = _video_or_404(db, viewer.user, video_id)
     obsession_guard(db, viewer.user, video.creator_id)
     if viewer.user is None:
-        return VideoOut.from_video(video)
+        return VideoOut.from_video(video, signed_in=False)
     mine = verdicts.get_verdict(db, viewer.user.id, video.id)
     hearts = collections.favourite_ids(db, viewer.user.id, [video.id])
     return VideoOut.from_video(video, mine.value if mine else None, video.id in hearts)

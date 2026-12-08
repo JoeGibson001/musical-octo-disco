@@ -52,10 +52,22 @@ class ImporterClient:
         return self._request("GET", "/api/status")
 
     def start_import(
-        self, url: str, limit: int | None = None, recipe_platform: str | None = None
+        self,
+        url: str,
+        limit: int | None = None,
+        recipe_platform: str | None = None,
+        origin: str = "import",
+        requested_by: str | None = None,
     ) -> dict[str, Any]:
-        """recipe_platform: the URL is on a recipe website (import recipes, not videos)."""
-        body: dict[str, Any] = {"url": url, "limit": limit}
+        """recipe_platform: the URL is on a recipe website (import recipes, not videos).
+        origin (import, fetch, follow or obsession) and requested_by are kept with the job
+        and its videos, so the app can say what found each one."""
+        body: dict[str, Any] = {
+            "url": url,
+            "limit": limit,
+            "origin": origin,
+            "requested_by": requested_by,
+        }
         if recipe_platform:
             body.update(media="recipe", platform=recipe_platform)
         return self._request("POST", "/api/import", json=body)

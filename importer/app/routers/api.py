@@ -22,6 +22,10 @@ class ImportIn(BaseModel):
     # "recipe" for a recipe website (tastebud knows from the source's kind).
     media: Literal["video", "recipe"] = "video"
     platform: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
+    # Why: a link imported from the request panel, "Fetch more", a follow or obsession mode.
+    origin: Literal["import", "fetch", "follow", "obsession"] = "import"
+    # The tastebud username that asked for it.
+    requested_by: str | None = Field(default=None, max_length=64)
 
 
 class JobOut(BaseModel):
@@ -33,6 +37,8 @@ class JobOut(BaseModel):
     url: str
     max_items: int | None
     watch_id: int | None
+    origin: str | None = None
+    requested_by: str | None = None
     status: str
     created_at: datetime
     started_at: datetime | None
@@ -68,7 +74,15 @@ def get_status(settings: SettingsDep) -> dict[str, object]:
 @router.post("/import", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
 def start_import(body: ImportIn, request: Request, db: DbDep) -> JobOut:
     """One-off download of a single video, channel or playlist."""
-    job = jobs.create_import_job(db, body.url, body.limit, body.media, body.platform)
+    job = jobs.create_import_job(
+        db,
+        body.url,
+        body.limit,
+        body.media,
+        body.platform,
+        origin=body.origin,
+        requested_by=body.requested_by,
+    )
     request.app.state.runner.submit(job.id)
     return JobOut.model_validate(job)
 
@@ -98,6 +112,8 @@ class WatchIn(BaseModel):
     source_id: int | None = None
     label: str | None = Field(default=None, max_length=255)
     enabled: bool = True
+    # "follow": made because someone followed the creator in tastebud.
+    origin: Literal["watch", "follow"] = "watch"
 
 
 class WatchPatch(BaseModel):
@@ -133,6 +149,7 @@ class WatchOut(BaseModel):
     total_new: int
     next_run_at: datetime | None
     checking: bool
+    origin: str = "watch"
     cooldown_until: datetime | None
 
 
@@ -162,6 +179,7 @@ def _watch_out(db: DbDep, watch: Watch) -> WatchOut:
         total_new=watch.total_new,
         next_run_at=slot.run_at if slot else None,
         checking=watches.active_job(db, watch.id) is not None,
+        origin=watch.origin,
         cooldown_until=cooldown.until if cooldown else None,
     )
 
@@ -193,6 +211,7 @@ def create_watch(body: WatchIn, db: DbDep, settings: SettingsDep) -> WatchOut:
             label=body.label,
             enabled=body.enabled,
             media=body.media,
+            origin=body.origin,
         )
     except watches.WatchError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None

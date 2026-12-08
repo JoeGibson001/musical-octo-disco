@@ -32,6 +32,7 @@ from app.models import (
     Creator,
     HiddenEntity,
     MoodRule,
+    ObsessionCount,
     Recipe,
     Score,
     Source,
@@ -510,9 +511,21 @@ class CreatorRow:
     videos: int
     user_likes: int
     user_dislikes: int
+    obsessions: int = 0  # times users picked them in obsession mode, all users together
 
 
-CREATOR_SORTS = ("likes", "dislikes", "videos", "followers", "name")
+CREATOR_SORTS = ("likes", "dislikes", "videos", "obsessions", "followers", "name")
+
+
+def _obsession_counts() -> Any:
+    return (
+        select(
+            ObsessionCount.creator_id.label("creator_id"),
+            func.sum(ObsessionCount.times).label("n"),
+        )
+        .group_by(ObsessionCount.creator_id)
+        .subquery()
+    )
 
 
 def list_creators(
@@ -530,10 +543,12 @@ def list_creators(
     if sort not in CREATOR_SORTS:
         raise CatalogueError(f"Unknown sort {sort!r}.")
     videos, likes, dislikes = _creator_counts()
+    obsessions = _obsession_counts()
     counts = (
         func.coalesce(videos.c.n, 0),
         func.coalesce(likes.c.n, 0),
         func.coalesce(dislikes.c.n, 0),
+        func.coalesce(obsessions.c.n, 0),
     )
     query: Select[Any] = (
         select(Creator, *counts)
@@ -541,6 +556,7 @@ def list_creators(
         .outerjoin(videos, videos.c.creator_id == Creator.id)
         .outerjoin(likes, likes.c.creator_id == Creator.id)
         .outerjoin(dislikes, dislikes.c.creator_id == Creator.id)
+        .outerjoin(obsessions, obsessions.c.creator_id == Creator.id)
     )
     if scope is not None:
         query = query.where(scope.clause(Creator.source_id))
@@ -556,6 +572,7 @@ def list_creators(
         "videos": counts[0],
         "likes": counts[1],
         "dislikes": counts[2],
+        "obsessions": counts[3],
         "followers": Creator.follower_count,
         "name": func.lower(Creator.name),
     }
@@ -564,7 +581,7 @@ def list_creators(
         order.append(func.lower(Creator.name).asc())
     offset, limit = _page(offset, limit)
     rows = db.execute(query.order_by(*order, Creator.id).offset(offset).limit(limit))
-    return total, [CreatorRow(c, int(v), int(lk), int(dl)) for c, v, lk, dl in rows]
+    return total, [CreatorRow(c, int(v), int(lk), int(dl), int(ob)) for c, v, lk, dl, ob in rows]
 
 
 def creator_row(db: Session, creator: Creator) -> CreatorRow:
@@ -572,7 +589,12 @@ def creator_row(db: Session, creator: Creator) -> CreatorRow:
         db.scalar(select(func.count()).where(Video.creator_id == creator.id)) or 0,
         *_creator_verdicts(db, creator.id),
     )
-    return CreatorRow(creator, int(videos), likes, dislikes)
+    obsessions = db.scalar(
+        select(func.coalesce(func.sum(ObsessionCount.times), 0)).where(
+            ObsessionCount.creator_id == creator.id
+        )
+    )
+    return CreatorRow(creator, int(videos), likes, dislikes, int(obsessions or 0))
 
 
 def _creator_verdicts(db: Session, creator_id: int) -> tuple[int, int]:

@@ -27,6 +27,8 @@ from app.models import (
     JOB_RUNNING,
     MEDIA_RECIPE,
     MEDIA_VIDEO,
+    ORIGIN_FOLLOW,
+    ORIGIN_WATCH,
     SLOT_PENDING,
     WATCH_KINDS,
     Cooldown,
@@ -87,6 +89,7 @@ def create_watch(
     label: str | None = None,
     enabled: bool = True,
     media: str = MEDIA_VIDEO,
+    origin: str = ORIGIN_WATCH,
 ) -> Watch:
     if kind not in WATCH_KINDS:
         raise WatchError(f"Unknown watch type {kind!r}.")
@@ -111,6 +114,7 @@ def create_watch(
         label=label[:255],
         enabled=enabled,
         media=media if media in (MEDIA_VIDEO, MEDIA_RECIPE) else MEDIA_VIDEO,
+        origin=ORIGIN_FOLLOW if origin == ORIGIN_FOLLOW else ORIGIN_WATCH,
         created_at=utcnow(),
     )
     db.add(watch)
@@ -206,6 +210,7 @@ def create_watch_job(db: Session, watch: Watch, settings: Settings) -> Job:
         media=watch.media,
         platform=watch.platform,
         watch_id=watch.id,
+        origin=ORIGIN_FOLLOW if watch.origin == ORIGIN_FOLLOW else ORIGIN_WATCH,
         status=JOB_QUEUED,
         created_at=utcnow(),
     )

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.models import Creator, HiddenEntity, MoodRule, Tag, Video
+from app.models import Creator, HiddenEntity, MoodRule, ObsessionCount, Tag, User, Video
 from app.services.catalogue import similar_key
 from app.services.importer_client import ImporterClient
 from tests.conftest import csrf
@@ -285,6 +285,19 @@ def test_creator_list_sort_and_merge(
     with app.state.sessionmaker() as db:
         assert db.get(Creator, sam_cooks) is None
         assert db.get(Video, other).creator_id == sam
+
+
+def test_creators_list_obsessions(
+    app: FastAPI, admin_client: TestClient, settings: Settings, library: dict[str, int]
+) -> None:
+    sam = entity_id(app, Creator, "sam")
+    with app.state.sessionmaker() as db:
+        users = [u.id for u in db.query(User)]
+        db.add_all(ObsessionCount(user_id=u, creator_id=sam, times=2) for u in users)
+        db.commit()
+    page = admin_client.get(f"{ADMIN}/creators", params={"sort": "obsessions"}).json()
+    assert (page["items"][0]["handle"], page["items"][0]["obsessions"]) == ("sam", 2 * len(users))
+    assert page["items"][1]["obsessions"] == 0
 
 
 def test_creators_on_different_sources_cannot_merge(

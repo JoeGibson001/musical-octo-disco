@@ -122,6 +122,12 @@ class Video(Base):
     repost_count: Mapped[int | None] = mapped_column(BigInteger)
     metrics_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     popularity: Mapped[float | None] = mapped_column(Float, index=True)
+    # Which importer job found it, and why that job ran (watch, follow, fetch, import or
+    # obsession), with the watch label or URL and who asked. Set once, never changed.
+    found_job_id: Mapped[int | None] = mapped_column(Integer)
+    found_kind: Mapped[str | None] = mapped_column(String(16))
+    found_label: Mapped[str | None] = mapped_column(String(1024))
+    found_by_user: Mapped[str | None] = mapped_column(String(64))
 
     source: Mapped[Source] = relationship()
     creator: Mapped[Creator | None] = relationship()

@@ -117,3 +117,21 @@ export function el(tag, props = {}, ...children) {
   node.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
+
+const FOUND_KINDS = {
+  watch: "Watch",
+  follow: "Following",
+  fetch: "Fetch more",
+  import: "Import",
+  obsession: "Obsession mode",
+};
+
+/** What found a video: "Watch: @andy_cooks (job #3)", "Fetch more by rita: <url> (job #12)". */
+export function foundByText(found) {
+  if (!found) return null;
+  let text = FOUND_KINDS[found.kind] || "Import";
+  if (found.by) text += ` by ${found.by}`;
+  if (found.label) text += `: ${found.label}`;
+  if (found.job_id) text += ` (job #${found.job_id})`;
+  return text;
+}

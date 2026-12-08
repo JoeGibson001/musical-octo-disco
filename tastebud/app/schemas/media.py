@@ -54,6 +54,35 @@ class CreatorAvatarOut(BaseModel):
     updated: bool
 
 
+FOUND_KINDS = ("watch", "follow", "fetch", "import", "obsession")
+
+
+class FoundByIn(BaseModel):
+    """The importer job that found a video, and why it ran."""
+
+    job_id: int | None = None
+    kind: str = Field(max_length=16)
+    label: str | None = Field(default=None, max_length=1024)
+    by: str | None = Field(default=None, max_length=64)
+    watch_id: int | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def known_kind(cls, value: str) -> str:
+        return value if value in FOUND_KINDS else "import"
+
+
+class FoundByItemIn(FoundByIn):
+    platform: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    external_id: str = Field(min_length=1, max_length=255)
+
+
+class OriginsIn(BaseModel):
+    """Which job found videos registered before the importer sent it with each one."""
+
+    items: list[FoundByItemIn] = Field(max_length=2000)
+
+
 class VideoIn(BaseModel):
     """A downloaded video, sent by the importer. Paths are relative to the media root."""
 
@@ -72,6 +101,7 @@ class VideoIn(BaseModel):
     metadata_path: str | None = Field(default=None, max_length=1024)
     published_at: datetime | None = None
     metrics: MetricsIn | None = None
+    found_by: FoundByIn | None = None
 
     @field_validator("published_at")
     @classmethod

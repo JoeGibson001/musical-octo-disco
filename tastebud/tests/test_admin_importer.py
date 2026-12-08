@@ -63,6 +63,8 @@ def test_start_import(admin_client: TestClient, importer_calls: list[httpx.Reque
     assert json.loads(sent.content) == {
         "url": "https://www.youtube.com/@andy_cooks/shorts",
         "limit": 5,
+        "origin": "import",
+        "requested_by": "admin",
     }
 
 

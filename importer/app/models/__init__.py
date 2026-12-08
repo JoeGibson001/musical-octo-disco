@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, UTCDateTime, utcnow
@@ -16,6 +25,16 @@ JOB_FAILED = "failed"
 
 JOB_KIND_IMPORT = "import"
 JOB_KIND_WATCH = "watch"
+
+# Why a job ran (shown in tastebud's video info): a scheduled or manual watch check, a
+# followed creator's watch, "Fetch more", a link imported from the request panel, or
+# obsession mode asking for more of a creator.
+ORIGIN_WATCH = "watch"
+ORIGIN_FOLLOW = "follow"
+ORIGIN_FETCH = "fetch"
+ORIGIN_IMPORT = "import"
+ORIGIN_OBSESSION = "obsession"
+ORIGINS = (ORIGIN_WATCH, ORIGIN_FOLLOW, ORIGIN_FETCH, ORIGIN_IMPORT, ORIGIN_OBSESSION)
 
 # What a job, watch or download is about. Recipes come from recipe websites
 # (services/recipes.py), not yt-dlp.
@@ -49,6 +68,10 @@ class Job(Base):
     platform: Mapped[str | None] = mapped_column(String(64))
     max_items: Mapped[int | None] = mapped_column(Integer)
     watch_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    # ORIGINS; None for jobs from before it was recorded.
+    origin: Mapped[str | None] = mapped_column(String(16))
+    # The tastebud username that asked for it (fetch, import, follow), if any.
+    requested_by: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default=JOB_QUEUED, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -78,6 +101,9 @@ class Download(Base):
     metadata_path: Mapped[str] = mapped_column(String(1024))
     status: Mapped[str] = mapped_column(String(16), default=DOWNLOAD_OK)
     registered: Mapped[bool] = mapped_column(Boolean, default=False)
+    # True once tastebud knows which job found it (sent with the registration, or later
+    # for downloads from before that).
+    origin_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # When the source published it; metrics stop being refreshed once it's old.
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -100,6 +126,8 @@ class Watch(Base):
     platform: Mapped[str | None] = mapped_column(String(64))
     source_id: Mapped[int | None] = mapped_column(Integer)
     label: Mapped[str] = mapped_column(String(255), default="")
+    # "follow": made because someone followed the creator in tastebud; else "watch".
+    origin: Mapped[str] = mapped_column(String(16), default="watch", server_default="watch")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # False until the first successful check (which takes INITIAL_IMPORT_LIMIT videos).
@@ -151,6 +179,12 @@ __all__ = [
     "JOB_RUNNING",
     "MEDIA_RECIPE",
     "MEDIA_VIDEO",
+    "ORIGINS",
+    "ORIGIN_FETCH",
+    "ORIGIN_FOLLOW",
+    "ORIGIN_IMPORT",
+    "ORIGIN_OBSESSION",
+    "ORIGIN_WATCH",
     "SLOT_DONE",
     "SLOT_FAILED",
     "SLOT_PENDING",

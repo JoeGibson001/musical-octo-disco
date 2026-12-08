@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.feed import avatar_url
+from app.schemas.feed import FoundByOut, avatar_url
 from app.services.catalogue import CreatorRow, TagRow, VideoRow
 
 
@@ -39,6 +39,7 @@ class VideoAdminOut(BaseModel):
     user_likes: int
     user_dislikes: int
     thumb_url: str | None
+    found_by: FoundByOut | None = None
 
     @classmethod
     def build(cls, row: VideoRow) -> VideoAdminOut:
@@ -65,6 +66,7 @@ class VideoAdminOut(BaseModel):
             user_likes=row.user_likes,
             user_dislikes=row.user_dislikes,
             thumb_url=f"/media/thumbs/{v.id}" if v.thumb_path else None,
+            found_by=FoundByOut.from_video(v),
         )
 
 
@@ -129,6 +131,7 @@ class CreatorAdminOut(BaseModel):
     videos: int
     user_likes: int
     user_dislikes: int
+    obsessions: int = 0  # times users picked them in obsession mode
 
     @classmethod
     def build(cls, row: CreatorRow) -> CreatorAdminOut:
@@ -146,6 +149,7 @@ class CreatorAdminOut(BaseModel):
             videos=row.videos,
             user_likes=row.user_likes,
             user_dislikes=row.user_dislikes,
+            obsessions=row.obsessions,
         )
 
 

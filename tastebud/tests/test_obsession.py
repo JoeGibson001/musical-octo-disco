@@ -118,6 +118,8 @@ def test_obsession_mode(
         {
             "url": "https://www.youtube.com/@andy_cooks/shorts",
             "limit": settings.request_import_limit,
+            "origin": "obsession",
+            "requested_by": "alice",
         }
     ]
     assert obsess(user_client, other).status_code == 409

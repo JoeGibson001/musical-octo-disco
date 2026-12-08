@@ -51,6 +51,32 @@ class MetricsOut(BaseModel):
     fetched_at: datetime | None
 
 
+class FoundByOut(BaseModel):
+    """The importer job that found the video and why it ran: a watch, a followed
+    creator, Fetch more, a one-off import or obsession mode."""
+
+    kind: str
+    label: str | None  # the watch's name, or the URL the job imported
+    job_id: int | None
+    by: str | None = None  # who asked (fetch, import, obsession); not shown to guests
+
+    @classmethod
+    def from_video(
+        cls, video: Video, show_by: bool = True, links: bool = True
+    ) -> FoundByOut | None:
+        if video.found_kind is None:
+            return None
+        label = video.found_label
+        if label and not links and label.startswith(("http://", "https://")):
+            label = None  # the source's links are off: no URLs to it
+        return cls(
+            kind=video.found_kind,
+            label=label,
+            job_id=video.found_job_id,
+            by=video.found_by_user if show_by else None,
+        )
+
+
 class VideoOut(BaseModel):
     id: int
     title: str
@@ -71,10 +97,15 @@ class VideoOut(BaseModel):
     verdict: Literal["like", "dislike"] | None = None
     # Whether it is in the viewer's Favourites (the heart in the player).
     favourite: bool = False
+    found_by: FoundByOut | None = None
 
     @classmethod
     def from_video(
-        cls, video: Video, verdict: str | None = None, favourite: bool = False
+        cls,
+        video: Video,
+        verdict: str | None = None,
+        favourite: bool = False,
+        signed_in: bool = True,
     ) -> VideoOut:
         creator = video.creator
         links = video.source.show_links
@@ -119,6 +150,7 @@ class VideoOut(BaseModel):
             thumb_url=f"/media/thumbs/{video.id}" if video.thumb_path else None,
             verdict=verdict,  # type: ignore[arg-type]
             favourite=favourite,
+            found_by=FoundByOut.from_video(video, show_by=signed_in, links=links),
         )
 
 

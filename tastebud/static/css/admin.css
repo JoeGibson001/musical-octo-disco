@@ -195,6 +195,10 @@ body.admin-page {
   gap: 0.2rem 0.7rem;
 }
 
+.ap-found {
+  overflow-wrap: anywhere;
+}
+
 .ap-link {
   padding: 0;
   border: 0;

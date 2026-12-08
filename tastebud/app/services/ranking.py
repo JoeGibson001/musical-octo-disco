@@ -15,6 +15,10 @@ source whenever its videos or metrics change.
 The feed's rank leans slightly towards the viewer's taste:
 
   rank = (1 - w) * popularity + w * preference      (w = PREFERENCE_WEIGHT)
+
+Creators the viewer follows get a lift: their preference goes up by
+FOLLOW.preference_bonus (at most 1), and their new videos get up to
+FOLLOW.fresh_boost added to the rank, fading to nothing over FOLLOW.fresh_days.
 """
 
 from __future__ import annotations
@@ -153,6 +157,33 @@ def recompute_popularity(
 def rank(popularity: float | None, preference: float, weight: float) -> float:
     pop = NEUTRAL_POPULARITY if popularity is None else popularity
     return (1 - weight) * pop + weight * preference
+
+
+@dataclass(frozen=True)
+class FollowWeights:
+    preference_bonus: float = 0.3
+    fresh_boost: float = 0.4
+    fresh_days: float = 14.0
+
+
+FOLLOW = FollowWeights()
+
+
+def followed_rank(
+    popularity: float | None,
+    preference: float,
+    weight: float,
+    published: datetime | None,
+    now: datetime,
+    weights: FollowWeights = FOLLOW,
+) -> float:
+    """rank() for a creator the viewer follows: a preference lift, plus a boost for new
+    videos (published, or imported when the site gave no date) that fades with age."""
+    base = rank(popularity, min(1.0, preference + weights.preference_bonus), weight)
+    if published is None:
+        return base
+    age_days = max(0.0, (now - published).total_seconds() / 86400)
+    return base + weights.fresh_boost * max(0.0, 1 - age_days / weights.fresh_days)
 
 
 # --- recipes (CLAUDE.md section 17) --------------------------------------------------

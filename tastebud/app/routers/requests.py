@@ -22,8 +22,16 @@ from app.deps import (
     require_requester,
 )
 from app.models import Creator, Source, Tag, User
-from app.schemas.media import FetchIn, ImportIn, SourceOut, WatchIn, WatchPatch
-from app.services import scope, sources, visibility
+from app.schemas.media import (
+    FetchIn,
+    FollowedOut,
+    FollowResultOut,
+    ImportIn,
+    SourceOut,
+    WatchIn,
+    WatchPatch,
+)
+from app.services import follows, scope, sources, visibility
 
 # require_requester runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -212,3 +220,71 @@ def check_watch(watch_id: int, db: DbDep, user: RequesterDep, importer: Importer
     """Check now (doesn't change the rest of today's schedule)."""
     _own_watch(db, user, importer, watch_id)
     return importer_call(lambda: importer.check_watch(watch_id))
+
+
+# --- following creators -------------------------------------------------------------------
+
+
+@router.get("/follows", response_model=list[FollowedOut])
+def list_follows(db: DbDep, user: RequesterDep) -> list[FollowedOut]:
+    """The creators you follow, latest first."""
+    return [
+        FollowedOut(
+            id=c.id,
+            name=c.name,
+            handle=c.handle,
+            source_id=c.source_id,
+            avatar_url=f"/media/avatars/{c.id}",
+            followed_at=f.created_at,
+        )
+        for c, f in follows.list_followed(db, user.id)
+    ]
+
+
+@router.put("/follows/{creator_id}", response_model=FollowResultOut)
+def follow_creator(
+    creator_id: int, db: DbDep, user: RequesterDep, settings: SettingsDep, importer: ImporterDep
+) -> FollowResultOut:
+    """Follow a creator: fetch their latest videos now, keep a watch on them, add them to
+    your Following mood and lean your feed towards them."""
+    creator = db.get(Creator, creator_id)
+    source = db.get(Source, creator.source_id) if creator else None
+    visible = source is not None and (
+        user.is_super_admin or visibility.rule_for(db, user).allows(source.id)
+    )
+    if creator is None or source is None or not visible:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")
+    follows.follow(db, user, creator)
+    if not source.is_enabled:
+        result = follows.WatchResult(note=f"{source.name} is turned off, so nothing is fetched.")
+    else:
+        result = follows.start_watching(
+            importer, source, creator, user.username, settings.request_import_limit
+        )
+    return FollowResultOut(
+        creator_id=creator.id,
+        following=True,
+        watch_id=result.watch_id,
+        job_id=result.job_id,
+        note=result.note,
+    )
+
+
+@router.delete("/follows/{creator_id}", response_model=FollowResultOut)
+def unfollow_creator(
+    creator_id: int, db: DbDep, user: RequesterDep, importer: ImporterDep
+) -> FollowResultOut:
+    """Unfollow. Their follow watch goes when nobody follows them any more."""
+    creator = db.get(Creator, creator_id)
+    if creator is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")
+    if not follows.unfollow(db, user, creator.id):
+        return FollowResultOut(creator_id=creator.id, following=False)
+    result = follows.stop_watching(db, importer, db.get(Source, creator.source_id), creator)
+    return FollowResultOut(
+        creator_id=creator.id,
+        following=False,
+        watch_id=result.watch_id,
+        watch_removed=result.removed,
+        note=result.note,
+    )

@@ -26,6 +26,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.db import utcnow
 from app.models import (
     DISLIKE,
     VIDEO_READY,
@@ -40,7 +41,16 @@ from app.models import (
     View,
     video_tags,
 )
-from app.services import collections, moods, ranking, scoring, taste, verdicts, visibility
+from app.services import (
+    collections,
+    follows,
+    moods,
+    ranking,
+    scoring,
+    taste,
+    verdicts,
+    visibility,
+)
 
 ID_KINDS = ("creator", "tag", "source", "collection", "mood")
 HISTORY_KINDS = ("disliked", "history")
@@ -54,6 +64,9 @@ MAX_EXCLUDE = 500
 # The main feed re-ranks this many of the most popular unwatched videos. With a
 # preference weight of 0.2 nothing further down could climb into the top page.
 CANDIDATES = 400
+# Plus up to this many of the newest unwatched videos of creators the viewer follows,
+# so their new videos can reach the top even when they aren't popular yet.
+FOLLOWED_CANDIDATES = 100
 MORE = "more"
 
 
@@ -207,6 +220,19 @@ def main_feed(
         taste.not_hidden_by(user.id),
     )
     candidates = list(db.scalars(query.order_by(*_POPULAR_FIRST).limit(CANDIDATES)))
+    followed = follows.followed_ids(db, user.id)
+    if followed:
+        have = {v.id for v in candidates}
+        newest = func.coalesce(Video.published_at, Video.imported_at).desc()
+        candidates += [
+            v
+            for v in db.scalars(
+                query.where(Video.creator_id.in_(followed))
+                .order_by(newest, Video.id.desc())
+                .limit(FOLLOWED_CANDIDATES)
+            )
+            if v.id not in have
+        ]
     if not candidates:
         return [], None
     likes = scoring.load_taste(db, user.id)
@@ -216,8 +242,15 @@ def main_feed(
     ):
         tag_ids[video_id].append(tag_id)
 
+    now = utcnow()
+
     def score(video: Video) -> float:
         pref = likes.video_preference(video.creator_id, tag_ids[video.id])
+        if video.creator_id in followed:
+            published = video.published_at or video.imported_at
+            return ranking.followed_rank(
+                video.popularity, pref, settings.preference_weight, published, now
+            )
         return ranking.rank(video.popularity, pref, settings.preference_weight)
 
     ranked = sorted(candidates, key=lambda v: (-score(v), v.id))

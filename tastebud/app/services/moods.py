@@ -13,13 +13,23 @@ from sqlalchemy import ColumnElement, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import ENTITY_CREATOR, ENTITY_TAG, Creator, Mood, MoodRule, Tag, Video
+from app.models import (
+    ENTITY_CREATOR,
+    ENTITY_TAG,
+    MOOD_FOLLOWING,
+    Creator,
+    Mood,
+    MoodRule,
+    Tag,
+    Video,
+)
 
 MAX_NAME = 60
 MAX_ICON = 16
 MAX_RULES = 100
 MAX_MOODS = 100
 ENTITY_TYPES = (ENTITY_CREATOR, ENTITY_TAG)
+FOLLOWING_NAME = "Following"
 
 
 class MoodError(ValueError):
@@ -34,6 +44,28 @@ def get_owned(db: Session, user_id: int, mood_id: int) -> Mood:
     mood = db.get(Mood, mood_id)
     if mood is None or mood.user_id != user_id:
         raise MoodNotFoundError
+    return mood
+
+
+def ensure_following(db: Session, user_id: int) -> Mood:
+    """The user's built-in Following mood (the creators they follow), made if missing.
+    No commit."""
+    mood = db.scalar(select(Mood).where(Mood.user_id == user_id, Mood.kind == MOOD_FOLLOWING))
+    if mood is not None:
+        return mood
+    first = db.scalar(select(func.min(Mood.sort_order)).where(Mood.user_id == user_id))
+    name = FOLLOWING_NAME
+    if _name_taken(db, user_id, name):
+        name = "Followed creators"
+    mood = Mood(
+        user_id=user_id,
+        name=name,
+        icon="",
+        kind=MOOD_FOLLOWING,
+        sort_order=(first if first is not None else 1) - 1,
+    )
+    db.add(mood)
+    db.flush()
     return mood
 
 
@@ -151,6 +183,10 @@ def update_mood(
 ) -> Mood:
     _check_sort(feed_sort)
     clean_name, clean_icon = _clean(name, icon)
+    if mood.kind == MOOD_FOLLOWING and (
+        (clean_name is not None and clean_name != mood.name) or rules is not None
+    ):
+        raise MoodError("Following is kept up to date with the creators you follow.")
     if clean_name is not None and clean_name != mood.name:
         if _name_taken(db, mood.user_id, clean_name, except_id=mood.id):
             raise MoodError("You already have a mood with that name.")
@@ -176,6 +212,8 @@ def update_mood(
 
 
 def delete_mood(db: Session, mood: Mood) -> None:
+    if mood.kind == MOOD_FOLLOWING:
+        raise MoodError("Following is built in and can't be deleted.")
     db.delete(mood)
     db.commit()
 

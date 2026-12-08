@@ -523,18 +523,59 @@ function openEntity(kind, entity, item) {
       el("span", {}, label),
       el("span", { className: "menu-hint" }, hint),
     );
-  const body = el(
-    "div",
-    { className: "menu-list entity-actions" },
-    action("Show videos", `Everything in Tastebud from ${name}`, () => openFiltered(filter)),
-    action("Fetch more", `Import the latest from ${source.name} now`, () =>
-      fetchMore({ kind, id: entity.id, source_id: source.id }),
-    ),
-    action("Watch", `Check ${source.name} for new ones every day`, () =>
-      watchEntity({ kind, source_id: source.id, name: kind === "creator" ? entity.handle || entity.name : entity.name }),
-    ),
-  );
+  const show = action("Show videos", `Everything in Tastebud from ${name}`, () => openFiltered(filter));
+  // Creators are followed (an instant fetch plus a watch, and the Following mood);
+  // tags keep Fetch more and Watch.
+  const body =
+    kind === "creator"
+      ? el("div", { className: "menu-list entity-actions" }, show, followAction(entity, name, source, () => overlay))
+      : el(
+          "div",
+          { className: "menu-list entity-actions" },
+          show,
+          action("Fetch more", `Import the latest from ${source.name} now`, () =>
+            fetchMore({ kind, id: entity.id, source_id: source.id }),
+          ),
+          action("Watch", `Check ${source.name} for new ones every day`, () =>
+            watchEntity({ kind, source_id: source.id, name: entity.name }),
+          ),
+        );
   overlay = openOverlay({ title: name, body });
+}
+
+/** Follow or Unfollow, once we know which (the button waits for the list). */
+function followAction(creator, name, source, getOverlay) {
+  const label = el("span", {}, "Follow");
+  const hint = el("span", { className: "menu-hint" }, "Checking...");
+  const button = el("button", { type: "button", className: "menu-item", disabled: true }, label, hint);
+  let following = false;
+  api("GET", "/requests/follows")
+    .then((list) => {
+      following = list.some((c) => c.id === creator.id);
+      label.textContent = following ? "Unfollow" : "Follow";
+      hint.textContent = following
+        ? "Stop fetching their new videos and take them out of Following"
+        : `Fetch their latest from ${source.name} now, keep checking for new ones and add them to Following`;
+      button.disabled = false;
+    })
+    .catch(() => {
+      hint.textContent = "Could not check who you follow.";
+    });
+  button.addEventListener("click", async () => {
+    getOverlay()?.close();
+    try {
+      if (following) {
+        await api("DELETE", `/requests/follows/${creator.id}`);
+        toast(`Unfollowed ${name}.`);
+      } else {
+        const result = await api("PUT", `/requests/follows/${creator.id}`);
+        toast(result.note || `Following ${name}. Fetching their latest now.`);
+      }
+    } catch (err) {
+      toast(err instanceof ApiError ? err.message : "Could not change who you follow.");
+    }
+  });
+  return button;
 }
 
 async function watchEntity(body) {

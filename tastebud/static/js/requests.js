@@ -296,6 +296,7 @@ export function openRequests({ isAdmin = false, videos = true, onLibraryChanged 
         "div",
         { className: "watch-head" },
         el("span", { className: "badge" }, w.media === "recipe" ? "recipes" : w.kind),
+        w.origin === "follow" ? el("span", { className: "badge" }, "followed") : null,
         el("span", { className: "job-url" }, w.label),
         el("label", { className: "toggle mini" }, toggle),
       ),

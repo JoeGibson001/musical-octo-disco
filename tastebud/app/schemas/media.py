@@ -244,3 +244,26 @@ class StorageOut(BaseModel):
     media: list[StorageUsageOut]
     data: list[StorageUsageOut]
     disks: list[StorageDiskOut]
+
+
+class FollowedOut(BaseModel):
+    """A creator the user follows."""
+
+    id: int
+    name: str
+    handle: str | None
+    source_id: int
+    avatar_url: str
+    followed_at: datetime
+
+
+class FollowResultOut(BaseModel):
+    creator_id: int
+    following: bool
+    # The importer side: the watch that keeps checking them and the job fetching their
+    # latest videos now (follow), or whether their follow watch was removed (unfollow).
+    watch_id: int | None = None
+    job_id: int | None = None
+    watch_removed: bool = False
+    # Set when the importer couldn't do its part (the follow itself still counts).
+    note: str | None = None

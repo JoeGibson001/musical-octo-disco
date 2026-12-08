@@ -132,6 +132,7 @@ class CreatorAdminOut(BaseModel):
     user_likes: int
     user_dislikes: int
     obsessions: int = 0  # times users picked them in obsession mode
+    follows: int = 0  # Tastebud users following them (not the site's followers)
 
     @classmethod
     def build(cls, row: CreatorRow) -> CreatorAdminOut:
@@ -150,6 +151,7 @@ class CreatorAdminOut(BaseModel):
             user_likes=row.user_likes,
             user_dislikes=row.user_dislikes,
             obsessions=row.obsessions,
+            follows=row.follows,
         )
 
 

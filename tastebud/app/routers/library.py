@@ -7,7 +7,15 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.deps import DbDep, UserDep, csrf_protect
-from app.models import COLLECTION_CUSTOM, COLLECTION_LIKED, Collection, Mood, User, Video
+from app.models import (
+    COLLECTION_CUSTOM,
+    COLLECTION_LIKED,
+    MOOD_FOLLOWING,
+    Collection,
+    Mood,
+    User,
+    Video,
+)
 from app.schemas.library import (
     CollectionIn,
     CollectionItemOut,
@@ -197,6 +205,7 @@ def _moods_out(db: DbDep, items: list[Mood]) -> list[MoodOut]:
                 id=mood.id,
                 name=mood.name,
                 icon=mood.icon,
+                kind=mood.kind,  # type: ignore[arg-type]
                 sort_order=mood.sort_order,
                 rules=rules,
                 feed_sort=mood.feed_sort or feed.DEFAULT_SORT["mood"],  # type: ignore[arg-type]
@@ -215,7 +224,11 @@ def _owned_mood(db: DbDep, user: User, mood_id: int) -> Mood:
 
 @router.get("/moods", response_model=list[MoodOut], tags=["moods"])
 def list_moods(user: UserDep, db: DbDep) -> list[MoodOut]:
-    return _moods_out(db, moods.list_moods(db, user.id))
+    items = moods.list_moods(db, user.id)
+    if not user.can_request:
+        # Only requesters and up can follow creators, so Following would stay empty.
+        items = [m for m in items if m.kind != MOOD_FOLLOWING or m.rules]
+    return _moods_out(db, items)
 
 
 @router.post("/moods", response_model=MoodOut, status_code=status.HTTP_201_CREATED, tags=["moods"])
@@ -258,7 +271,10 @@ def update_mood(mood_id: int, body: MoodPatch, user: UserDep, db: DbDep) -> Mood
 
 @router.delete("/moods/{mood_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["moods"])
 def delete_mood(mood_id: int, user: UserDep, db: DbDep) -> Response:
-    moods.delete_mood(db, _owned_mood(db, user, mood_id))
+    try:
+        moods.delete_mood(db, _owned_mood(db, user, mood_id))
+    except moods.MoodError as exc:
+        raise _bad(exc) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.34 - 8 Dec 2026
+
+- Follow creators (requesters and admins): tap a creator's name in the info sheet and choose Follow. It fetches their latest videos straight away and keeps a watch on them; Unfollow takes them out again, and their watch goes once nobody follows them (a watch someone added by hand stays). Follow replaces Fetch more and Watch for creators; tags keep both.
+- Followed creators get a lift in your feed, and their new videos (up to two weeks old) show up much sooner.
+- New built-in Following mood, first in everyone's Moods: it holds the creators you follow and updates itself. Its icon and sort can change; it can't be renamed or deleted.
+- Admin > Creators shows how many Tastebud users follow each creator ("Followed by"), and the site's own count is now "Site followers". Watches made by following are marked "followed" in Requests.
+
 ## 0.1.33 - 8 Dec 2026
 
 - Each video now says what found it, in the info sheet ("Found by") and on the admin Videos tab: a watch, Fetch more, a one-off import or obsession mode, with the watch or URL, who asked and the importer job number. The importer records why every job ran, and fills this in for videos downloaded before.

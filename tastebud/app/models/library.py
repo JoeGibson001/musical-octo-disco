@@ -121,6 +121,11 @@ class CollectionItem(Base):
     added_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
 
+MOOD_CUSTOM = "custom"
+MOOD_FOLLOWING = "following"  # built in: the creators you follow, kept in step by follows
+MOOD_KINDS = (MOOD_CUSTOM, MOOD_FOLLOWING)
+
+
 class Mood(Base):
     """A smart group: videos whose creator or any tag matches one of its rules."""
 
@@ -131,6 +136,7 @@ class Mood(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(60))
     icon: Mapped[str] = mapped_column(String(16), default="")
+    kind: Mapped[str] = mapped_column(String(16), default=MOOD_CUSTOM, server_default=MOOD_CUSTOM)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     # Feed sort (None = the default, most popular) and only-new switch.
     feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -153,6 +159,21 @@ class MoodRule(Base):
     )
     entity_type: Mapped[str] = mapped_column(String(8), primary_key=True)
     entity_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class Follow(Base):
+    """A user follows a creator (requesters and up): an importer watch keeps fetching
+    their new videos, they're in the user's Following mood, and the feed leans to them."""
+
+    __tablename__ = "follows"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    creator_id: Mapped[int] = mapped_column(
+        ForeignKey("creators.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class HiddenEntity(Base):

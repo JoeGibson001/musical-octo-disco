@@ -400,7 +400,11 @@ export function openMoods({ openFeed, videos = true }) {
                 el(
                   "span",
                   { className: "muted small" },
-                  mood.rules.length ? mood.rules.map(ruleLabel).join(", ") : "No creators or tags yet",
+                  mood.rules.length
+                    ? mood.rules.map(ruleLabel).join(", ")
+                    : mood.kind === "following"
+                      ? "Creators you follow show up here"
+                      : "No creators or tags yet",
                 ),
                 viewSummary("mood", mood.feed_sort, mood.new_only)
                   ? el("span", { className: "muted small" }, viewSummary("mood", mood.feed_sort, mood.new_only))
@@ -496,21 +500,41 @@ function openMoodEditor(mood, done) {
     timer = setTimeout(find, 200);
   });
 
+  // Following is built in: it holds the creators you follow, so only its icon and how
+  // it's shown can change, and it can't be deleted.
+  const following = mood?.kind === "following";
   const save = el("button", { type: "submit", className: "button primary" }, mood ? "Save" : "Create mood");
-  const form = el(
-    "form",
-    { className: "form mood-editor" },
-    el("div", { className: "form-row" }, el("label", { className: "grow" }, "Name", name), el("label", {}, "Icon", icon)),
-    el("h3", {}, "In this mood"),
-    chosen,
-    el("label", {}, "Add", search),
-    results,
-    el("h3", {}, "Showing"),
-    settings,
-    save,
-    error,
-  );
-  if (mood) {
+  const form = following
+    ? el(
+        "form",
+        { className: "form mood-editor" },
+        el("label", {}, "Icon", icon),
+        el("h3", {}, "In this mood"),
+        el(
+          "p",
+          { className: "muted small" },
+          mood.rules.length ? mood.rules.map(ruleLabel).join(", ") : "Nobody yet.",
+        ),
+        el("p", { className: "muted small" }, "Follow or unfollow a creator from the info sheet: tap their name."),
+        el("h3", {}, "Showing"),
+        settings,
+        save,
+        error,
+      )
+    : el(
+        "form",
+        { className: "form mood-editor" },
+        el("div", { className: "form-row" }, el("label", { className: "grow" }, "Name", name), el("label", {}, "Icon", icon)),
+        el("h3", {}, "In this mood"),
+        chosen,
+        el("label", {}, "Add", search),
+        results,
+        el("h3", {}, "Showing"),
+        settings,
+        save,
+        error,
+      );
+  if (mood && !following) {
     const remove = el(
       "button",
       {
@@ -535,12 +559,14 @@ function openMoodEditor(mood, done) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     error.textContent = "";
-    const body = {
-      name: name.value.trim(),
-      icon: icon.value.trim(),
-      rules: [...rules.values()].map((r) => ({ entity_type: r.entity_type, entity_id: r.entity_id })),
-      ...settings.value(),
-    };
+    const body = following
+      ? { icon: icon.value.trim(), ...settings.value() }
+      : {
+          name: name.value.trim(),
+          icon: icon.value.trim(),
+          rules: [...rules.values()].map((r) => ({ entity_type: r.entity_type, entity_id: r.entity_id })),
+          ...settings.value(),
+        };
     save.disabled = true;
     try {
       if (mood) await api("PATCH", `/moods/${mood.id}`, body);
@@ -555,6 +581,7 @@ function openMoodEditor(mood, done) {
   });
 
   openOverlay({ title: mood ? `Edit ${mood.name}` : "New mood", body: form });
+  if (following) return;
   renderChosen();
   find();
 }

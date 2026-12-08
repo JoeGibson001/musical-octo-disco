@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import ROLE_SUPER_ADMIN, ROLES, User, UserSession
-from app.services import collections, visibility
+from app.services import collections, moods, visibility
 
 log = logging.getLogger(__name__)
 
@@ -114,6 +114,7 @@ def create_user(
     db.add(user)
     db.flush()
     collections.ensure_builtin(db, user.id)
+    moods.ensure_following(db, user.id)
     visibility.apply_new_user_rule(db, user)
     db.commit()
     log.info("Created %s account %r", role, name)

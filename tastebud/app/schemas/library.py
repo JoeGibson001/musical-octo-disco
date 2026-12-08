@@ -80,6 +80,8 @@ class MoodOut(BaseModel):
     id: int
     name: str
     icon: str
+    # "following": built in, holds the creators you follow (not renamed, edited or deleted)
+    kind: Literal["custom", "following"] = "custom"
     sort_order: int
     rules: list[RuleOut]
     feed_sort: FeedSort = "popular"

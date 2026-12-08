@@ -30,6 +30,7 @@ from app.models import (
     VIDEO_HIDDEN,
     VIDEO_READY,
     Creator,
+    Follow,
     HiddenEntity,
     MoodRule,
     ObsessionCount,
@@ -512,9 +513,18 @@ class CreatorRow:
     user_likes: int
     user_dislikes: int
     obsessions: int = 0  # times users picked them in obsession mode, all users together
+    follows: int = 0  # Tastebud users following them
 
 
-CREATOR_SORTS = ("likes", "dislikes", "videos", "obsessions", "followers", "name")
+CREATOR_SORTS = ("likes", "dislikes", "videos", "obsessions", "follows", "followers", "name")
+
+
+def _follow_counts() -> Any:
+    return (
+        select(Follow.creator_id.label("creator_id"), func.count().label("n"))
+        .group_by(Follow.creator_id)
+        .subquery()
+    )
 
 
 def _obsession_counts() -> Any:
@@ -544,11 +554,13 @@ def list_creators(
         raise CatalogueError(f"Unknown sort {sort!r}.")
     videos, likes, dislikes = _creator_counts()
     obsessions = _obsession_counts()
+    followers = _follow_counts()
     counts = (
         func.coalesce(videos.c.n, 0),
         func.coalesce(likes.c.n, 0),
         func.coalesce(dislikes.c.n, 0),
         func.coalesce(obsessions.c.n, 0),
+        func.coalesce(followers.c.n, 0),
     )
     query: Select[Any] = (
         select(Creator, *counts)
@@ -557,6 +569,7 @@ def list_creators(
         .outerjoin(likes, likes.c.creator_id == Creator.id)
         .outerjoin(dislikes, dislikes.c.creator_id == Creator.id)
         .outerjoin(obsessions, obsessions.c.creator_id == Creator.id)
+        .outerjoin(followers, followers.c.creator_id == Creator.id)
     )
     if scope is not None:
         query = query.where(scope.clause(Creator.source_id))
@@ -573,6 +586,7 @@ def list_creators(
         "likes": counts[1],
         "dislikes": counts[2],
         "obsessions": counts[3],
+        "follows": counts[4],
         "followers": Creator.follower_count,
         "name": func.lower(Creator.name),
     }
@@ -581,7 +595,9 @@ def list_creators(
         order.append(func.lower(Creator.name).asc())
     offset, limit = _page(offset, limit)
     rows = db.execute(query.order_by(*order, Creator.id).offset(offset).limit(limit))
-    return total, [CreatorRow(c, int(v), int(lk), int(dl), int(ob)) for c, v, lk, dl, ob in rows]
+    return total, [
+        CreatorRow(c, int(v), int(lk), int(dl), int(ob), int(fo)) for c, v, lk, dl, ob, fo in rows
+    ]
 
 
 def creator_row(db: Session, creator: Creator) -> CreatorRow:
@@ -594,7 +610,8 @@ def creator_row(db: Session, creator: Creator) -> CreatorRow:
             ObsessionCount.creator_id == creator.id
         )
     )
-    return CreatorRow(creator, int(videos), likes, dislikes, int(obsessions or 0))
+    follows = db.scalar(select(func.count()).where(Follow.creator_id == creator.id)) or 0
+    return CreatorRow(creator, int(videos), likes, dislikes, int(obsessions or 0), int(follows))
 
 
 def _creator_verdicts(db: Session, creator_id: int) -> tuple[int, int]:
@@ -651,9 +668,10 @@ def merge_creators(db: Session, target: Creator, source_ids: Iterable[int]) -> C
     db.execute(update(Video).where(Video.creator_id.in_(ids)).values(creator_id=target.id))
     db.execute(update(Recipe).where(Recipe.creator_id.in_(ids)).values(creator_id=target.id))
     _move_user_rows(db, ENTITY_CREATOR, target.id, ids)
-    from app.services import experiments  # here: avoids an import cycle
+    from app.services import experiments, follows  # here: avoids an import cycle
 
     experiments.merge_creators(db, target.id, ids)
+    follows.merge_creators(db, target.id, ids)
     _forget(db, ENTITY_CREATOR, ids)
     db.execute(delete(Creator).where(Creator.id.in_(ids)))
     db.expire_all()

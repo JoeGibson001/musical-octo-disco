@@ -197,6 +197,16 @@ a {
   pointer-events: none;
 }
 
+/* ...and pink instead of black in the bars around it (letterboxing and shrinking). The
+   video's own background goes clear so its letterbox shows the slide's pink too. */
+.slide.deeper {
+  background: #ff5fa2;
+}
+
+.slide.deeper video {
+  background: transparent;
+}
+
 /* Favourites heart, right of the caption. Fades with it; tappable only while shown. */
 .caption-heart {
   flex: none;

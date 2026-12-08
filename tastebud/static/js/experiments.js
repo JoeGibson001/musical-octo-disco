@@ -609,7 +609,7 @@ export function experimentsSettings({ videos, reopen = null, focus = null }) {
     const enabled = data.deeper_enabled;
     const sw = toggle(
       "Go deeper",
-      "Pick a mood. At first it's kept out of your feed; the longer you scroll, the more of it comes in, faster and faster, until it's all you see. Its videos have a pink border. It starts again after 5 minutes away.",
+      "Pick a mood. At first it's kept out of your feed; the longer you scroll, the more of it comes in, faster and faster, until it's all you see. Its videos have a pink border, and pink instead of black bars around them. It starts again after 5 minutes away.",
       enabled,
       (value, input) => {
         if (value && !data.deeper_mood_id) {

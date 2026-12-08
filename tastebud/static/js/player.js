@@ -66,16 +66,14 @@ export class Player {
       { passive: true },
     );
     // When the screen height changes (rotating, or a phone browser's address bar
-    // showing again as you scroll up), every slide changes height with it. Keep the
-    // same slide in view instead of landing part-way into another one.
-    this.slideHeight = root.clientHeight;
-    new ResizeObserver(() => {
-      const height = root.clientHeight;
-      if (!height || height === this.slideHeight) return;
-      const position = this.slideHeight ? root.scrollTop / this.slideHeight : 0;
-      this.slideHeight = height;
-      root.scrollTop = Math.round(position * height);
-    }).observe(root);
+    // showing or hiding as you scroll), every slide changes height with it. The
+    // browser's scroll snapping keeps the same slide in view by itself, so this
+    // doesn't move the scroll position in proportion (that came on top of the
+    // browser's own fix, and the further down the feed, the further it jumped). Once
+    // scrolling has stopped, it only tidies up a feed left part-way between two
+    // slides, to the nearest one.
+    this.resizeTimer = 0;
+    new ResizeObserver(() => this.settleAfterResize()).observe(root);
 
     this.statusSlide = el("section", { className: "slide status-slide" });
     this.controls = this.buildControls();
@@ -367,9 +365,31 @@ export class Player {
     });
   }
 
+  /** A slide's exact height. clientHeight is rounded to whole pixels, and on phones the
+   * screen height often isn't, so dividing by it drifts further the longer the feed. */
+  slideHeight() {
+    return (this.slides[0] || this.root).getBoundingClientRect().height;
+  }
+
+  settleAfterResize() {
+    clearTimeout(this.resizeTimer);
+    this.resizeTimer = setTimeout(() => {
+      // Still scrolling (or the browser is still snapping): wait until it stops.
+      if (performance.now() - this.lastScrollAt < 250) return this.settleAfterResize();
+      const height = this.slideHeight();
+      if (!height) return;
+      const position = this.root.scrollTop / height;
+      const nearest = this.slides[Math.round(position)];
+      if (nearest && Math.abs(position - Math.round(position)) * height >= 2) {
+        this.root.scrollTop = nearest.offsetTop;
+      }
+      this.syncActive();
+    }, 120);
+  }
+
   /** Make the slide that fills most of the screen the active one. */
   syncActive() {
-    const height = this.root.clientHeight;
+    const height = this.slideHeight();
     if (!height) return;
     const position = this.root.scrollTop / height;
     const index = Math.round(position);

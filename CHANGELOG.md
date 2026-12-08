@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.30 - 8 Dec 2026
+
+- Fixed the video feed jumping to the wrong video on phones when scrolling back up (worse the further down the feed). When the address bar showed or hid, the player moved the scroll position on top of the browser's own correction; now it leaves that to the browser, and works out the current video from the exact slide height.
+
 ## 0.1.29 - 8 Dec 2026
 
 - Obsession mode remembers who you've picked. The picker shows your recent likes, then "Or revisit an old obsession" with the creators you've picked before and how many times. Taste has a new Obsessions list at the bottom, most picked first. An obsession already running when this version is installed counts once.

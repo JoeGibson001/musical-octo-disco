@@ -25,8 +25,8 @@ from app.deps import (
 from app.models import SUBJECT_GUEST, SUBJECT_NEW_USERS, Source, User
 from app.schemas.feed import VisibilityIn, VisibilityOut
 from app.schemas.media import SourceIn, SourceOut, SourcePatch, StorageOut
-from app.schemas.users import UserCreateIn, UserOut, UserUpdateIn
-from app.services import scope, sources, storage, users, visibility
+from app.schemas.users import UserCreateIn, UserObsessionOut, UserOut, UserUpdateIn
+from app.services import experiments, scope, sources, storage, users, visibility
 
 # require_admin runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -43,6 +43,14 @@ def _forbidden(exc: Exception | str) -> HTTPException:
 def _user_out(db: DbDep, actor: User, user: User) -> UserOut:
     out = UserOut.model_validate(user)
     out.can_manage = scope.can_manage(db, actor, user)
+    obsession = experiments.obsession_for(db, user)
+    if obsession is not None:
+        creator = obsession.creator
+        out.obsession = UserObsessionOut(
+            creator_id=creator.id,
+            name=creator.handle or creator.name,
+            until=obsession.until,
+        )
     return out
 
 
@@ -199,6 +207,22 @@ def update_user(
         )
     except users.UserError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from None
+    # Experimental features off: an obsession ends for good, so turning them back on
+    # doesn't bring it back.
+    if body.experimental is False:
+        experiments.end_obsession(db, user.id)
+    return _user_out(db, actor, user)
+
+
+@router.delete("/users/{user_id}/obsession", response_model=UserOut)
+def end_user_obsession(user_id: int, db: DbDep, actor: AdminDep) -> UserOut:
+    """End a user's obsession mode now. Their feed goes back to normal."""
+    user = users.get_user(db, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+    if not scope.can_manage(db, actor, user):
+        raise _forbidden("Only a super admin can change this account.")
+    experiments.end_obsession(db, user.id)
     return _user_out(db, actor, user)
 
 

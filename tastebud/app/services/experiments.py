@@ -534,6 +534,22 @@ def start_obsession(
     return row, obsession
 
 
+def end_obsession(db: Session, user_id: int) -> bool:
+    """End a user's obsession now (an admin did it, or turned their experimental features
+    off). Returns whether there was one. It still counts as picked."""
+    row = db.get(ExperimentSettings, user_id)
+    if row is None or row.obsession_creator_id is None:
+        return False
+    row.obsession_creator_id = None
+    row.obsession_until = None
+    row.obsession_depth = 0
+    row.obsession_fetched_at = None
+    row.obsession_job_id = None
+    db.add(row)
+    db.commit()
+    return True
+
+
 @dataclass(frozen=True)
 class PastObsession:
     creator: Creator

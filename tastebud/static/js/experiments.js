@@ -97,7 +97,10 @@ export async function loadExperiments(user) {
 }
 
 function set(next) {
+  // Ended early (an admin ended it): back to the normal feed.
+  const ended = Boolean(data?.obsession && !next?.obsession);
   data = next;
+  if (ended) hooks.onObsessionEnded?.();
   if (data) offset = Date.parse(data.now) - Date.now();
   const userId = hooks.userId?.();
   shrink.configure(
@@ -445,8 +448,10 @@ let obsessLiked = [];
 /** The obsession the feed says is on (it may have started on another device). */
 export function noteObsession(obsession) {
   if (!data || (data.obsession?.creator_id ?? null) === (obsession?.creator_id ?? null)) return;
+  const ended = Boolean(data.obsession && !obsession);
   data = { ...data, obsession: obsession || null };
   renderPill();
+  if (ended) hooks.onObsessionEnded?.(); // ended early, e.g. by an admin
 }
 
 function noteObsessionVerdict(item, value) {

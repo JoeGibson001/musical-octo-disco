@@ -1572,12 +1572,50 @@ function userCard(user, rule) {
   const experimental = switchInput(user.experimental, `Experimental features for ${user.username}`, async (on) => {
     const saved = await api("PATCH", `/admin/users/${user.id}`, { experimental: on });
     Object.assign(user, saved);
+    renderObsession();
     toast(
       on
         ? `${user.username} can now try experimental features in Settings.`
         : `Experimental features are off for ${user.username}.`,
     );
   });
+
+  // Obsession mode (experimental): who they're obsessed with, and a way to end it.
+  const obsessionBox = el("div");
+  function renderObsession() {
+    const o = user.obsession;
+    if (!o) {
+      obsessionBox.replaceChildren();
+      return;
+    }
+    obsessionBox.replaceChildren(
+      el(
+        "div",
+        { className: "ap-obsession" },
+        el("span", {}, `Obsessed with @${o.name} until ${formatDateTime(o.until)}`),
+        el(
+          "button",
+          {
+            type: "button",
+            className: "button small",
+            onClick: async (event) => {
+              event.target.disabled = true;
+              try {
+                const saved = await api("DELETE", `/admin/users/${user.id}/obsession`);
+                Object.assign(user, saved);
+                toast(`Obsession mode is over for ${user.username}.`);
+              } catch (err) {
+                toast(message(err, "Could not end it."));
+              }
+              renderObsession();
+            },
+          },
+          "End obsession",
+        ),
+      ),
+    );
+  }
+  renderObsession();
 
   const passwordBox = el("div");
   const resetButton = el("button", {
@@ -1623,6 +1661,7 @@ function userCard(user, rule) {
       ),
       resetButton,
     ),
+    obsessionBox,
     passwordBox,
     accessForm(user, rule),
   );

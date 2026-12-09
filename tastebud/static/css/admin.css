@@ -441,3 +441,13 @@ body.admin-page {
 .ap-storage-row + .ap-storage-row {
   border-top: 1px solid var(--line);
 }
+
+/* A user's obsession mode (experimental), with End obsession. */
+.ap-obsession {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.5rem;
+  color: #f472b6;
+}

@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.42 - 9 Dec 2026
+
+- Admin > Users and access shows who a user is obsessed with (experimental obsession mode) and until when, with an End obsession button. Turning a user's experimental features off now ends their obsession for good, so turning them back on doesn't bring it back. The user's app goes back to the normal feed as soon as it notices.
+
 ## 0.1.41 - 9 Dec 2026
 
 - Experimental fast scroll can now glide (Settings > Experimental features > Fast scroll > How it moves): the feed keeps moving, one screen per clip length, and every video plays as soon as it is on screen, so two play at once while one slides out and the next slides in. Tap to hold it on a video.

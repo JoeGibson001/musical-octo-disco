@@ -10,6 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field
 Role = Literal["superadmin", "admin", "requester", "user"]
 
 
+class UserObsessionOut(BaseModel):
+    """The creator a user is obsessed with right now (experimental obsession mode)."""
+
+    creator_id: int
+    name: str
+    until: datetime
+
+
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -24,6 +32,8 @@ class UserOut(BaseModel):
     # False: a limited admin can't change this account (super admins, themselves, or
     # accounts that see sources they don't).
     can_manage: bool = True
+    # Only in the admin list: obsession mode, while it's on (an admin can end it).
+    obsession: UserObsessionOut | None = None
 
 
 class MeOut(BaseModel):

@@ -259,6 +259,36 @@ def test_turning_experiments_off_ends_it(
     assert user_client.get(f"/api/v1/videos/{other}").status_code == 423
     set_experimental(admin_client, user_id, False)
     assert user_client.get(f"/api/v1/videos/{other}").status_code == 200
+    # And for good: turning them back on doesn't bring it back.
+    set_experimental(admin_client, user_id, True)
+    assert user_client.get(f"/api/v1/videos/{other}").status_code == 200
+
+
+def test_an_admin_can_end_it(
+    admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    video = add_video(admin_client, settings, "a1", 100)
+    other = add_video(admin_client, settings, "b1", 100, creator="nagi")
+    user_id = me_id(user_client)
+    set_experimental(admin_client, user_id, True)
+    put(user_client, {"obsession_enabled": True})
+    obsess(user_client, video)
+    listed = {u["id"]: u for u in admin_client.get("/api/v1/admin/users").json()}
+    obsession = listed[user_id]["obsession"]
+    assert obsession["creator_id"] == creator_of(user_client, video)
+    assert obsession["name"] and obsession["until"]
+    # Standard users can't, admins can.
+    url = f"/api/v1/admin/users/{user_id}/obsession"
+    assert user_client.delete(url, headers=csrf(user_client)).status_code == 403
+    assert user_client.get(f"/api/v1/videos/{other}").status_code == 423
+    response = admin_client.delete(url, headers=csrf(admin_client))
+    assert response.status_code == 200 and response.json()["obsession"] is None
+    assert user_client.get(f"/api/v1/videos/{other}").status_code == 200
+    assert user_client.get("/api/v1/experiments").json()["obsession"] is None
+    # Nothing to end is fine too.
+    assert admin_client.delete(url, headers=csrf(admin_client)).status_code == 200
+    missing = admin_client.delete("/api/v1/admin/users/9999/obsession", headers=csrf(admin_client))
+    assert missing.status_code == 404
 
 
 def creator_of(client: TestClient, video_id: int) -> int:

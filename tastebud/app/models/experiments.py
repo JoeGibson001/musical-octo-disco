@@ -65,6 +65,10 @@ class ExperimentSettings(Base):
     deeper_mood_id: Mapped[int | None] = mapped_column(Integer)
     deeper_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     deeper_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Fast scroll: each video plays fast_seconds from its middle, then the next one comes
+    # on by itself (the front end does it).
+    fast_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    fast_seconds: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 

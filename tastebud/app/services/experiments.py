@@ -81,6 +81,8 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "obsession_hours": (1, 0, 24),
     "deeper_enabled": (False, None, None),
     "deeper_minutes": (30, 5, 240),
+    "fast_enabled": (False, None, None),
+    "fast_seconds": (1, 1, 2),
 }
 LABELS = {
     "timer_max_minutes": "The longest timer",
@@ -96,6 +98,7 @@ LABELS = {
     "obsession_every": "The number of likes",
     "obsession_hours": "How long it lasts",
     "deeper_minutes": "The time to go all the way",
+    "fast_seconds": "The clip length",
 }
 TIMED_FIELDS = ("timed_enabled", "timer_max_minutes", "cooldown_minutes")
 ALLOWANCE_FIELDS = ("allowance_enabled", "allowance_daily")

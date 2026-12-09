@@ -32,6 +32,9 @@ export class Player {
   /**
    * root: the scroll container (.feed)
    * options.prefs: { autoplay(): bool }
+   * options.autoScroll(): bool, the next video comes on when one ends (else they loop)
+   * options.fastSeconds(): number, fast scroll: play this long from each video's middle
+   * options.canMoveOn(): bool, false holds auto-scroll and fast scroll (a sheet is open)
    * options.controls: [{ icon, label, onClick(item, player) }] for the tap row
    * options.favourite: { visible(): bool, toggle(item): Promise<bool> } for the caption heart
    * options.onPage(data): called with each feed page (title, filter...)
@@ -296,7 +299,22 @@ export class Player {
     });
     video.addEventListener("playing", () => slide.classList.remove("failed", "waiting"));
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
-    video.addEventListener("timeupdate", () => this.trackProgress(index, video));
+    video.addEventListener("timeupdate", () => {
+      this.trackProgress(index, video);
+      // Fast scroll: the clip from the middle has played.
+      const clip = this.clipSeconds();
+      if (clip && index === this.active && video.currentTime >= this.clipStart(video, item) + clip) {
+        this.moveOn(index);
+      }
+    });
+    // Auto-scroll (or a video shorter than the fast scroll clip): it has played to the end.
+    video.addEventListener("ended", () => this.moveOn(index));
+    // Fast scroll: start where the clip starts, also for the videos loading ahead.
+    video.addEventListener("loadedmetadata", () => {
+      if (!this.clipSeconds() || (index === this.active && this.progress.seconds > 0.5)) return;
+      const start = this.clipStart(video, item);
+      if (Math.abs(video.currentTime - start) > 0.5) video.currentTime = start;
+    });
 
     // Just who made it: profile picture and username (the title is in the info sheet).
     const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : item.source.name;
@@ -471,7 +489,8 @@ export class Player {
     this.updateWindow();
     const video = slide.querySelector("video");
     try {
-      video.currentTime = 0;
+      video.loop = !this.autoNext();
+      video.currentTime = this.clipSeconds() ? this.clipStart(video, this.items[index]) : 0;
     } catch {
       // not loaded yet
     }
@@ -529,6 +548,48 @@ export class Player {
     const video = this.currentVideo;
     if (video) video.muted = muted;
     this.emit("muted", muted);
+  }
+
+  // --- moving on by itself (auto-scroll, fast scroll) --------------------------------
+
+  /** Fast scroll's clip length in seconds, or 0 when it's off. */
+  clipSeconds() {
+    return this.options.fastSeconds?.() || 0;
+  }
+
+  /** Whether videos move on by themselves (otherwise they loop). */
+  autoNext() {
+    return Boolean(this.clipSeconds() || this.options.autoScroll?.());
+  }
+
+  /** Where fast scroll's clip starts: the middle of the video, less half the clip. */
+  clipStart(video, item) {
+    const duration = Number.isFinite(video.duration) && video.duration ? video.duration : item?.duration_s || 0;
+    const clip = this.clipSeconds();
+    return duration > clip ? (duration - clip) / 2 : 0;
+  }
+
+  /** The active video is done (its clip, or the whole video): on to the next one. While
+   * something is in the way (the controls or a sheet are open, a finger is down, there's
+   * no next video yet) it plays again instead. */
+  moveOn(index) {
+    if (index !== this.active || !this.autoNext()) return;
+    const video = this.currentVideo;
+    if (!video) return;
+    const held =
+      this.touching ||
+      this.judging ||
+      this.controlsShown() ||
+      !this.slides[index + 1] ||
+      this.options.canMoveOn?.() === false;
+    if (held) {
+      video.currentTime = this.clipSeconds() ? this.clipStart(video, this.current) : 0;
+      if (!this.userPaused) video.play().catch(() => {});
+      return;
+    }
+    if (!this.clipSeconds()) this.progress.completed = true;
+    video.pause();
+    this.next();
   }
 
   next() {

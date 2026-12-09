@@ -321,6 +321,12 @@ const frictionKey = () => `tastebud.friction.${hooks.userId?.() ?? "guest"}`;
 
 /** Count one more item (a video or recipe coming on screen) and return how long, in
  * ms, it should wait. The count starts again after IDLE_MS without browsing. */
+/** Fast scroll: how many seconds of each video to play (from its middle) before the next
+ * one comes on, or 0 when it's off. */
+export function fastSeconds() {
+  return data?.fast_enabled ? data.fast_seconds : 0;
+}
+
 export function frictionDelay() {
   if (!data?.friction_enabled) return 0;
   const now = Date.now();
@@ -623,6 +629,19 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
     return el("label", {}, "How long it lasts", select);
   }
 
+  // Fast scroll: how long a clip from the middle of each video plays.
+  function fastLength() {
+    const select = el(
+      "select",
+      {},
+      ...[1, 2].map((s) =>
+        el("option", { value: String(s), selected: s === data.fast_seconds }, s === 1 ? "1 second" : "2 seconds"),
+      ),
+    );
+    select.addEventListener("change", () => save({ fast_seconds: Number(select.value) }, "Saved."));
+    return el("label", {}, "Clip length", select);
+  }
+
   // Go deeper: a mood held back at first, then let in more and more until it's all
   // of the main feed after the set time. Turning it on asks for the mood.
   function pickDeeperMood(turnOn) {
@@ -764,6 +783,15 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
           locked: Boolean(obsessed),
         }),
         ...goDeeper(),
+        ...feature({
+          key: "fast",
+          label: "Fast scroll",
+          hint: "Each video plays just a second or two from its middle, then the next one comes on by itself. Tap a video to stay on it while the buttons show.",
+          on: "Fast scroll is on.",
+          off: "Fast scroll is off.",
+          fields: [],
+          extra: [fastLength()],
+        }),
         ...feature({
           key: "shrink",
           label: "Shrinking videos",

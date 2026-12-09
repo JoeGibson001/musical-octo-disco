@@ -14,6 +14,7 @@ import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import {
   experimentsSettings,
+  fastSeconds,
   frictionDelay,
   initExperiments,
   loadExperiments,
@@ -36,6 +37,8 @@ const $ = (id) => document.getElementById(id);
 
 const prefs = {
   autoplay: () => localStorage.getItem("tastebud.autoplay") !== "off",
+  // Off unless turned on: when a video ends, the next one comes on.
+  autoScroll: () => localStorage.getItem("tastebud.autoscroll") === "on",
   set(key, on) {
     localStorage.setItem(`tastebud.${key}`, on ? "on" : "off");
   },
@@ -83,6 +86,11 @@ const canRequest = () => isAdmin() || state.user?.role === "requester";
 const player = new Player($("feed"), {
   prefs,
   watchedSeconds: 3,
+  autoScroll: () => prefs.autoScroll(),
+  // Experimental fast scroll: a short clip from the middle of each video.
+  fastSeconds: () => (state.user ? fastSeconds() : 0),
+  // Not while a sheet (info, collections, Settings...) is open over the video.
+  canMoveOn: () => state.mode === "videos" && !overlayOpen(),
   canSwipe: () => Boolean(state.user),
   extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
   onVerdict: (item, value, index) => sendVerdict(item, value, index),
@@ -737,6 +745,10 @@ function openSettings(focus = null) {
     body.append(
       el("h3", {}, "Playback"),
       toggle("Autoplay", "Start each video as soon as it's on screen.", prefs.autoplay(), (on) => prefs.set("autoplay", on)),
+      toggle("Auto-scroll", "When a video ends, go on to the next one instead of playing it again.", prefs.autoScroll(), (on) => {
+        prefs.set("autoscroll", on);
+        if (player.currentVideo) player.currentVideo.loop = !player.autoNext();
+      }),
     );
   }
   body.append(

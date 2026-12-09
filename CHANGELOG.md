@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.40 - 9 Dec 2026
+
+- Auto-scroll: Settings > Playback has a new switch, off by default. When it's on, the next video comes on when one ends instead of it playing again. It waits while a sheet or the buttons are open.
+- Experimental fast scroll (Settings > Experimental features): each video plays a 1 or 2 second clip from its middle, then the next one comes on by itself. Tap to bring up the buttons and it stays on that video.
+
 ## 0.1.39 - 9 Dec 2026
 
 - Going from the video feed into a creator, tag, mood, collection or the recipes and back now returns to the same feed, on the video you left, instead of loading a new one. The video you branched from isn't counted as scrolled past, so you can still judge it. The kept feed lasts an hour; logging in as someone else, timed mode ending, obsession mode starting or ending, and changing Go deeper load a new one.

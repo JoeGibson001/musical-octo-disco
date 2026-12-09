@@ -367,3 +367,14 @@ def test_new_settings_are_checked(admin_client: TestClient, user_client: TestCli
     assert data["friction_step"] == 1.5
     assert data["limits"]["cook_every"] == [2, 20]
     assert data["allowance_used"] is None  # the allowance is off
+
+
+def test_fast_scroll_settings(admin_client: TestClient, user_client: TestClient) -> None:
+    set_experimental(admin_client, me_id(user_client), True)
+    data = user_client.get("/api/v1/experiments").json()
+    assert (data["fast_enabled"], data["fast_seconds"]) == (False, 1)
+    for body in ({"fast_seconds": 0}, {"fast_seconds": 3}):
+        assert put(user_client, body).status_code == 422, body
+    data = put(user_client, {"fast_enabled": True, "fast_seconds": 2}).json()
+    assert (data["fast_enabled"], data["fast_seconds"]) == (True, 2)
+    assert data["limits"]["fast_seconds"] == [1, 2]

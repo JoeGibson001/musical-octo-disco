@@ -45,6 +45,8 @@ class ExperimentsOut(BaseModel):
     obsession_hours: int  # 0: until midnight
     deeper_enabled: bool
     deeper_minutes: int
+    fast_enabled: bool
+    fast_seconds: int
     # Go deeper's mood (its name too), and how much of the feed it has right now.
     deeper_mood_id: int | None = None
     deeper_mood_name: str | None = None
@@ -91,6 +93,8 @@ class ExperimentsIn(BaseModel):
     deeper_enabled: bool | None = None
     deeper_minutes: _int("deeper_minutes")  # type: ignore[valid-type]
     deeper_mood_id: int | None = None
+    fast_enabled: bool | None = None
+    fast_seconds: _int("fast_seconds")  # type: ignore[valid-type]
 
 
 class TimerIn(BaseModel):

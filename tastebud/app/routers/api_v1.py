@@ -282,10 +282,14 @@ def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     video = _video_or_404(db, viewer.user, video_id)
     obsession_guard(db, viewer.user, video.creator_id)
     if viewer.user is None:
-        return VideoOut.from_video(video, signed_in=False)
-    mine = verdicts.get_verdict(db, viewer.user.id, video.id)
-    hearts = collections.favourite_ids(db, viewer.user.id, [video.id])
-    return VideoOut.from_video(video, mine.value if mine else None, video.id in hearts)
+        out = VideoOut.from_video(video, signed_in=False)
+    else:
+        mine = verdicts.get_verdict(db, viewer.user.id, video.id)
+        hearts = collections.favourite_ids(db, viewer.user.id, [video.id])
+        out = VideoOut.from_video(video, mine.value if mine else None, video.id in hearts)
+    if out.creator is not None:
+        out.creator.video_count = feed.creator_video_count(db, viewer.user, out.creator.id)
+    return out
 
 
 @router.put("/videos/{video_id}/verdict", response_model=VerdictOut, tags=["verdicts"])

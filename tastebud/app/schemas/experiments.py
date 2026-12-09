@@ -118,6 +118,8 @@ class ObsessionIn(BaseModel):
 
     video_id: int | None = None
     creator_id: int | None = None
+    # From a video's info sheet: how long (0: until midnight), instead of obsession_hours.
+    hours: int | None = Field(default=None, ge=0, le=24)
 
     @model_validator(mode="after")
     def _one(self) -> ObsessionIn:

@@ -117,7 +117,7 @@ def start_obsession(
     (obsession_hours, or midnight). Starts fetching more of them straight away."""
     try:
         row, obsession = experiments.start_obsession(
-            db, user, video_id=body.video_id, creator_id=body.creator_id
+            db, user, video_id=body.video_id, creator_id=body.creator_id, hours=body.hours
         )
     except experiments.NotFoundError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.") from None

@@ -27,6 +27,8 @@ class CreatorRef(BaseModel):
     handle: str | None
     url: str | None
     avatar_url: str | None = None
+    # How many of their videos the viewer can see (only on GET /videos/{id}).
+    video_count: int | None = None
 
 
 class SourceRef(BaseModel):

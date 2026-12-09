@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.43 - 9 Dec 2026
+
+- The video info sheet shows how many of the creator's videos you can see in Tastebud (also in the creator's Show videos hint). With experimental features on, tapping the creator offers Obsess: pick 1, 2, 3, 4 or 6 hours or until midnight, and obsession mode starts with them straight away (obsession mode's own setting needn't be on). `POST /api/v1/experiments/obsession` takes an optional `hours`.
+
 ## 0.1.42 - 9 Dec 2026
 
 - Admin > Users and access shows who a user is obsessed with (experimental obsession mode) and until when, with an End obsession button. Turning a user's experimental features off now ends their obsession for good, so turning them back on doesn't bring it back. The user's app goes back to the normal feed as soon as it notices.

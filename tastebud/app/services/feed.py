@@ -374,6 +374,12 @@ def filtered_feed(
     return rows[:limit], next_cursor
 
 
+def creator_video_count(db: Session, user: User | None, creator_id: int) -> int:
+    """How many of a creator's videos this viewer can see (the info sheet shows it)."""
+    query = visible_videos(visibility.rule_for(db, user)).where(Video.creator_id == creator_id)
+    return db.scalar(select(func.count()).select_from(query.subquery())) or 0
+
+
 def viewable_video(db: Session, user: User | None, video_id: int) -> Video | None:
     """The video if this viewer may open it (page, file or thumbnail), else None.
 

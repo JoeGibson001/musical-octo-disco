@@ -13,7 +13,7 @@ import { api, ApiError } from "./api.js";
 import { el } from "./format.js";
 import { IDLE_MS, Wear } from "./wear.js";
 import { openMoodPicker } from "./library.js";
-import { closeOverlay, overlayOpen, toast } from "./sheets.js";
+import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
 const root = document.documentElement;
 // Shrinks down to 1% of full size (the most it can wear is 0.99).
@@ -499,6 +499,46 @@ function obsessionTile({ name, thumbUrl, avatarUrl, times, body }) {
     }
   });
   return tile;
+}
+
+/** Whether an obsession can be started from a video's info sheet: experimental features
+ * are on for this account (obsession mode's own setting needn't be) and none is running. */
+export function canObsess() {
+  return Boolean(data && !data.obsession);
+}
+
+/** From a video's info sheet: ask how long, then make this creator the obsession. */
+export function openObsessionLength(creator, name) {
+  if (!canObsess()) return;
+  let overlay = null;
+  const choice = ([hours, text]) => {
+    const button = el(
+      "button",
+      { type: "button", className: "menu-item" },
+      el("span", {}, hours ? text : "Until midnight"),
+      hours === data.obsession_hours ? el("span", { className: "menu-hint" }, "Your usual") : null,
+    );
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        set(await api("POST", "/experiments/obsession", { creator_id: creator.id, hours }));
+        overlay.close();
+        toast(data.obsession ? `Only ${name} ${untilText(data.obsession.until)}.` : `Only ${name}.`);
+        hooks.onObsessionStarted?.();
+      } catch (err) {
+        button.disabled = false;
+        toast(err instanceof ApiError ? err.message : "Could not start that.");
+      }
+    });
+    return button;
+  };
+  const body = el(
+    "div",
+    {},
+    el("p", { className: "muted small" }, `Your feed will be only ${name}, and nothing else opens until it ends. How long?`),
+    el("div", { className: "menu-list entity-actions" }, ...HOURS_CHOICES.map(choice)),
+  );
+  overlay = openOverlay({ title: `Obsess over ${name}`, body });
 }
 
 /** The badge on a tile: how many times they've been the obsession before. */

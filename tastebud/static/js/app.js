@@ -13,6 +13,7 @@ import { el, formatCount, formatDate, formatDuration, foundByText, richText } fr
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import {
+  canObsess,
   experimentsSettings,
   fastGlide,
   fastSeconds,
@@ -21,6 +22,7 @@ import {
   loadExperiments,
   noteObsession,
   noteVerdict,
+  openObsessionLength,
   showVeil,
   veilShown,
   untilText,
@@ -513,11 +515,13 @@ document.addEventListener("visibilitychange", () => {
 // --- creators and tags -----------------------------------------------------------------
 //
 // Tapping a creator or tag opens a feed of it. Requesters and admins get a choice:
-// that feed, fetch more of it now, or watch it.
+// that feed, follow the creator (or fetch more of a tag now, or watch it). With
+// experimental features on, a creator can also be made the obsession for a while.
 
 function openEntity(kind, entity, item) {
   const filter = `${kind}:${entity.id}`;
-  if (!canRequest()) {
+  const obsess = kind === "creator" && state.videos && canObsess();
+  if (!canRequest() && !obsess) {
     openFiltered(filter);
     return;
   }
@@ -538,12 +542,27 @@ function openEntity(kind, entity, item) {
       el("span", {}, label),
       el("span", { className: "menu-hint" }, hint),
     );
-  const show = action("Show videos", `Everything in Tastebud from ${name}`, () => openFiltered(filter));
+  const count = entity.video_count;
+  const everything =
+    count === undefined || count === null
+      ? `Everything in Tastebud from ${name}`
+      : count === 1
+        ? `The 1 video from ${name} in Tastebud`
+        : `All ${formatCount(count)} videos from ${name} in Tastebud`;
+  const show = action("Show videos", everything, () => openFiltered(filter));
   // Creators are followed (an instant fetch plus a watch, and the Following mood);
   // tags keep Fetch more and Watch.
   const body =
     kind === "creator"
-      ? el("div", { className: "menu-list entity-actions" }, show, followAction(entity, name, source, () => overlay))
+      ? el(
+          "div",
+          { className: "menu-list entity-actions" },
+          show,
+          canRequest() ? followAction(entity, name, source, () => overlay) : null,
+          obsess
+            ? action("Obsess", `Only ${name} in your feed for a while`, () => openObsessionLength(entity, name))
+            : null,
+        )
       : el(
           "div",
           { className: "menu-list entity-actions" },
@@ -634,6 +653,21 @@ function openInfo(item) {
     ),
   );
 
+  // How many of the creator's videos this viewer can see (the video page counts them).
+  const creatorCount = el("dd", {}, "");
+  const creatorFact = el("div", { hidden: true }, el("dt", {}, "Creator's videos"), creatorCount);
+  if (item.creator) {
+    api("GET", `/videos/${item.id}`)
+      .then((full) => {
+        const count = full.creator?.video_count;
+        if (count === undefined || count === null) return;
+        item.creator.video_count = count;
+        creatorCount.textContent = formatCount(count);
+        creatorFact.hidden = false;
+      })
+      .catch(() => {});
+  }
+
   const m = item.metrics;
   const facts = [
     item.published_at ? ["Published", formatDate(item.published_at)] : null,
@@ -646,6 +680,7 @@ function openInfo(item) {
   const factList = el(
     "dl",
     { className: "facts" },
+    item.creator ? creatorFact : null,
     ...facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, v))),
   );
 

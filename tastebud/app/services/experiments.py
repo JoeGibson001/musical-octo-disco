@@ -485,9 +485,11 @@ def obsession_for(
     return Obsession(creator, row.obsession_until) if creator is not None else None
 
 
-def obsession_end(row: ExperimentSettings, now: datetime) -> datetime:
-    """When an obsession picked now ends: obsession_hours from now, or midnight with 0."""
-    hours = row.obsession_hours if row.obsession_hours is not None else 1
+def obsession_end(row: ExperimentSettings, now: datetime, hours: int | None = None) -> datetime:
+    """When an obsession picked now ends: `hours` (or obsession_hours) from now, or
+    midnight with 0."""
+    if hours is None:
+        hours = row.obsession_hours if row.obsession_hours is not None else 1
     return now + timedelta(hours=hours) if hours > 0 else day_bounds(now)[1]
 
 
@@ -497,15 +499,19 @@ def start_obsession(
     video_id: int | None = None,
     creator_id: int | None = None,
     now: datetime | None = None,
+    hours: int | None = None,
 ) -> tuple[ExperimentSettings, Obsession]:
     """Make a creator the only one for obsession_hours (0: until midnight): the creator of
-    a (liked) video, or one picked again from the user's past obsessions. Counts the pick."""
+    a (liked) video, or one picked again from the user's past obsessions. Counts the pick.
+
+    With `hours` (picked from a video's info sheet) it lasts that long instead, and works
+    with obsession mode's setting off: experimental features on is enough."""
     from app.services import feed  # here: it imports a lot
 
     _allowed(user)
     row = get_settings(db, user)
     now = now or utcnow()
-    if not row.obsession_enabled:
+    if hours is None and not row.obsession_enabled:
         raise ExperimentError("Obsession mode isn't on.")
     if obsession_for(db, user, row, now) is not None:
         raise LockedError("You already have an obsession.")
@@ -517,7 +523,7 @@ def start_obsession(
     elif creator_id is None or _best_video(db, user, creator_id) is None:
         raise NotFoundError("Not found.")
     row.obsession_creator_id = creator_id
-    row.obsession_until = obsession_end(row, now)
+    row.obsession_until = obsession_end(row, now, hours)
     row.obsession_depth = 0
     row.obsession_fetched_at = None
     row.obsession_job_id = None

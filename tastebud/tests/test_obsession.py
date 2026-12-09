@@ -5,7 +5,7 @@ app keeps asking the importer for more of them."""
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
@@ -410,3 +410,40 @@ def test_a_running_obsession_counts_once_after_the_upgrade(tmp_path: Any) -> Non
         ).all()
     assert [tuple(r) for r in rows] == [(1, 7, 1, "2026-12-08 02:00:00")]
     engine.dispose()
+
+
+def test_started_from_the_info_sheet_for_a_while(
+    app: FastAPI, admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    first = add_video(admin_client, settings, "a1", 100)
+    add_video(admin_client, settings, "a2", 200)
+    add_video(admin_client, settings, "b1", 900, creator="nagi")
+    # The video page says how many of the creator's videos the viewer can see.
+    assert admin_client.get(f"/api/v1/videos/{first}").json()["creator"]["video_count"] == 2
+    andy = creator_of(admin_client, first)
+    user_id = me_id(user_client)
+
+    def start(**body: Any) -> httpx.Response:
+        return user_client.post(
+            "/api/v1/experiments/obsession",
+            json={"creator_id": andy, **body},
+            headers=csrf(user_client),
+        )
+
+    assert start(hours=2).status_code == 403  # experimental features off
+    set_experimental(admin_client, user_id, True)
+    # Without a length it still needs obsession mode on; with one it doesn't.
+    assert start().status_code == 400
+    assert start(hours=25).status_code == 422
+    response = start(hours=3)
+    assert response.status_code == 200, response.text
+    until = datetime.fromisoformat(response.json()["obsession"]["until"])
+    assert abs((until - utcnow()) - timedelta(hours=3)) < timedelta(minutes=1)
+    assert start(hours=1).status_code == 409  # already obsessed
+    # Until midnight with 0.
+    shift(app, user_id, obsession_until=utcnow() - timedelta(seconds=1))
+    response = start(hours=0)
+    assert response.status_code == 200, response.text
+    until = datetime.fromisoformat(response.json()["obsession"]["until"])
+    assert until == experiments.day_bounds(utcnow())[1]
+    assert past(user_client) == [("@andy_cooks", 2)]

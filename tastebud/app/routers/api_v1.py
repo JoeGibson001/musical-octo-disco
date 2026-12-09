@@ -244,11 +244,11 @@ def _obsession_feed(
     exclude: str | None,
     limit: int,
 ) -> FeedOut:
-    """Experimental obsession mode: only the creator's videos until midnight, watched and
+    """Experimental obsession mode: only the creator's videos until it ends, watched and
     liked ones too, looping in a shuffle once the app has them all. Asks the importer for
     more of the creator as it goes."""
     if filter:
-        obsession_guard(db, user, None)  # 423: nothing else until midnight
+        obsession_guard(db, user, None)  # 423: nothing else until it ends
     rule = visibility.rule_for(db, user)
     videos, unseen = experiments.obsession_feed(
         db, user, rule, obsession, exclude, max(1, min(limit, feed.PAGE_SIZE * 3))
@@ -322,9 +322,12 @@ def delete_favourite(video_id: int, user: UserDep, db: DbDep) -> FavouriteOut:
 def post_view(
     video_id: int, body: ViewIn, user: UserDep, db: DbDep, settings: SettingsDep
 ) -> ViewOut:
-    """Record how long you watched. After WATCHED_SECONDS it leaves your main feed."""
+    """Record how long you watched. After WATCHED_SECONDS, or once you've scrolled on
+    past it (passed), it leaves your main feed."""
     video = _video_or_404(db, user, video_id)
-    watched = verdicts.record_view(db, user, video, body.watched_s, body.completed, settings)
+    watched = verdicts.record_view(
+        db, user, video, body.watched_s, body.completed, settings, passed=body.passed
+    )
     experiments.deeper_for(db, user, touch=True)  # watching keeps a Go deeper session going
     return ViewOut(video_id=video.id, watched=watched)
 

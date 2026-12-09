@@ -36,6 +36,26 @@ let refreshing = null;
 let ticker = 0;
 
 const serverNow = () => Date.now() + offset;
+
+/** "until midnight" or "until 3:45 pm" (Sydney time) for an obsession's end. */
+export function untilText(until) {
+  const text = TIME_FORMAT.format(new Date(until)).trim();
+  return /^(12|0):00\s*am$/i.test(text) ? "until midnight" : `until ${text}`;
+}
+
+const HOURS_CHOICES = [
+  [1, "1 hour"],
+  [2, "2 hours"],
+  [3, "3 hours"],
+  [4, "4 hours"],
+  [6, "6 hours"],
+  [0, "The rest of the day (until midnight)"],
+];
+
+/** "For an hour", "For 3 hours" or "Until midnight". */
+function lengthText(hours) {
+  return hours ? (hours === 1 ? "For an hour" : `For ${hours} hours`) : "Until midnight";
+}
 const untilMs = () => (data?.until ? Date.parse(data.until) : 0);
 const blocking = () => data && (data.state === "needs_timer" || data.state === "cooldown");
 
@@ -151,13 +171,14 @@ function renderObsessionPill() {
   if (!pill) return;
   const obsession = data?.obsession;
   pill.hidden = !obsession || Boolean(lock);
-  if (!obsession || pill.dataset.creator === `${obsession.creator_id}`) return;
-  pill.dataset.creator = obsession.creator_id;
+  const key = obsession ? `${obsession.creator_id} ${obsession.until}` : "";
+  if (!obsession || pill.dataset.creator === key) return;
+  pill.dataset.creator = key;
   pill.replaceChildren(
     el("img", { src: obsession.avatar_url, alt: "", decoding: "async" }),
-    el("span", {}, `Only ${obsession.name} today`),
+    el("span", {}, `Only ${obsession.name} ${untilText(obsession.until)}`),
   );
-  pill.setAttribute("aria-label", `Obsession mode: only ${obsession.name} until midnight`);
+  pill.setAttribute("aria-label", `Obsession mode: only ${obsession.name} ${untilText(obsession.until)}`);
 }
 
 function renderPill() {
@@ -449,7 +470,7 @@ function obsessionTile({ name, thumbUrl, avatarUrl, times, body }) {
       set(await api("POST", "/experiments/obsession", body));
       picker?.remove();
       picker = null;
-      toast(`Only ${name} until midnight.`);
+      toast(data.obsession ? `Only ${name} ${untilText(data.obsession.until)}.` : `Only ${name}.`);
       hooks.onObsessionStarted?.();
     } catch (err) {
       tile.disabled = false;
@@ -500,7 +521,7 @@ function showObsessionPicker(items) {
       "div",
       { className: "cook-box" },
       el("h2", {}, "Who's your obsession?"),
-      el("p", { className: "muted small" }, "Pick one. Until midnight your feed is only them, and nothing else opens."),
+      el("p", { className: "muted small" }, `Pick one. ${lengthText(data.obsession_hours)} your feed is only them, and nothing else opens.`),
       el("div", { className: "cook-scroll" }, el("div", { className: "cook-tiles" }, ...liked.values()), pastHead, pastTiles),
       el("button", { type: "button", className: "button small", onClick: close }, "None of these"),
     ),
@@ -558,7 +579,7 @@ function numberField(label, value, { min, max, step = 1 }, onSave) {
 }
 
 /** The Settings section. videos: false leaves out video-only features and wording. */
-export function experimentsSettings({ videos, reopen = null, focus = null }) {
+export function experimentsSettings({ videos, reopen = null, focus = null, onDeeperChange = null }) {
   const box = el("div", { className: "experiments" }, el("p", { className: "muted small" }, "Loading..."));
   const things = videos ? "videos and recipes" : "recipes";
   const item = videos ? "video or recipe" : "recipe";
@@ -567,6 +588,7 @@ export function experimentsSettings({ videos, reopen = null, focus = null }) {
   async function save(changes, done) {
     try {
       set(await api("PUT", "/experiments", changes));
+      if (Object.keys(changes).some((k) => k.startsWith("deeper_"))) onDeeperChange?.();
       if (done) toast(done);
     } catch (err) {
       toast(err instanceof ApiError ? err.message : "Could not save.");
@@ -576,16 +598,29 @@ export function experimentsSettings({ videos, reopen = null, focus = null }) {
 
   // One feature: its switch, a note, and its number fields (shown while it's on).
   // fields: [[name, label, step]]
-  function feature({ key, label, hint, on, off, fields, note = null, locked = false }) {
+  function feature({ key, label, hint, on, off, fields, extra = [], note = null, locked = false }) {
     const enabled = data[`${key}_enabled`];
     const sw = toggle(label, hint, enabled, (value) => save({ [`${key}_enabled`]: value }, value ? on : off));
     const inputs = fields.map(([name, text, step = 1]) => {
       const [min, max] = data.limits[name];
       return numberField(text, data[name], { min, max, step }, (v) => save({ [name]: v }, "Saved."));
     });
-    const group = el("div", { className: "form experiment-fields", hidden: !enabled }, ...inputs);
+    const group = el("div", { className: "form experiment-fields", hidden: !enabled }, ...inputs, ...extra);
     if (locked) for (const input of [sw, group].flatMap((n) => [...n.querySelectorAll("input")])) input.disabled = true;
     return [sw, note ? el("p", { className: "muted small experiment-note" }, note) : null, group];
+  }
+
+  // How long an obsession lasts: a few hours, or the rest of the day.
+  function obsessionLength(locked) {
+    const select = el(
+      "select",
+      { disabled: locked },
+      ...HOURS_CHOICES.map(([hours, text]) =>
+        el("option", { value: String(hours), selected: hours === data.obsession_hours }, text),
+      ),
+    );
+    select.addEventListener("change", () => save({ obsession_hours: Number(select.value) }, "Saved."));
+    return el("label", {}, "How long it lasts", select);
   }
 
   // Go deeper: a mood held back at first, then let in more and more until it's all
@@ -657,7 +692,7 @@ export function experimentsSettings({ videos, reopen = null, focus = null }) {
         : `${data.allowance_used} of ${data.allowance_daily} used today.`;
     }
     const obsessed = data.obsession;
-    const obsessionNote = obsessed ? `Only ${obsessed.name} until midnight, so it's locked until then.` : null;
+    const obsessionNote = obsessed ? `Only ${obsessed.name} ${untilText(obsessed.until)}, so it's locked until then.` : null;
     const parts = [
       el("p", { className: "muted small" }, "Ways to browse a bit less. They're still being tried out, so they may change."),
       ...feature({
@@ -720,10 +755,11 @@ export function experimentsSettings({ videos, reopen = null, focus = null }) {
         ...feature({
           key: "obsession",
           label: "Obsession mode",
-          hint: "After every few likes, pick one creator. Until midnight the feed is only them, more of them are fetched as you go, and nothing else opens.",
+          hint: "After every few likes, pick one creator. For a while (an hour, or as long as you set) the feed is only them, more of them are fetched as you go, and nothing else opens.",
           on: "Obsession mode is on, so Cook one is off.",
           off: "Obsession mode is off.",
           fields: [["obsession_every", "Ask after this many likes"]],
+          extra: [obsessionLength(Boolean(obsessed))],
           note: obsessionNote,
           locked: Boolean(obsessed),
         }),

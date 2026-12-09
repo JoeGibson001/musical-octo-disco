@@ -62,6 +62,8 @@ class View(Base):
     )
     watched_s: Mapped[float] = mapped_column(Float, default=0.0)
     completed: Mapped[bool] = mapped_column(default=False)
+    # It was on screen and the user scrolled on past it: it counts as seen.
+    passed: Mapped[bool] = mapped_column(default=False, server_default=false())
     last_viewed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # When it was first watched (null for views from before v0.1.27): the daily allowance.
     first_viewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utcnow)

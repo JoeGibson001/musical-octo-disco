@@ -257,6 +257,22 @@ def test_watched_after_a_verdict_or_enough_play(
     assert ids(admin_client.get("/api/v1/feed")) == [a, b, c]
 
 
+def test_scrolled_past_counts_as_watched(
+    admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    a = add_video(admin_client, settings, "a", 30)
+    b = add_video(admin_client, settings, "b", 20)
+    response = user_client.post(
+        f"/api/v1/videos/{a}/view",
+        json={"watched_s": 0, "passed": True},
+        headers=csrf(user_client),
+    )
+    assert response.json() == {"video_id": a, "watched": True}
+    # It doesn't come back when the feed is loaded again, and shows in history.
+    assert ids(user_client.get("/api/v1/feed")) == [b]
+    assert ids(user_client.get("/api/v1/feed", params={"filter": "history"})) == [a]
+
+
 def test_completed_counts_as_watched(
     admin_client: TestClient, user_client: TestClient, settings: Settings
 ) -> None:

@@ -248,6 +248,8 @@ class FavouriteOut(BaseModel):
 class ViewIn(BaseModel):
     watched_s: float = Field(ge=0, le=86400)
     completed: bool = False
+    # The user scrolled on past it: it leaves the main feed however short the look was.
+    passed: bool = False
 
 
 class ViewOut(BaseModel):

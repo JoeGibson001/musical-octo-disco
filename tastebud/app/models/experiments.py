@@ -46,8 +46,8 @@ class ExperimentSettings(Base):
     friction_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     friction_after: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
     friction_step: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
-    # Obsession mode: after every obsession_every likes, pick a creator; until midnight
-    # (Sydney) the feed is only them. The app keeps fetching more of them, each fetch
+    # Obsession mode: after every obsession_every likes, pick a creator; until obsession_until
+    # the feed is only them. The app keeps fetching more of them, each fetch
     # looking twice as deep (obsession_depth) as the last.
     obsession_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     obsession_every: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
@@ -56,6 +56,8 @@ class ExperimentSettings(Base):
     obsession_depth: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     obsession_fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     obsession_job_id: Mapped[int | None] = mapped_column(Integer)
+    # How long an obsession lasts, in hours; 0 means until midnight.
+    obsession_hours: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     # Go deeper: the mood's videos are held back at first, then let in more and more over
     # deeper_minutes of browsing (a session starts again after 5 minutes away).
     deeper_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

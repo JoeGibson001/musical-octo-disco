@@ -113,8 +113,8 @@ def start_obsession(
     settings: SettingsDep,
     importer: ImporterDep,
 ) -> ExperimentsOut:
-    """Obsession mode: the picked video's creator is the only one until midnight. Starts
-    fetching more of them straight away."""
+    """Obsession mode: the picked video's creator is the only one until it ends
+    (obsession_hours, or midnight). Starts fetching more of them straight away."""
     try:
         row, obsession = experiments.start_obsession(
             db, user, video_id=body.video_id, creator_id=body.creator_id

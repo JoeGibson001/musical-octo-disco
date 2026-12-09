@@ -76,7 +76,13 @@ def _sync_liked(db: Session, user_id: int, video_id: int, *, liked: bool) -> Non
 
 
 def record_view(
-    db: Session, user: User, video: Video, watched_s: float, completed: bool, settings: Settings
+    db: Session,
+    user: User,
+    video: Video,
+    watched_s: float,
+    completed: bool,
+    settings: Settings,
+    passed: bool = False,
 ) -> bool:
     """Record play time (keeps the longest). Returns True if the video now counts as watched."""
     row = db.get(View, (user.id, video.id))
@@ -85,11 +91,13 @@ def record_view(
         db.add(row)
     row.watched_s = max(row.watched_s or 0.0, max(0.0, watched_s))
     row.completed = bool(row.completed or completed)
+    row.passed = bool(row.passed or passed)
     row.last_viewed_at = utcnow()
     db.commit()
     return (
         row.watched_s >= settings.watched_seconds
         or row.completed
+        or row.passed
         or (get_verdict(db, user.id, video.id) is not None)
     )
 
@@ -98,7 +106,11 @@ def watched_video_ids(user_id: int, settings: Settings) -> Select[tuple[int]]:
     """A subquery of the video ids this user has watched."""
     viewed = select(View.video_id).where(
         View.user_id == user_id,
-        or_(View.watched_s >= settings.watched_seconds, View.completed.is_(True)),
+        or_(
+            View.watched_s >= settings.watched_seconds,
+            View.completed.is_(True),
+            View.passed.is_(True),
+        ),
     )
     judged = select(Verdict.video_id).where(Verdict.user_id == user_id)
     return viewed.union(judged)

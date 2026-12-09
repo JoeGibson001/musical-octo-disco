@@ -221,17 +221,29 @@ def test_a_single_video_still_loops(
     assert feed_ids(user_client, [video, video, video]) == [video] * 10
 
 
-def test_obsession_ends_at_midnight_in_sydney(
+def test_obsession_lasts_an_hour_or_until_midnight(
     admin_client: TestClient, user_client: TestClient, settings: Settings, app: FastAPI
 ) -> None:
     video = add_video(admin_client, settings, "a1", 100)
     user_id = me_id(user_client)
     set_experimental(admin_client, user_id, True)
-    put(user_client, {"obsession_enabled": True})
+    data = put(user_client, {"obsession_enabled": True}).json()
+    assert data["obsession_hours"] == 1  # an hour unless changed
+    before = utcnow()
     obsess(user_client, video)
     with app.state.sessionmaker() as db:
         row = db.get(ExperimentSettings, user_id)
         assert row is not None and row.obsession_until is not None
+        assert timedelta(minutes=59) < row.obsession_until - before < timedelta(minutes=61)
+    # Locked while it runs, then the whole day can be picked instead.
+    assert put(user_client, {"obsession_hours": 0}).status_code == 409
+    shift(app, user_id, obsession_until=utcnow() - timedelta(seconds=1))
+    assert put(user_client, {"obsession_hours": 25}).status_code == 422
+    assert put(user_client, {"obsession_hours": 0}).json()["obsession_hours"] == 0
+    obsess(user_client, video)
+    with app.state.sessionmaker() as db:
+        row = db.get(ExperimentSettings, user_id)
+        assert row is not None
         assert row.obsession_until == experiments.day_bounds(utcnow())[1]
 
 

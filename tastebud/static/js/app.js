@@ -20,6 +20,7 @@ import {
   noteObsession,
   noteVerdict,
   showVeil,
+  untilText,
 } from "./experiments.js";
 import { captureInstallPrompt, openInstallHelp } from "./install.js";
 import { checkNewMatches, openLinked, showMatch } from "./links.js";
@@ -152,15 +153,18 @@ player.on((type, detail) => {
     if (state.user) postView(detail.item, detail.seconds, false);
     else guestWatched.add(detail.item.id);
   }
-  if (type === "left" && state.user && detail.seconds >= 1) {
-    postView(detail.item, detail.seconds, detail.completed);
+  // Scrolled on past it: it's been seen, so it doesn't come back when the feed reloads.
+  if (type === "left") {
+    if (state.user) postView(detail.item, detail.seconds, detail.completed, true);
+    else guestWatched.add(detail.item.id);
   }
 });
 
-function postView(item, seconds, completed) {
+function postView(item, seconds, completed, passed = false) {
   api("POST", `/videos/${item.id}/view`, {
     watched_s: Math.round(seconds * 10) / 10,
     completed: Boolean(completed),
+    passed,
   }).catch(() => {});
 }
 
@@ -740,11 +744,27 @@ function openSettings(focus = null) {
     el("button", { type: "button", className: "button", onClick: () => openInstallHelp() }, "Install as an app"),
   );
   // Only for accounts an admin turned experimental features on for.
-  if (state.user?.experimental) body.append(el("h3", {}, "Experimental features"), experimentsSettings({ videos: state.videos, reopen: () => openSettings("deeper"), focus }));
+  if (state.user?.experimental) body.append(el("h3", {}, "Experimental features"), experimentsSettings({
+        videos: state.videos,
+        reopen: () => openSettings("deeper"),
+        focus,
+        onDeeperChange: () => (state.deeperChanged = true),
+      }),
+    );
   if (state.user) body.append(el("h3", {}, "Change password"), passwordForm());
   body.append(el("h3", {}, "About"), el("p", { className: "muted" }, `Tastebud v${state.version}`));
   if (state.user) body.append(el("p", { className: "muted small" }, `Logged in as ${state.user.username} (${ROLE_NAMES[state.user.role] || state.user.role})`));
-  openOverlay({ title: "Settings", body });
+  openOverlay({ title: "Settings", body, onClose: reloadAfterDeeper });
+}
+
+/** Go deeper was changed: load the main video feed again, so the videos already in it
+ * follow the new setting. Waits while another sheet (its mood picker) is open. */
+function reloadAfterDeeper() {
+  setTimeout(() => {
+    if (!state.deeperChanged || overlayOpen()) return;
+    state.deeperChanged = false;
+    if (state.mode === "videos" && !state.filter) route();
+  }, 0);
 }
 
 function passwordForm() {
@@ -845,13 +865,13 @@ function setMe(me) {
 initExperiments({
   onLocked: () => player.pause(),
   onUnlocked: () => route(),
-  // Obsession mode: picked, over at midnight, or something else was refused.
+  // Obsession mode: picked, over (after its hours, or at midnight), or something else was refused.
   onObsessionStarted: () => go(null),
   onObsessionEnded: () => {
     if (state.mode === "videos" && !state.filter) route();
   },
   onObsessionBlocked: (detail) => {
-    toast(`Only ${detail.name} until midnight.`);
+    toast(detail.until ? `Only ${detail.name} ${untilText(detail.until)}.` : `Only ${detail.name} for now.`);
     if (state.videos && (state.mode !== "videos" || state.filter)) go(null);
   },
   logout: () => logout(),

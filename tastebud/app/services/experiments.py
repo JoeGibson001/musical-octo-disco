@@ -78,6 +78,7 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "friction_step": (0.5, 0.1, 3.0),
     "obsession_enabled": (False, None, None),
     "obsession_every": (5, 2, 20),
+    "obsession_hours": (1, 0, 24),
     "deeper_enabled": (False, None, None),
     "deeper_minutes": (30, 5, 240),
 }
@@ -93,11 +94,12 @@ LABELS = {
     "friction_after": "The number of items before slowing down",
     "friction_step": "The extra wait",
     "obsession_every": "The number of likes",
+    "obsession_hours": "How long it lasts",
     "deeper_minutes": "The time to go all the way",
 }
 TIMED_FIELDS = ("timed_enabled", "timer_max_minutes", "cooldown_minutes")
 ALLOWANCE_FIELDS = ("allowance_enabled", "allowance_daily")
-OBSESSION_FIELDS = ("obsession_enabled", "obsession_every")
+OBSESSION_FIELDS = ("obsession_enabled", "obsession_every", "obsession_hours")
 
 
 def limit(field: str) -> tuple[float, float]:
@@ -289,7 +291,7 @@ def update(
     if obsession_for(db, user, row, now) is not None and (
         changing(OBSESSION_FIELDS) or changes.get("cook_enabled") is True
     ):
-        raise LockedError("Obsession mode can't be changed until midnight.")
+        raise LockedError("Obsession mode can't be changed until your obsession is over.")
     if changing(ALLOWANCE_FIELDS):
         today = allowance_for(db, user, row, now)
         if today is not None and today.used_up:
@@ -479,6 +481,12 @@ def obsession_for(
     return Obsession(creator, row.obsession_until) if creator is not None else None
 
 
+def obsession_end(row: ExperimentSettings, now: datetime) -> datetime:
+    """When an obsession picked now ends: obsession_hours from now, or midnight with 0."""
+    hours = row.obsession_hours if row.obsession_hours is not None else 1
+    return now + timedelta(hours=hours) if hours > 0 else day_bounds(now)[1]
+
+
 def start_obsession(
     db: Session,
     user: User,
@@ -486,8 +494,8 @@ def start_obsession(
     creator_id: int | None = None,
     now: datetime | None = None,
 ) -> tuple[ExperimentSettings, Obsession]:
-    """Make a creator the only one until midnight: the creator of a (liked) video, or one
-    picked again from the user's past obsessions. Counts the pick."""
+    """Make a creator the only one for obsession_hours (0: until midnight): the creator of
+    a (liked) video, or one picked again from the user's past obsessions. Counts the pick."""
     from app.services import feed  # here: it imports a lot
 
     _allowed(user)
@@ -496,7 +504,7 @@ def start_obsession(
     if not row.obsession_enabled:
         raise ExperimentError("Obsession mode isn't on.")
     if obsession_for(db, user, row, now) is not None:
-        raise LockedError("You already have an obsession today.")
+        raise LockedError("You already have an obsession.")
     if video_id is not None:
         video = feed.viewable_video(db, user, video_id)
         if video is None or video.creator_id is None:
@@ -505,7 +513,7 @@ def start_obsession(
     elif creator_id is None or _best_video(db, user, creator_id) is None:
         raise NotFoundError("Not found.")
     row.obsession_creator_id = creator_id
-    row.obsession_until = day_bounds(now)[1]
+    row.obsession_until = obsession_end(row, now)
     row.obsession_depth = 0
     row.obsession_fetched_at = None
     row.obsession_job_id = None

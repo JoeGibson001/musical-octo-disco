@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.38 - 9 Dec 2026
+
+- Videos you scroll past without judging no longer come back when the feed reloads: leaving a video counts it as seen, however short the look. Views already stored count too.
+- Go deeper: changing it in Settings reloads the video feed when you close Settings, so videos already loaded get (or lose) the pink border and mix straight away.
+- Obsession mode lasts an hour by default. Settings > Experimental features > Obsession mode > "How long it lasts" offers 1, 2, 3, 4 or 6 hours, or the rest of the day (until midnight). The pill and messages say when it ends.
+
 ## 0.1.37 - 8 Dec 2026
 
 - Go deeper: the bars around the mood's videos (letterboxing, and the bars from shrinking videos) are pink instead of black, as well as the pink border.

@@ -69,6 +69,8 @@ class ExperimentSettings(Base):
     # on by itself (the front end does it).
     fast_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     fast_seconds: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # Glide: instead of jumping, the feed keeps moving and every video on screen plays.
+    fast_glide: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 

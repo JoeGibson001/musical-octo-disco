@@ -27,6 +27,7 @@ const SWIPE_COMMIT = 0.28; // share of the width that commits a verdict
 const SWIPE_VELOCITY = 0.6; // px per ms: a quick flick also commits
 const FLY_OUT_MS = 260;
 const KEEP_MAIN_MS = 60 * 60 * 1000; // the main feed kept aside comes back for an hour
+const GLIDE_RESUME_MS = 1200; // glide starts moving again this long after a hold
 
 export class Player {
   /**
@@ -34,6 +35,8 @@ export class Player {
    * options.prefs: { autoplay(): bool }
    * options.autoScroll(): bool, the next video comes on when one ends (else they loop)
    * options.fastSeconds(): number, fast scroll: play this long from each video's middle
+   * options.fastGlide(): bool, fast scroll glides: the feed keeps moving, one screen per
+   *   clip length, and every video on screen plays (two at once while one slides in)
    * options.canMoveOn(): bool, false holds auto-scroll and fast scroll (a sheet is open)
    * options.controls: [{ icon, label, onClick(item, player) }] for the tap row
    * options.favourite: { visible(): bool, toggle(item): Promise<bool> } for the caption heart
@@ -90,6 +93,16 @@ export class Player {
     this.pauseBadge = el("div", { className: "pause-badge", "aria-hidden": "true" });
     this.pauseBadge.innerHTML = icons.play;
     document.body.append(this.controls, this.pauseBadge);
+
+    // Glide (fast scroll): a mouse wheel holds it for a moment, like a finger does.
+    this.gliding = false;
+    this.glideFrame = 0;
+    this.glidePos = null;
+    this.glideLast = null;
+    this.glideHeldAt = 0;
+    this.lastWheelAt = 0;
+    this.pointerDown = false;
+    root.addEventListener("wheel", () => (this.lastWheelAt = performance.now()), { passive: true });
 
     this.bindTaps();
   }
@@ -301,10 +314,14 @@ export class Player {
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
     video.addEventListener("timeupdate", () => {
       this.trackProgress(index, video);
-      // Fast scroll: the clip from the middle has played.
-      const clip = this.clipSeconds();
-      if (clip && index === this.active && video.currentTime >= this.clipStart(video, item) + clip) {
-        this.moveOn(index);
+      // Fast scroll: the clip from the middle has played. Gliding, it plays on while it's
+      // on screen; held by a tap or a sheet, the clip plays again.
+      if (this.clipSeconds() && index === this.active) {
+        const start = this.clipStart(video, item);
+        if (video.currentTime >= start + this.clipSpan()) {
+          if (!this.glideOn()) this.moveOn(index);
+          else if (!this.gliding) video.currentTime = start;
+        }
       }
     });
     // Auto-scroll (or a video shorter than the fast scroll clip): it has played to the end.
@@ -474,9 +491,12 @@ export class Player {
   setActive(index) {
     if (index === this.active || !this.slides[index]) return;
     const previous = this.slides[this.active];
+    const glide = this.glideOn();
     if (previous) {
       const old = previous.querySelector("video");
-      old.pause();
+      // Gliding, it plays on (without sound) while it's still sliding out.
+      if (glide) old.muted = true;
+      else old.pause();
       previous.classList.remove("active");
       this.emit("left", { item: this.items[this.active], ...this.progress });
     }
@@ -489,8 +509,11 @@ export class Player {
     this.updateWindow();
     const video = slide.querySelector("video");
     try {
-      video.loop = !this.autoNext();
-      video.currentTime = this.clipSeconds() ? this.clipStart(video, this.items[index]) : 0;
+      video.loop = glide || !this.autoNext();
+      // Gliding, a video that came on screen is already playing its clip: it carries on.
+      if (!glide || video.paused) {
+        video.currentTime = this.clipSeconds() ? this.clipStart(video, this.items[index]) : 0;
+      }
     } catch {
       // not loaded yet
     }
@@ -510,6 +533,7 @@ export class Player {
     video.muted = this.muted;
     this.userPaused = false;
     this.pauseBadge.classList.remove("show");
+    this.startGlide();
     const attempt = video.play();
     if (attempt) {
       attempt.catch((err) => {
@@ -562,18 +586,24 @@ export class Player {
     return Boolean(this.clipSeconds() || this.options.autoScroll?.());
   }
 
+  /** How long fast scroll plays of each video: the clip, or gliding, the two clip lengths
+   * it's on screen for (sliding in, then out). */
+  clipSpan() {
+    return this.clipSeconds() * (this.glideOn() ? 2 : 1);
+  }
+
   /** Where fast scroll's clip starts: the middle of the video, less half the clip. */
   clipStart(video, item) {
     const duration = Number.isFinite(video.duration) && video.duration ? video.duration : item?.duration_s || 0;
-    const clip = this.clipSeconds();
-    return duration > clip ? (duration - clip) / 2 : 0;
+    const span = this.clipSpan();
+    return duration > span ? (duration - span) / 2 : 0;
   }
 
   /** The active video is done (its clip, or the whole video): on to the next one. While
    * something is in the way (the controls or a sheet are open, a finger is down, there's
    * no next video yet) it plays again instead. */
   moveOn(index) {
-    if (index !== this.active || !this.autoNext()) return;
+    if (index !== this.active || !this.autoNext() || this.glideOn()) return;
     const video = this.currentVideo;
     if (!video) return;
     const held =
@@ -593,10 +623,12 @@ export class Player {
   }
 
   next() {
+    this.holdGlide();
     this.scrollToSlide(this.slides[this.active + 1] || (this.statusSlide.isConnected ? this.statusSlide : null));
   }
 
   previous() {
+    this.holdGlide();
     this.scrollToSlide(this.slides[this.active - 1]);
   }
 
@@ -612,6 +644,112 @@ export class Player {
         this.root.scrollTop = target.offsetTop;
       }
     }, 700);
+  }
+
+  // --- glide (fast scroll that keeps moving) ------------------------------------------
+  //
+  // The feed moves on steadily, one screen per clip length, with scroll snapping off.
+  // Every video on screen plays: while one slides out and the next slides in, both do
+  // (only the one filling most of the screen has sound). A finger, a tap (the buttons),
+  // a sheet, a swipe or a pause holds it on the video filling most of the screen, and
+  // it moves on again a moment after.
+
+  glideOn() {
+    return Boolean(this.clipSeconds() && this.options.fastGlide?.());
+  }
+
+  startGlide() {
+    if (this.glideFrame || !this.glideOn()) return;
+    this.glideHeldAt = performance.now(); // the first video shows for a moment first
+    this.glideLast = null;
+    this.glideFrame = requestAnimationFrame((t) => this.glideTick(t));
+  }
+
+  glideHeld(now) {
+    return (
+      this.touching ||
+      this.pointerDown ||
+      this.judging ||
+      this.userPaused ||
+      this.controlsShown() ||
+      document.hidden ||
+      now - this.lastWheelAt < GLIDE_RESUME_MS ||
+      this.options.canMoveOn?.() === false ||
+      !this.options.prefs.autoplay()
+    );
+  }
+
+  /** Hold it for a moment (the next or previous video by key or after a verdict). */
+  holdGlide() {
+    this.glideHeldAt = performance.now();
+    this.stopGliding(false);
+  }
+
+  stopGliding(snap) {
+    if (!this.gliding) return;
+    this.gliding = false;
+    this.glidePos = null;
+    this.root.classList.remove("gliding");
+    if (!snap) return;
+    // Settle on the video filling most of the screen. If that's the one sliding in, it
+    // becomes the active one first, keeping the buttons up if a tap brought them.
+    const height = this.slideHeight();
+    const nearest = height ? Math.round(this.root.scrollTop / height) : this.active;
+    if (nearest !== this.active && this.slides[nearest]) {
+      const shown = this.controlsShown();
+      this.setActive(nearest);
+      if (shown) this.showControls();
+    }
+    this.scrollToSlide(this.slides[this.active]);
+  }
+
+  glideTick(now) {
+    this.glideFrame = 0;
+    if (!this.glideOn() || !this.slides.length) {
+      this.stopGliding(false);
+      this.playVisible();
+      return;
+    }
+    const elapsed = this.glideLast === null ? 0 : Math.min(now - this.glideLast, 100);
+    this.glideLast = now;
+    if (this.glideHeld(now)) {
+      this.glideHeldAt = now;
+      this.stopGliding(!this.touching && !this.pointerDown);
+    } else if (!this.gliding && now - this.glideHeldAt >= GLIDE_RESUME_MS && now - this.lastScrollAt > 300) {
+      this.gliding = true;
+      this.glidePos = this.root.scrollTop;
+      this.root.classList.add("gliding");
+    }
+    if (this.gliding) {
+      // Something else moved it (a resize): carry on from there.
+      if (Math.abs(this.root.scrollTop - this.glidePos) > 2) this.glidePos = this.root.scrollTop;
+      const end = this.slides[this.slides.length - 1].offsetTop; // waits there for more
+      const step = (this.slideHeight() * elapsed) / (this.clipSeconds() * 1000);
+      this.glidePos = Math.min(end, this.glidePos + step);
+      this.root.scrollTop = this.glidePos;
+    }
+    this.playVisible();
+    this.glideFrame = requestAnimationFrame((t) => this.glideTick(t));
+  }
+
+  /** Gliding, every video on screen plays, without sound apart from the active one; the
+   * rest are paused. */
+  playVisible() {
+    const top = this.root.scrollTop;
+    const height = this.slideHeight();
+    this.slides.forEach((slide, j) => {
+      if (j === this.active) return;
+      const video = slide.querySelector("video");
+      if (!video.getAttribute("src")) return;
+      const onScreen = slide.offsetTop < top + height - 1 && slide.offsetTop + height > top + 1;
+      if (this.gliding && onScreen) {
+        video.muted = true;
+        video.loop = true;
+        if (video.paused) video.play().catch(() => {});
+      } else if (!video.paused) {
+        video.pause();
+      }
+    });
   }
 
   // --- caption and tap controls -----------------------------------------------
@@ -681,6 +819,7 @@ export class Player {
       if (event.pointerType === "mouse" && event.button !== 0) return;
       if (event.target.closest("button, a, input, select, textarea")) return;
       g = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now(), axis: null, dx: 0 };
+      this.pointerDown = true;
     });
 
     this.root.addEventListener("pointermove", (event) => {
@@ -706,6 +845,7 @@ export class Player {
       if (!g || event.pointerId !== g.id) return;
       const gesture = g;
       g = null;
+      this.pointerDown = false;
       if (gesture.axis === "x") {
         const elapsed = Math.max(performance.now() - gesture.t, 1);
         const fast = Math.abs(gesture.dx) / elapsed > SWIPE_VELOCITY && Math.abs(gesture.dx) > 40;

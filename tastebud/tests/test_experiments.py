@@ -378,3 +378,5 @@ def test_fast_scroll_settings(admin_client: TestClient, user_client: TestClient)
     data = put(user_client, {"fast_enabled": True, "fast_seconds": 2}).json()
     assert (data["fast_enabled"], data["fast_seconds"]) == (True, 2)
     assert data["limits"]["fast_seconds"] == [1, 2]
+    assert data["fast_glide"] is False
+    assert put(user_client, {"fast_glide": True}).json()["fast_glide"] is True

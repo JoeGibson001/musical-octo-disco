@@ -327,6 +327,16 @@ export function fastSeconds() {
   return data?.fast_enabled ? data.fast_seconds : 0;
 }
 
+/** Fast scroll glides: the feed keeps moving and every video on screen plays. */
+export function fastGlide() {
+  return Boolean(data?.fast_enabled && data.fast_glide);
+}
+
+/** Whether the slowing-down veil is over the feed. */
+export function veilShown() {
+  return Boolean(veil);
+}
+
 export function frictionDelay() {
   if (!data?.friction_enabled) return 0;
   const now = Date.now();
@@ -642,6 +652,18 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
     return el("label", {}, "Clip length", select);
   }
 
+  // Fast scroll: jump from clip to clip, or glide (the feed keeps moving).
+  function fastStyle() {
+    const select = el(
+      "select",
+      {},
+      el("option", { value: "jump", selected: !data.fast_glide }, "Jump: one video at a time"),
+      el("option", { value: "glide", selected: Boolean(data.fast_glide) }, "Glide: keeps moving, two at once"),
+    );
+    select.addEventListener("change", () => save({ fast_glide: select.value === "glide" }, "Saved."));
+    return el("label", {}, "How it moves", select);
+  }
+
   // Go deeper: a mood held back at first, then let in more and more until it's all
   // of the main feed after the set time. Turning it on asks for the mood.
   function pickDeeperMood(turnOn) {
@@ -786,11 +808,11 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
         ...feature({
           key: "fast",
           label: "Fast scroll",
-          hint: "Each video plays just a second or two from its middle, then the next one comes on by itself. Tap a video to stay on it while the buttons show.",
+          hint: "Each video plays just a second or two from its middle, then the next one comes on by itself. Glide keeps the feed moving instead, and each video plays as soon as it's on screen, so two play at once while one slides out and the next slides in. Tap a video to stay on it while the buttons show.",
           on: "Fast scroll is on.",
           off: "Fast scroll is off.",
           fields: [],
-          extra: [fastLength()],
+          extra: [fastLength(), fastStyle()],
         }),
         ...feature({
           key: "shrink",

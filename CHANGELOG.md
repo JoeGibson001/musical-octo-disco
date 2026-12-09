@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.41 - 9 Dec 2026
+
+- Experimental fast scroll can now glide (Settings > Experimental features > Fast scroll > How it moves): the feed keeps moving, one screen per clip length, and every video plays as soon as it is on screen, so two play at once while one slides out and the next slides in. Tap to hold it on a video.
+
 ## 0.1.40 - 9 Dec 2026
 
 - Auto-scroll: Settings > Playback has a new switch, off by default. When it's on, the next video comes on when one ends instead of it playing again. It waits while a sheet or the buttons are open.

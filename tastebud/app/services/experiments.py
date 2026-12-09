@@ -83,6 +83,7 @@ SETTINGS: dict[str, tuple[float | bool, float | None, float | None]] = {
     "deeper_minutes": (30, 5, 240),
     "fast_enabled": (False, None, None),
     "fast_seconds": (1, 1, 2),
+    "fast_glide": (False, None, None),
 }
 LABELS = {
     "timer_max_minutes": "The longest timer",

@@ -14,6 +14,7 @@ import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
 import {
   experimentsSettings,
+  fastGlide,
   fastSeconds,
   frictionDelay,
   initExperiments,
@@ -21,6 +22,7 @@ import {
   noteObsession,
   noteVerdict,
   showVeil,
+  veilShown,
   untilText,
 } from "./experiments.js";
 import { captureInstallPrompt, openInstallHelp } from "./install.js";
@@ -89,8 +91,9 @@ const player = new Player($("feed"), {
   autoScroll: () => prefs.autoScroll(),
   // Experimental fast scroll: a short clip from the middle of each video.
   fastSeconds: () => (state.user ? fastSeconds() : 0),
-  // Not while a sheet (info, collections, Settings...) is open over the video.
-  canMoveOn: () => state.mode === "videos" && !overlayOpen(),
+  fastGlide: () => Boolean(state.user && fastGlide()),
+  // Not while a sheet (info, collections, Settings...) or the slowing-down veil is over it.
+  canMoveOn: () => state.mode === "videos" && !overlayOpen() && !veilShown(),
   canSwipe: () => Boolean(state.user),
   extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
   onVerdict: (item, value, index) => sendVerdict(item, value, index),

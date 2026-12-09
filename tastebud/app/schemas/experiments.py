@@ -47,6 +47,7 @@ class ExperimentsOut(BaseModel):
     deeper_minutes: int
     fast_enabled: bool
     fast_seconds: int
+    fast_glide: bool
     # Go deeper's mood (its name too), and how much of the feed it has right now.
     deeper_mood_id: int | None = None
     deeper_mood_name: str | None = None
@@ -95,6 +96,7 @@ class ExperimentsIn(BaseModel):
     deeper_mood_id: int | None = None
     fast_enabled: bool | None = None
     fast_seconds: _int("fast_seconds")  # type: ignore[valid-type]
+    fast_glide: bool | None = None
 
 
 class TimerIn(BaseModel):

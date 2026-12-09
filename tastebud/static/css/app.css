@@ -92,6 +92,11 @@ a {
   -webkit-user-select: none;
 }
 
+/* Experimental fast scroll, glide: the feed moves on steadily, so no snapping. */
+.feed.gliding {
+  scroll-snap-type: none;
+}
+
 .feed::-webkit-scrollbar {
   display: none;
 }

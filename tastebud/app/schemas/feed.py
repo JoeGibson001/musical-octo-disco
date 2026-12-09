@@ -158,6 +158,17 @@ class VideoOut(BaseModel):
         )
 
 
+class CreatorFetchOut(BaseModel):
+    """Opening a creator's videos asks the importer for more of them. status: queued,
+    running, done or failed (the importer job), recent (one ran a moment ago) or none.
+    after: the newest video id when it started; poll with it for the videos since."""
+
+    status: str
+    after: int
+    # Polling: the creator's videos (the viewer can see) registered after `after`.
+    items: list[VideoOut] = Field(default_factory=list)
+
+
 class ObsessionOut(BaseModel):
     """Experimental obsession mode: the only creator in the feed until `until`."""
 

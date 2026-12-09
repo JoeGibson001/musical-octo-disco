@@ -196,9 +196,42 @@ export class Player {
     this.seed = kept.seed;
     this.root.replaceChildren(...this.slides);
     this.setStatus(this.nextCursor ? "more" : "end");
-    this.root.scrollTop = this.slides[kept.active].offsetTop;
     this.setActive(kept.active);
+    this.holdPosition(this.slides[kept.active]);
     return true;
+  }
+
+  /** Put a slide in view after the feed's slides were swapped, and keep it there for a
+   * few frames. With scroll snapping on, phone browsers re-snap after the swap (often
+   * to the first slide) before a new scroll position takes, so snapping is off until
+   * it has settled. Stops as soon as a finger or the wheel moves the feed. */
+  holdPosition(target) {
+    const generation = this.generation;
+    const since = performance.now();
+    const moved = () =>
+      generation !== this.generation || this.touching || this.pointerDown || this.lastWheelAt > since;
+    const place = () => {
+      if (!moved() && target.isConnected && Math.abs(this.root.scrollTop - target.offsetTop) >= 1) {
+        this.root.scrollTop = target.offsetTop;
+      }
+    };
+    this.root.classList.add("no-snap");
+    place();
+    let frames = 4;
+    const step = () => {
+      place();
+      if (--frames > 0 && !moved()) {
+        requestAnimationFrame(step);
+        return;
+      }
+      this.root.classList.remove("no-snap");
+      // And once more after the browser has snapped again (or if frames don't run).
+      setTimeout(() => {
+        place();
+        if (!moved() && target.isConnected) this.syncActive();
+      }, 250);
+    };
+    requestAnimationFrame(step);
   }
 
   async loadMore(first = false) {
@@ -223,7 +256,10 @@ export class Player {
       .then((data) => {
         if (generation !== this.generation) return null;
         this.nextCursor = data.next_cursor;
-        this.append(data.items);
+        // A filtered feed can shift while it's open (a creator's new videos came in and
+        // were added already): leave out any it already has.
+        const have = this.filter ? new Set(this.items.map((i) => i.id)) : null;
+        this.append(have ? data.items.filter((i) => !have.has(i.id)) : data.items);
         if (first) this.root.scrollTop = 0;
         this.options.onPage?.(data);
         this.setStatus(this.nextCursor ? "more" : this.items.length ? "end" : "empty");
@@ -262,6 +298,18 @@ export class Player {
     }
     if (this.active >= 0) this.updateWindow();
     else this.syncActive();
+  }
+
+  /** Videos that came in while this feed is open (a creator's fetch): added after the
+   * ones loaded so far. Returns how many were new to it. */
+  addNew(items, filter) {
+    if (filter !== this.filter) return 0;
+    const have = new Set(this.items.map((i) => i.id));
+    const fresh = items.filter((i) => !have.has(i.id));
+    if (!fresh.length) return 0;
+    this.append(fresh);
+    if (["empty", "end"].includes(this.statusSlide.dataset.state)) this.setStatus(this.nextCursor ? "more" : "end");
+    return fresh.length;
   }
 
   setStatus(state, message = "") {

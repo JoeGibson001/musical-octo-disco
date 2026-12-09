@@ -146,3 +146,16 @@ class VideoMetrics(Base):
     comment_count: Mapped[int | None] = mapped_column(BigInteger)
     repost_count: Mapped[int | None] = mapped_column(BigInteger)
     fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class CreatorFetch(Base):
+    """When opening a creator's videos last asked the importer for more of them, and how
+    deep (services/creator_fetch.py). No foreign key: a row for a merged or deleted
+    creator is harmless."""
+
+    __tablename__ = "creator_fetches"
+
+    creator_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    depth: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    fetched_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.44 - 9 Dec 2026
+
+- Opening a creator's videos (Show videos, or tapping them for standard users) asks the importer for more of them straight away, and new videos join the open feed as they arrive, with a "3 new videos added" note when the fetch is over. At most one fetch per creator every 10 minutes, twice as deep each time within a day (up to 1000), never while one is running. Signed-in users only. `POST` / `GET /api/v1/creators/{id}/fetch`, new `creator_fetches` table (migration 0025).
+- Coming back from a creator, tag or other feed lands on the video you left again on phones: scroll snapping is off while the main feed is put back (the browser re-snapped to the first video).
+
 ## 0.1.43 - 9 Dec 2026
 
 - The video info sheet shows how many of the creator's videos you can see in Tastebud (also in the creator's Show videos hint). With experimental features on, tapping the creator offers Obsess: pick 1, 2, 3, 4 or 6 hours or until midnight, and obsession mode starts with them straight away (obsession mode's own setting needn't be on). `POST /api/v1/experiments/obsession` takes an optional `hours`.

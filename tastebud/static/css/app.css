@@ -93,7 +93,8 @@ a {
 }
 
 /* Experimental fast scroll, glide: the feed moves on steadily, so no snapping. */
-.feed.gliding {
+.feed.gliding,
+.feed.no-snap {
   scroll-snap-type: none;
 }
 

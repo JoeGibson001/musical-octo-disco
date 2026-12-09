@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.deps import (
     ContentGate,
@@ -21,6 +21,7 @@ from app.deps import (
 )
 from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
+    CreatorFetchOut,
     DeeperOut,
     FavouriteOut,
     FeedOut,
@@ -33,7 +34,17 @@ from app.schemas.feed import (
     obsession_out,
 )
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
-from app.services import auth, collections, experiments, feed, taste, users, verdicts, visibility
+from app.services import (
+    auth,
+    collections,
+    creator_fetch,
+    experiments,
+    feed,
+    taste,
+    users,
+    verdicts,
+    visibility,
+)
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -290,6 +301,67 @@ def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     if out.creator is not None:
         out.creator.video_count = feed.creator_video_count(db, viewer.user, out.creator.id)
     return out
+
+
+def _creator_or_404(db: DbDep, user: User, creator_id: int) -> Creator:
+    creator = db.get(Creator, creator_id)
+    if (
+        creator is None
+        or creator.is_hidden
+        or not visibility.rule_for(db, user).allows(creator.source_id)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")
+    obsession_guard(db, user, creator.id)
+    return creator
+
+
+@router.post(
+    "/creators/{creator_id}/fetch",
+    response_model=CreatorFetchOut,
+    tags=["feed"],
+    dependencies=[ContentGate],
+)
+def fetch_creator(
+    creator_id: int, user: UserDep, db: DbDep, settings: SettingsDep, importer: ImporterDep
+) -> CreatorFetchOut:
+    """Opening a creator's videos: ask the importer for more of them (at most one fetch
+    per creator every few minutes, deeper each time). Then poll GET with `after`."""
+    creator = _creator_or_404(db, user, creator_id)
+    after = db.scalar(select(func.max(Video.id))) or 0
+    state = creator_fetch.start(db, user, creator, importer, settings.request_import_limit)
+    return CreatorFetchOut(status=state.status, after=after)
+
+
+@router.get(
+    "/creators/{creator_id}/fetch",
+    response_model=CreatorFetchOut,
+    tags=["feed"],
+    dependencies=[ContentGate],
+)
+def creator_fetch_status(
+    creator_id: int,
+    user: UserDep,
+    db: DbDep,
+    importer: ImporterDep,
+    after: int = Query(default=0, ge=0),
+) -> CreatorFetchOut:
+    """How the creator's fetch is going, and their videos registered since `after`."""
+    creator = _creator_or_404(db, user, creator_id)
+    state = creator_fetch.status(db, creator.id, importer)
+    videos = db.scalars(
+        feed.visible_videos(visibility.rule_for(db, user))
+        .where(Video.creator_id == creator.id, Video.id > after)
+        .order_by(Video.id)
+        .limit(50)
+    ).all()
+    ids = [v.id for v in videos]
+    mine = verdicts.verdicts_for(db, user.id, ids)
+    hearts = collections.favourite_ids(db, user.id, ids)
+    return CreatorFetchOut(
+        status=state.status,
+        after=max(ids, default=after),
+        items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts) for v in videos],
+    )
 
 
 @router.put("/videos/{video_id}/verdict", response_model=VerdictOut, tags=["verdicts"])

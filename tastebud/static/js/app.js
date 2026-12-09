@@ -348,7 +348,47 @@ function route() {
     lookForMatches();
   } else {
     player.start(filter);
+    if (filter?.startsWith("creator:")) fetchCreator(filter);
   }
+}
+
+// Opening a creator's videos asks the importer for more of them (signed in only; the
+// server skips it if one ran a few minutes ago), and new ones join the feed as they
+// arrive, until the fetch is over or you leave the feed.
+const FETCH_POLL_MS = 4000;
+const FETCH_WATCH_MS = 20 * 60_000;
+let creatorFetch = 0;
+
+async function fetchCreator(filter) {
+  const token = ++creatorFetch;
+  if (!state.user) return;
+  const id = Number(filter.slice("creator:".length));
+  const here = () => token === creatorFetch && state.mode === "videos" && state.filter === filter;
+  const running = (status) => status === "queued" || status === "running";
+  let result;
+  try {
+    result = await api("POST", `/creators/${id}/fetch`);
+  } catch {
+    return;
+  }
+  if (!running(result.status)) return;
+  let after = result.after;
+  let added = 0;
+  const started = Date.now();
+  while (Date.now() - started < FETCH_WATCH_MS) {
+    await new Promise((resolve) => setTimeout(resolve, FETCH_POLL_MS));
+    if (!here()) return;
+    try {
+      result = await api("GET", `/creators/${id}/fetch?after=${after}`);
+    } catch {
+      continue;
+    }
+    if (!here()) return;
+    after = result.after;
+    added += player.addNew(result.items, filter);
+    if (!running(result.status)) break;
+  }
+  if (added) toast(added === 1 ? "1 new video added." : `${added} new videos added.`);
 }
 
 window.addEventListener("hashchange", route);

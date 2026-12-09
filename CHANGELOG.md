@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.39 - 9 Dec 2026
+
+- Going from the video feed into a creator, tag, mood, collection or the recipes and back now returns to the same feed, on the video you left, instead of loading a new one. The video you branched from isn't counted as scrolled past, so you can still judge it. The kept feed lasts an hour; logging in as someone else, timed mode ending, obsession mode starting or ending, and changing Go deeper load a new one.
+
 ## 0.1.38 - 9 Dec 2026
 
 - Videos you scroll past without judging no longer come back when the feed reloads: leaving a video counts it as seen, however short the look. Views already stored count too.

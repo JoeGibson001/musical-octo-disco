@@ -763,6 +763,7 @@ function reloadAfterDeeper() {
   setTimeout(() => {
     if (!state.deeperChanged || overlayOpen()) return;
     state.deeperChanged = false;
+    player.forgetMain();
     if (state.mode === "videos" && !state.filter) route();
   }, 0);
 }
@@ -851,6 +852,7 @@ document.addEventListener("keydown", (event) => {
 function setMe(me) {
   if (state.user?.id !== me.user?.id) {
     state.lastVerdict = null;
+    player.forgetMain();
     lastMatchCheck = 0;
   }
   state.user = me.user;
@@ -864,13 +866,22 @@ function setMe(me) {
 // Experimental features: timed mode's lock screen and the shrinking videos.
 initExperiments({
   onLocked: () => player.pause(),
-  onUnlocked: () => route(),
+  // These change what the main feed holds, so a main feed kept aside is dropped.
+  onUnlocked: () => {
+    player.forgetMain();
+    route();
+  },
   // Obsession mode: picked, over (after its hours, or at midnight), or something else was refused.
-  onObsessionStarted: () => go(null),
+  onObsessionStarted: () => {
+    player.forgetMain();
+    go(null);
+  },
   onObsessionEnded: () => {
+    player.forgetMain();
     if (state.mode === "videos" && !state.filter) route();
   },
   onObsessionBlocked: (detail) => {
+    player.forgetMain();
     toast(detail.until ? `Only ${detail.name} ${untilText(detail.until)}.` : `Only ${detail.name} for now.`);
     if (state.videos && (state.mode !== "videos" || state.filter)) go(null);
   },

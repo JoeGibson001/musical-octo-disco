@@ -26,6 +26,7 @@ const AXIS_LOCK_PX = 8; // decide swipe vs scroll after this much movement
 const SWIPE_COMMIT = 0.28; // share of the width that commits a verdict
 const SWIPE_VELOCITY = 0.6; // px per ms: a quick flick also commits
 const FLY_OUT_MS = 260;
+const KEEP_MAIN_MS = 60 * 60 * 1000; // the main feed kept aside comes back for an hour
 
 export class Player {
   /**
@@ -44,6 +45,7 @@ export class Player {
     this.active = -1;
     this.nextCursor = null;
     this.filter = null;
+    this.kept = null; // the main feed, put aside while a filtered feed shows
     this.loading = null;
     this.generation = 0;
     this.muted = true;
@@ -111,6 +113,7 @@ export class Player {
 
   /** Stop and empty the feed (the recipe feed is showing instead). */
   stop() {
+    this.keepMain();
     this.generation += 1;
     for (const slide of this.slides) this.unload(slide);
     this.root.replaceChildren();
@@ -124,6 +127,7 @@ export class Player {
 
   /** (Re)start the feed, optionally filtered ("creator:12", "tag:3", "source:1"). */
   async start(filter = null) {
+    if (filter) this.keepMain();
     this.generation += 1;
     for (const slide of this.slides) this.unload(slide);
     this.root.replaceChildren();
@@ -132,13 +136,53 @@ export class Player {
     this.active = -1;
     this.nextCursor = null;
     this.filter = filter;
-    // A fresh shuffle order each visit, kept while paging.
-    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
     this.loading = null;
     this.hideControls();
+    // Back from a creator, tag or other feed: the main feed as you left it.
+    if (!filter && this.restoreMain()) return;
+    // A fresh shuffle order each visit, kept while paging.
+    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
     this.root.scrollTop = 0;
     this.setStatus("loading");
     await this.loadMore(true);
+  }
+
+  /** Leaving the main feed (for a filtered feed or the recipes): put its videos aside,
+   * so coming back shows the same ones, on the one you left, rather than a new feed
+   * without the videos already played. Nothing is kept while it's in a filtered feed. */
+  keepMain() {
+    if (this.filter || !this.items.length || this.active < 0) return;
+    if (!["more", "end"].includes(this.statusSlide.dataset.state)) return;
+    for (const slide of this.slides) this.unload(slide);
+    this.kept = {
+      items: this.items,
+      slides: this.slides,
+      active: this.active,
+      nextCursor: this.nextCursor,
+      seed: this.seed,
+      at: Date.now(),
+    };
+  }
+
+  /** Drop the main feed kept aside, so the next visit loads a new one (a setting or
+   * mode that changes the main feed, a different account). */
+  forgetMain() {
+    this.kept = null;
+  }
+
+  restoreMain() {
+    const kept = this.kept;
+    this.kept = null;
+    if (!kept || Date.now() - kept.at > KEEP_MAIN_MS) return false;
+    this.items = kept.items;
+    this.slides = kept.slides;
+    this.nextCursor = kept.nextCursor;
+    this.seed = kept.seed;
+    this.root.replaceChildren(...this.slides);
+    this.setStatus(this.nextCursor ? "more" : "end");
+    this.root.scrollTop = this.slides[kept.active].offsetTop;
+    this.setActive(kept.active);
+    return true;
   }
 
   async loadMore(first = false) {

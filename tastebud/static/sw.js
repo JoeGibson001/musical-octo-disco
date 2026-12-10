@@ -22,6 +22,7 @@ const SHELL = [
   "/static/js/install.js",
   "/static/js/experiments.js",
   "/static/js/wear.js",
+  "/static/js/stats.js",
   "/static/icons/icon-192.png",
   "/static/icons/favicon.svg",
   "/static/icons/favicon-32.png",

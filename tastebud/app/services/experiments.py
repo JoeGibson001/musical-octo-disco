@@ -37,6 +37,7 @@ from app.models import (
     ExperimentSettings,
     Mood,
     ObsessionCount,
+    ObsessionStart,
     RecipeVerdict,
     Source,
     User,
@@ -534,6 +535,7 @@ def start_obsession(
         db.add(count)
     count.times = (count.times or 0) + 1
     count.last_at = now
+    db.add(ObsessionStart(user_id=user.id, creator_id=creator_id, started_at=now))
     db.commit()
     obsession = obsession_for(db, user, row, now)
     assert obsession is not None
@@ -621,6 +623,10 @@ def merge_creators(db: Session, target_id: int, source_ids: set[int]) -> None:
         select(ExperimentSettings).where(ExperimentSettings.obsession_creator_id.in_(source_ids))
     ).all():
         row.obsession_creator_id = target_id
+    for start in db.scalars(
+        select(ObsessionStart).where(ObsessionStart.creator_id.in_(source_ids))
+    ).all():
+        start.creator_id = target_id
     db.flush()
 
 

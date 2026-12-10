@@ -12,6 +12,7 @@ import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, foundByText, richText } from "./format.js";
 import { icons } from "./icons.js";
 import { openAddToCollection, openCollections, openMoods, openSearch, openTaste } from "./library.js";
+import { openStats } from "./stats.js";
 import {
   canObsess,
   experimentsSettings,
@@ -260,6 +261,7 @@ $("menu-button").addEventListener("click", () => {
           }
         : null,
       state.user ? { label: "Taste", onSelect: () => openTaste(library) } : null,
+      state.user ? { label: "Stats", hint: "Your week, month and year", onSelect: () => openStats(library) } : null,
       state.user
         ? {
             label: "Matches",

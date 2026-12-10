@@ -2422,3 +2422,279 @@ body.recipe-mode #mute {
   align-items: center;
   font-size: 0.9rem;
 }
+
+/* Stats (burger > Stats). */
+.stats-tabs,
+.stats-metrics {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.stats-tab,
+.stats-metric {
+  flex: 1;
+  padding: 0.4rem 0.5rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.stats-tab.active,
+.stats-metric.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+.stats-metrics {
+  margin-bottom: 0.6rem;
+}
+
+.stats-nav {
+  display: grid;
+  grid-template-columns: 2.5rem 1fr 2.5rem;
+  align-items: center;
+  margin: 0.75rem 0 0.25rem;
+  text-align: center;
+}
+
+.stats-nav h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.1rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.stats-range {
+  margin: 0.1rem 0 0;
+}
+
+.stats-step[disabled] {
+  opacity: 0.25;
+}
+
+.stats-content.loading {
+  opacity: 0.5;
+}
+
+.stats-empty {
+  margin: 2rem 0;
+  text-align: center;
+}
+
+.stats-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.stats-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.stats-tile.openable {
+  cursor: pointer;
+}
+
+.stats-tile.openable:active {
+  border-color: var(--accent);
+}
+
+.stats-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.stats-name {
+  font-size: 0.85rem;
+}
+
+.stats-section {
+  margin: 1.25rem 0;
+}
+
+.stats-section > h3 {
+  margin-bottom: 0.3rem;
+}
+
+.stats-chart-title {
+  margin: 0 0 0.4rem;
+  font-weight: 600;
+}
+
+.stats-chart {
+  position: relative;
+  padding-top: 2rem;
+}
+
+.stats-bars {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+
+.stats-bar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  max-width: 3rem;
+  min-width: 0;
+  cursor: pointer;
+  outline: none;
+}
+
+.stats-area {
+  display: flex;
+  align-items: flex-end;
+  height: 120px;
+  border-bottom: 1px solid var(--line);
+}
+
+.stats-fill {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+
+.stats-bar.future .stats-fill {
+  opacity: 0.3;
+}
+
+.stats-bar.hot .stats-fill,
+.stats-bar:focus-visible .stats-fill {
+  background: #ff7a85;
+}
+
+.stats-label {
+  display: flex;
+  justify-content: center;
+  height: 1rem;
+  margin-top: 0.25rem;
+  color: var(--muted);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.stats-tip {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.stats-tip.left {
+  transform: translateX(-15%);
+}
+
+.stats-tip.right {
+  transform: translateX(-85%);
+}
+
+.stats-habits p {
+  margin: 0.2rem 0;
+}
+
+.stats-row {
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+}
+
+.stats-row.ranked {
+  grid-template-columns: auto auto 1fr auto;
+}
+
+.stats-row .score-bar {
+  grid-column: 1 / -1;
+}
+
+.stats-rank {
+  min-width: 1.1rem;
+  font-size: 0.8rem;
+  text-align: right;
+}
+
+.stats-avatar {
+  width: 1.8rem;
+  height: 1.8rem;
+}
+
+.stats-avatar.empty {
+  display: inline-block;
+}
+
+.stats-icon {
+  min-width: 1.4rem;
+  text-align: center;
+}
+
+.stats-strip {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.4rem;
+  scroll-snap-type: x proximity;
+}
+
+.stats-thumb {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 6.5rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  scroll-snap-align: start;
+}
+
+.stats-thumb img,
+.stats-thumb-empty {
+  display: block;
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.stats-thumb.recipe img,
+.stats-thumb.recipe .stats-thumb-empty {
+  aspect-ratio: 4 / 3;
+}
+
+.stats-thumb-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.75rem;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

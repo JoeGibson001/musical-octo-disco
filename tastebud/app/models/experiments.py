@@ -88,3 +88,17 @@ class ObsessionCount(Base):
     )
     times: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     last_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ObsessionStart(Base):
+    """Each time a user started an obsession, and with whom (the Stats screen counts them
+    per week, month and year; obsession_counts holds the totals, from before too)."""
+
+    __tablename__ = "obsession_starts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    creator_id: Mapped[int] = mapped_column(
+        ForeignKey("creators.id", ondelete="CASCADE"), index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

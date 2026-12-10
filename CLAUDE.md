@@ -118,6 +118,7 @@ Core tables (names indicative):
 - `experiment_settings`: one row per user with experimental features: timed mode (enabled, longest timer, cooldown, timer and cooldown end times) shrinking videos and fading colour (enabled, rate, restore time each), cook one (enabled, likes between asks), daily allowance (enabled, items a day), slowing down (enabled, items before it starts, extra seconds each) and obsession mode (enabled, likes between asks, length in hours with 0 = until midnight, the current creator and end time, fetch depth, last fetch and its job), go deeper (enabled, minutes, mood, session start and last seen) and fast scroll (enabled, clip length 1 or 2 seconds, glide) (section 19). `obsession_counts`: user_id, creator_id, times, last_at (how often each creator was the obsession; merged creators add up).
 - `follows`: user_id, creator_id, created_at (section 20).
 - `creator_fetches`: creator_id (no foreign key), job_id, depth, fetched_at: the last fetch opening a creator's videos started (section 6).
+- `obsession_starts`: user_id, creator_id, started_at: every obsession started from v0.1.50, for Stats per period (section 21; `obsession_counts` keeps the totals, from before too). Merging creators moves them.
 
 Each user gets two built-in collections on creation:
 - **Liked**: every like is added automatically, and removing the like removes it. It can't be edited by hand, renamed or deleted.
@@ -179,6 +180,7 @@ Slides in from the right over the video, and closes when you tap outside it. Ite
 - Moods (tiles laid out like Collections: the thumbnail of the mood's most popular video, or recipe, with its counts; no plate icon. Joe, 8 Dec 2026)
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
+- Stats (signed in): your week, month, year or all time (section 21)
 - Matches: linked accounts and the recipes you both like (section 18)
 - Settings: change password, autoplay and auto-scroll (only with videos on; auto-scroll is off by default and, like autoplay, kept per device: when a video ends the next one comes on instead of it looping, held while a sheet or the control row is open; Joe, 9 Dec 2026), "Install as an app", and Experimental features (only for accounts an admin turned them on for, section 19)
 - After logging in, a popup shows how to install Tastebud as an app on Android (Chrome menu > Install app) and iPhone or iPad (Safari Share > Add to Home Screen), this device first, with an Install button where the browser offers one. Not shown in the installed app or after "Don't show this again" (Joe, 7 Dec 2026; `static/js/install.js`).
@@ -250,6 +252,7 @@ Used by the front end (session cookie, CSRF protection on writes) and documented
 - Experimental features: `GET` / `PUT /experiments` (the user's settings and timed mode state), `POST /experiments/timer` (`{minutes}`). `POST /experiments/cook` (`{kind: video|recipe, id}`) adds to "To cook". While timed mode blocks a user, the feeds, video and recipe pages and `/media` files answer 423 with `{code: "timed", state, until}`. When today's allowance is used up, the main video and recipe feeds answer 423 with `{code: "allowance", daily, used, resets_at}`. `POST /experiments/obsession` (`{video_id}` or `{creator_id}` of a past obsession) starts obsession mode with that creator; `GET /experiments/obsessions` lists past obsessions with `times` (open even with experimental features off, for Taste); until it ends the feed returns only them (`obsession` in the answer, `next_cursor` `more`), and every other feed, video, recipe and `/media` file answers 423 with `{code: "obsession", creator_id, name, until}`. With Go deeper on, the main video feed returns `deeper` (`{mood_id, name, share}`) and marks the mood's videos `deeper: true`; `PUT /experiments` takes `deeper_mood_id` (one of the user's moods).
 - Creator fetch (signed in): `POST /creators/{id}/fetch` (starts one if it's time; returns `status` and `after`, the newest video id), `GET /creators/{id}/fetch?after=<id>` (status and the creator's videos registered since). Both return `new` and `exhausted` once the job is done.
 - Search (guests too): `GET /creators?q=` and `GET /tags?q=` (only ones the viewer can see, most items first).
+- Stats (signed in): `GET /stats?period=week|month|year|all&offset=<periods back>` (section 21).
 - Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches, `GET /follows`, `PUT` / `DELETE /follows/{creator_id}`.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
@@ -466,3 +469,14 @@ Ways to discourage endless scrolling. An admin turns experimental features on pe
 - **Following mood**: built in for every user (`kind = following`, first in the list, made by migration 0019 for existing users and on account creation; "Followed creators" if the user already had a mood called Following). Its rules follow the follows; only its icon, sort and only-new switch can change, and it can't be deleted. Standard users can't follow, so it's hidden from them while it's empty.
 - **Feed**: followed creators' preference goes up by `FOLLOW.preference_bonus` (0.3, at most 1), and their videos get up to `FOLLOW.fresh_boost` (0.4) added to the rank, fading to nothing over `FOLLOW.fresh_days` (14) since publishing (`services/ranking.py`). Up to 100 of their newest unwatched videos join the main feed's candidates so new ones can surface before they're popular.
 - Merging creators moves follows to the kept creator. Admin > Creators shows "Followed by" (Tastebud users) next to the site's follower count.
+
+## 21. Stats (Joe, 11 Dec 2026)
+
+Burger > Stats, for signed-in users: a scrolling sheet of your own activity. Code: `services/stats.py`, `routers/stats.py`, `schemas/stats.py`, `static/js/stats.js`.
+
+- **Periods**: Week, Month, Year and All time, in Sydney time (weeks start on Monday), with arrows to earlier ones (`offset`). All time runs from the month of your first activity, a bar a month (a bar a year past 24 months).
+- **Totals**: videos seen (views first seen in the period) and watch time, likes and dislikes (videos and recipes, by when the verdict was last set), like rate, recipes judged, favourites added, saved to your own collections, follows, obsessions, recipe matches (recipes you liked that a linked account likes too) and active days. Each is compared with the same stretch of the period before (the whole of it once the period is over). Seen opens History, Likes the Liked collection, Dislikes Disliked, Favourites the Favourites collection.
+- **Trend**: a bar chart over the period (each day, or each month), switching between seen, likes, dislikes and recipes judged; tap or hover a bar for its count. Days still to come are faded.
+- **Habits**: your busiest day of the week and hour, your current streak of days in a row (still counting until today ends) and your longest.
+- **Lists** (tap to open the feed): top creators (by likes, then videos seen), top tags (on what you liked), your moods by how many of the period's likes fall in them, obsessions (per period from `obsession_starts`; All time from `obsession_counts`) and the most popular things you liked (opens that creator).
+- Counts are all your own, but names follow visibility (section 6): creators and tags you can't see are left out of the lists, and only videos and recipes you can see are shown. With videos off, only recipe stats show.

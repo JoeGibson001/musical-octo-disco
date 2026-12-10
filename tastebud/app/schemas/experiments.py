@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.feed import ObsessionOut
 from app.services.experiments import SETTINGS, limit
@@ -21,6 +21,26 @@ def _int(field: str) -> object:
 def _float(field: str) -> object:
     low, high = limit(field)
     return Annotated[float | None, Field(default=None, ge=low, le=high)]
+
+
+class RestMessageOut(BaseModel):
+    """A heading and message for timed mode's "Time's up" screen."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    body: str
+
+
+class RestMessageIn(BaseModel):
+    title: str = Field(max_length=200)
+    body: str = Field(max_length=500)
+
+
+class RestMessagePatch(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    body: str | None = Field(default=None, max_length=500)
 
 
 class ExperimentsOut(BaseModel):
@@ -65,6 +85,8 @@ class ExperimentsOut(BaseModel):
     allowance_locked: bool = False
     # The server's clock, so the app can count down without trusting the phone's.
     now: datetime
+    # What the "Time's up" screen picks from at random (super admins edit them).
+    rest_messages: list[RestMessageOut] = []
     # Each number setting's lowest and highest value.
     limits: dict[str, list[float]] = {
         name: [low, high] for name, (_d, low, high) in SETTINGS.items() if low is not None

@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.52 - 11 Dec 2026
+
+- The "Time's up" messages are now kept in the database (seeded with the 24 from 0.1.51) and super admins can add, edit and remove them on a new "Time's up" tab of the admin page.
+
 ## 0.1.51 - 11 Dec 2026
 
 - Timed mode's "Time's up" screen picks one of 24 headings and messages at random each time it opens (never the same one twice in a row on a device).

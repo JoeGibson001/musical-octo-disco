@@ -23,6 +23,7 @@ from app.deps import (
     require_admin,
 )
 from app.models import SUBJECT_GUEST, SUBJECT_NEW_USERS, Source, User
+from app.schemas.experiments import RestMessageIn, RestMessageOut, RestMessagePatch
 from app.schemas.feed import VisibilityIn, VisibilityOut
 from app.schemas.media import SourceIn, SourceOut, SourcePatch, StorageOut
 from app.schemas.users import UserCreateIn, UserObsessionOut, UserOut, UserUpdateIn
@@ -134,6 +135,49 @@ def get_storage(settings: SettingsDep, _: SuperAdminDep) -> StorageOut:
     database = Path(url.removeprefix("sqlite:///")) if url.startswith("sqlite:///") else None
     found = storage.storage(settings.media_dir, settings.data_dir, database)
     return StorageOut.model_validate(found, from_attributes=True)
+
+
+# --- timed mode's "Time's up" messages (super admins) ------------------------------------
+
+
+def _rest_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, experiments.RestMessageNotFoundError):
+        return HTTPException(status.HTTP_404_NOT_FOUND, "That message isn't there any more.")
+    return HTTPException(status.HTTP_400_BAD_REQUEST, str(exc))
+
+
+@router.get("/rest-messages", response_model=list[RestMessageOut])
+def list_rest_messages(db: DbDep, _: SuperAdminDep) -> list[RestMessageOut]:
+    return [RestMessageOut.model_validate(m) for m in experiments.rest_messages(db)]
+
+
+@router.post("/rest-messages", response_model=RestMessageOut, status_code=201)
+def add_rest_message(body: RestMessageIn, db: DbDep, _: SuperAdminDep) -> RestMessageOut:
+    try:
+        message = experiments.add_rest_message(db, body.title, body.body)
+    except experiments.ExperimentError as exc:
+        raise _rest_error(exc) from None
+    return RestMessageOut.model_validate(message)
+
+
+@router.patch("/rest-messages/{message_id}", response_model=RestMessageOut)
+def update_rest_message(
+    message_id: int, body: RestMessagePatch, db: DbDep, _: SuperAdminDep
+) -> RestMessageOut:
+    try:
+        message = experiments.update_rest_message(db, message_id, body.title, body.body)
+    except (experiments.ExperimentError, experiments.RestMessageNotFoundError) as exc:
+        raise _rest_error(exc) from None
+    return RestMessageOut.model_validate(message)
+
+
+@router.delete("/rest-messages/{message_id}", status_code=204)
+def delete_rest_message(message_id: int, db: DbDep, _: SuperAdminDep) -> Response:
+    try:
+        experiments.delete_rest_message(db, message_id)
+    except experiments.RestMessageNotFoundError as exc:
+        raise _rest_error(exc) from None
+    return Response(status_code=204)
 
 
 @router.get("/schedule")

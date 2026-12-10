@@ -39,6 +39,7 @@ from app.models import (
     ObsessionCount,
     ObsessionStart,
     RecipeVerdict,
+    RestMessage,
     Source,
     User,
     Verdict,
@@ -739,4 +740,71 @@ def maybe_fetch_more(
         row.obsession_depth = max(depth, first_limit)
     row.obsession_fetched_at = now
     db.add(row)
+    db.commit()
+
+
+# --- timed mode's "Time's up" messages ---------------------------------------------------
+
+MAX_REST_MESSAGES = 200
+REST_TITLE_MAX = 60
+REST_BODY_MAX = 200
+
+
+class RestMessageNotFoundError(LookupError):
+    pass
+
+
+def rest_messages(db: Session) -> list[RestMessage]:
+    """Every "Time's up" heading and message, in the admin page's order."""
+    return list(db.scalars(select(RestMessage).order_by(RestMessage.sort_order, RestMessage.id)))
+
+
+def _clean_rest(title: str | None, body: str | None) -> tuple[str | None, str | None]:
+    out: list[str | None] = []
+    for value, most, what in ((title, REST_TITLE_MAX, "heading"), (body, REST_BODY_MAX, "message")):
+        if value is None:
+            out.append(None)
+            continue
+        value = " ".join(value.split())
+        if not value:
+            raise ExperimentError(f"The {what} can't be empty.")
+        if len(value) > most:
+            raise ExperimentError(f"Keep the {what} to {most} characters.")
+        out.append(value)
+    return out[0], out[1]
+
+
+def add_rest_message(db: Session, title: str, body: str) -> RestMessage:
+    clean_title, clean_body = _clean_rest(title, body)
+    if (db.scalar(select(func.count()).select_from(RestMessage)) or 0) >= MAX_REST_MESSAGES:
+        raise ExperimentError(f"That's {MAX_REST_MESSAGES} already. Remove one first.")
+    last = db.scalar(select(func.max(RestMessage.sort_order)))
+    message = RestMessage(
+        title=clean_title, body=clean_body, sort_order=(last if last is not None else -1) + 1
+    )
+    db.add(message)
+    db.commit()
+    return message
+
+
+def update_rest_message(
+    db: Session, message_id: int, title: str | None = None, body: str | None = None
+) -> RestMessage:
+    message = db.get(RestMessage, message_id)
+    if message is None:
+        raise RestMessageNotFoundError
+    clean_title, clean_body = _clean_rest(title, body)
+    if clean_title is not None:
+        message.title = clean_title
+    if clean_body is not None:
+        message.body = clean_body
+    db.commit()
+    return message
+
+
+def delete_rest_message(db: Session, message_id: int) -> None:
+    message = db.get(RestMessage, message_id)
+    if message is None:
+        raise RestMessageNotFoundError
+    db.delete(message)
     db.commit()

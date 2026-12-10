@@ -20,6 +20,7 @@ from app.schemas.experiments import (
     ExperimentsOut,
     ObsessionIn,
     PastObsessionOut,
+    RestMessageOut,
     TimerIn,
 )
 from app.schemas.feed import obsession_out
@@ -50,6 +51,9 @@ def _out(db: DbDep, user: User, row: ExperimentSettings) -> ExperimentsOut:
         allowance_locked=bool(today and today.used_up),
         obsession=obsession_out(obsession.creator, obsession.until) if obsession else None,
         now=now,
+        rest_messages=[RestMessageOut.model_validate(m) for m in experiments.rest_messages(db)]
+        if row.timed_enabled
+        else [],
     )
 
 

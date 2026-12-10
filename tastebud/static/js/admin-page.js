@@ -18,9 +18,10 @@ const ALL_TABS = [
   ["sources", "Sources"],
   ["importer", "Importer"],
   ["storage", "Storage"],
+  ["rest", "Time's up"],
 ];
 const VIDEO_TABS = new Set(["videos", "tags", "creators"]);
-const SUPER_TABS = new Set(["storage"]); // super admins only
+const SUPER_TABS = new Set(["storage", "rest"]); // super admins only
 let TABS = ALL_TABS;
 
 const ALL_ROLE_OPTIONS = [
@@ -211,6 +212,7 @@ function show() {
   else if (tab === "sources") renderSources();
   else if (tab === "importer") renderImporter();
   else if (tab === "storage") renderStorage();
+  else if (tab === "rest") renderRestMessages();
   else renderUsers();
   window.scrollTo(0, 0);
 }
@@ -1314,6 +1316,129 @@ function renderStorage() {
       el("button", { type: "button", className: "button small", onClick: () => load() }, "Refresh"),
     ),
     box,
+  );
+  load();
+}
+
+// Timed mode's "Time's up" screen picks one of these at random each time it opens.
+const REST_TITLE_MAX = 60;
+const REST_BODY_MAX = 200;
+
+function restFields(m = { title: "", body: "" }) {
+  const title = el("input", {
+    type: "text",
+    value: m.title,
+    maxLength: REST_TITLE_MAX,
+    required: true,
+    placeholder: "Heading",
+    "aria-label": "Heading",
+  });
+  const body = el("input", {
+    type: "text",
+    value: m.body,
+    maxLength: REST_BODY_MAX,
+    required: true,
+    placeholder: "Message",
+    "aria-label": "Message",
+  });
+  return { title, body };
+}
+
+function restRow(m, reload) {
+  const { title, body } = restFields(m);
+  const save = el("button", { type: "submit", className: "button small primary", disabled: true }, "Save");
+  const changed = () => {
+    save.disabled = title.value.trim() === m.title && body.value.trim() === m.body;
+  };
+  title.addEventListener("input", changed);
+  body.addEventListener("input", changed);
+  const form = el(
+    "form",
+    { className: "ap-rest-row" },
+    title,
+    body,
+    el(
+      "div",
+      { className: "ap-rest-actions" },
+      save,
+      confirmButton("Remove", "Sure?", async () => {
+        try {
+          await api("DELETE", `/admin/rest-messages/${m.id}`);
+          toast("Message removed.");
+        } catch (err) {
+          toast(message(err, "Could not remove it."));
+        }
+        reload();
+      }),
+    ),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      Object.assign(m, await api("PATCH", `/admin/rest-messages/${m.id}`, { title: title.value, body: body.value }));
+      title.value = m.title;
+      body.value = m.body;
+      changed();
+      toast("Message saved.");
+    } catch (err) {
+      toast(message(err, "Could not save it."));
+    }
+  });
+  return form;
+}
+
+function renderRestMessages() {
+  const list = el("div", { className: "ap-list" }, el("p", { className: "muted" }, "Loading..."));
+  const count = el("span", { className: "ap-count" });
+  async function load() {
+    try {
+      const messages = await api("GET", "/admin/rest-messages");
+      count.textContent = messages.length === 1 ? "1 message" : `${messages.length} messages`;
+      list.replaceChildren(
+        ...(messages.length
+          ? messages.map((m) => restRow(m, load))
+          : [el("p", { className: "muted" }, "None yet. The screen shows \"Time's up\" until you add one.")]),
+      );
+    } catch (err) {
+      list.replaceChildren(el("p", { className: "error" }, message(err, "Could not load the messages.")));
+    }
+  }
+  const fresh = restFields();
+  const error = el("p", { className: "error", role: "alert" });
+  const add = el(
+    "form",
+    { className: "ap-rest-row ap-rest-new" },
+    fresh.title,
+    fresh.body,
+    el("div", { className: "ap-rest-actions" }, el("button", { type: "submit", className: "button small primary" }, "Add")),
+  );
+  add.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    try {
+      await api("POST", "/admin/rest-messages", { title: fresh.title.value, body: fresh.body.value });
+      fresh.title.value = "";
+      fresh.body.value = "";
+      fresh.title.focus();
+      toast("Message added.");
+      load();
+    } catch (err) {
+      error.textContent = message(err, "Could not add it.");
+    }
+  });
+  setChildren(
+    panel,
+    el("div", { className: "section-head" }, el("h2", {}, "Time's up messages"), count),
+    el(
+      "p",
+      { className: "muted small" },
+      "When a timed mode timer runs out, the screen shows one of these at random (never the same one twice in a row on a device).",
+    ),
+    el("h3", {}, "Add a message"),
+    add,
+    error,
+    el("h3", {}, "Messages"),
+    list,
   );
   load();
 }

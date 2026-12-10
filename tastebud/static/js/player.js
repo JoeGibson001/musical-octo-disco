@@ -289,6 +289,16 @@ export class Player {
   }
 
   append(items) {
+    // On the status slide ("You're all caught up", or the spinner): the first new video
+    // takes its place on screen. Browsers keep a snapped feed on the slide it was
+    // snapped to, which would leave the message in view with the new video above it.
+    const height = this.slideHeight();
+    const onStatus =
+      this.active >= 0 &&
+      height > 0 &&
+      this.statusSlide.isConnected &&
+      Math.round(this.root.scrollTop / height) >= this.slides.length;
+    const first = this.slides.length;
     for (const item of items) {
       const index = this.items.length;
       this.items.push(item);
@@ -296,7 +306,10 @@ export class Player {
       this.slides.push(slide);
       this.root.insertBefore(slide, this.statusSlide.isConnected ? this.statusSlide : null);
     }
-    if (this.active >= 0) this.updateWindow();
+    if (onStatus && this.slides[first]) {
+      this.holdPosition(this.slides[first]);
+      this.setActive(first);
+    } else if (this.active >= 0) this.updateWindow();
     else this.syncActive();
   }
 

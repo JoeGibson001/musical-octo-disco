@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.45 - 10 Dec 2026
+
+- New videos that arrive while you're on "You're all caught up" (or the loading spinner) now show in its place, instead of one video above the message.
+
 ## 0.1.44 - 9 Dec 2026
 
 - Opening a creator's videos (Show videos, or tapping them for standard users) asks the importer for more of them straight away, and new videos join the open feed as they arrive, with a "3 new videos added" note when the fetch is over. At most one fetch per creator every 10 minutes, twice as deep each time within a day (up to 1000), never while one is running. Signed-in users only. `POST` / `GET /api/v1/creators/{id}/fetch`, new `creator_fetches` table (migration 0025).

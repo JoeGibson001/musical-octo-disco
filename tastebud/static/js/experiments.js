@@ -324,7 +324,7 @@ const frictionKey = () => `tastebud.friction.${hooks.userId?.() ?? "guest"}`;
 
 /** Count one more item (a video or recipe coming on screen) and return how long, in
  * ms, it should wait. The count starts again after IDLE_MS without browsing. */
-/** Fast scroll: how many seconds of each video to play (from its middle) before the next
+/** Fast scroll: how many seconds of each video to play (from a random place) before the next
  * one comes on, or 0 when it's off. */
 export function fastSeconds() {
   return data?.fast_enabled ? data.fast_seconds : 0;
@@ -684,7 +684,7 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
     return el("label", {}, "How long it lasts", select);
   }
 
-  // Fast scroll: how long a clip from the middle of each video plays.
+  // Fast scroll: how long a clip from a random place in each video plays.
   function fastLength() {
     const select = el(
       "select",
@@ -853,7 +853,7 @@ export function experimentsSettings({ videos, reopen = null, focus = null, onDee
         ...feature({
           key: "fast",
           label: "Fast scroll",
-          hint: "Each video plays just a second or two from its middle, then the next one comes on by itself. Glide keeps the feed moving instead, and each video plays as soon as it's on screen, so two play at once while one slides out and the next slides in. Tap a video to stay on it while the buttons show.",
+          hint: "Each video plays just a second or two from a random place in it, then the next one comes on by itself. Glide keeps the feed moving instead, and each video plays as soon as it's on screen, so two play at once while one slides out and the next slides in. Tap a video to stay on it while the buttons show.",
           on: "Fast scroll is on.",
           off: "Fast scroll is off.",
           fields: [],

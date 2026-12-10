@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.49 - 11 Dec 2026
+
+- Fast scroll plays its clip from a random place in each video instead of the middle, picked again each time a video comes round, so you see a different part of it.
+
 ## 0.1.48 - 11 Dec 2026
 
 - Search can pick one creator and any number of tags, then Show opens a feed of what has all of them (`search:c12,t3,t5`). It shows only videos you haven't watched and recipes you haven't judged, unless you turn Only new off.

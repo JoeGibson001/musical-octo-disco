@@ -91,7 +91,7 @@ const player = new Player($("feed"), {
   prefs,
   watchedSeconds: 3,
   autoScroll: () => prefs.autoScroll(),
-  // Experimental fast scroll: a short clip from the middle of each video.
+  // Experimental fast scroll: a short clip from a random place in each video.
   fastSeconds: () => (state.user ? fastSeconds() : 0),
   fastGlide: () => Boolean(state.user && fastGlide()),
   // Not while a sheet (info, collections, Settings...) or the slowing-down veil is over it.

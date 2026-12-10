@@ -34,7 +34,7 @@ export class Player {
    * root: the scroll container (.feed)
    * options.prefs: { autoplay(): bool }
    * options.autoScroll(): bool, the next video comes on when one ends (else they loop)
-   * options.fastSeconds(): number, fast scroll: play this long from each video's middle
+   * options.fastSeconds(): number, fast scroll: play this long from a random place in each video
    * options.fastGlide(): bool, fast scroll glides: the feed keeps moving, one screen per
    *   clip length, and every video on screen plays (two at once while one slides in)
    * options.canMoveOn(): bool, false holds auto-scroll and fast scroll (a sheet is open)
@@ -382,7 +382,7 @@ export class Player {
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
     video.addEventListener("timeupdate", () => {
       this.trackProgress(index, video);
-      // Fast scroll: the clip from the middle has played. Gliding, it plays on while it's
+      // Fast scroll: the clip has played. Gliding, it plays on while it's
       // on screen; held by a tap or a sheet, the clip plays again.
       if (this.clipSeconds() && index === this.active) {
         const start = this.clipStart(video, item);
@@ -397,6 +397,8 @@ export class Player {
     // Fast scroll: start where the clip starts, also for the videos loading ahead.
     video.addEventListener("loadedmetadata", () => {
       if (!this.clipSeconds() || (index === this.active && this.progress.seconds > 0.5)) return;
+      // Loading again ahead of coming round again: buffer its new clip.
+      if (index !== this.active) this.forgetClip(slide);
       const start = this.clipStart(video, item);
       if (Math.abs(video.currentTime - start) > 0.5) video.currentTime = start;
     });
@@ -595,6 +597,8 @@ export class Player {
       if (glide) old.muted = true;
       else old.pause();
       previous.classList.remove("active");
+      // Shown: if it comes round again, fast scroll plays a different part of it.
+      previous.dataset.again = "1";
       this.emit("left", { item: this.items[this.active], ...this.progress });
     }
     this.resetProgress();
@@ -609,6 +613,7 @@ export class Player {
       video.loop = glide || !this.autoNext();
       // Gliding, a video that came on screen is already playing its clip: it carries on.
       if (!glide || video.paused) {
+        this.forgetClip(slide);
         video.currentTime = this.clipSeconds() ? this.clipStart(video, this.items[index]) : 0;
       }
     } catch {
@@ -689,11 +694,23 @@ export class Player {
     return this.clipSeconds() * (this.glideOn() ? 2 : 1);
   }
 
-  /** Where fast scroll's clip starts: the middle of the video, less half the clip. */
+  /** Where fast scroll's clip starts: a random place in the video, picked once each time
+   * it's shown (the videos loading ahead buffer from there), so a video that comes round
+   * again shows a different part of it. */
   clipStart(video, item) {
     const duration = Number.isFinite(video.duration) && video.duration ? video.duration : item?.duration_s || 0;
     const span = this.clipSpan();
-    return duration > span ? (duration - span) / 2 : 0;
+    if (duration <= span) return 0;
+    if (!video.dataset.clipAt) video.dataset.clipAt = String(Math.random());
+    return Number(video.dataset.clipAt) * (duration - span);
+  }
+
+  /** A video shown before: pick a new place for its clip. True if it did. */
+  forgetClip(slide) {
+    if (!slide.dataset.again) return false;
+    delete slide.dataset.again;
+    delete slide.querySelector("video").dataset.clipAt;
+    return true;
   }
 
   /** The active video is done (its clip, or the whole video): on to the next one. While
@@ -842,7 +859,17 @@ export class Player {
       if (this.gliding && onScreen) {
         video.muted = true;
         video.loop = true;
-        if (video.paused) video.play().catch(() => {});
+        if (video.paused) {
+          // Sliding in again after it was shown: a different part of it this time.
+          if (this.clipSeconds() && this.forgetClip(slide)) {
+            try {
+              video.currentTime = this.clipStart(video, this.items[j]);
+            } catch {
+              // not loaded yet
+            }
+          }
+          video.play().catch(() => {});
+        }
       } else if (!video.paused) {
         video.pause();
       }

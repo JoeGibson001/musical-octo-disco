@@ -66,6 +66,7 @@ class FakeDownloader:
         self.ids = ids
         self.errors = errors or {}
         self.downloaded: list[str] = []
+        self.looked_up: list[str] = []  # known before downloading: skipped
         self.views = 1000
         self.avatar: Path | None = None  # the picture fetch_avatar "downloads"
         self.avatar_fetches = 0
@@ -91,8 +92,11 @@ class FakeDownloader:
         shutil.copy(self.avatar, dest)
         return True
 
-    def download(self, url: str, workdir: Path) -> DownloadedVideo:
+    def download(self, url: str, workdir: Path, known=None) -> DownloadedVideo | None:
         vid = url.rsplit("/", 1)[1]
+        if known is not None and known("youtube", vid):
+            self.looked_up.append(vid)
+            return None
         if vid in self.errors:
             raise self.errors[vid]
         workdir.mkdir(parents=True, exist_ok=True)
@@ -240,6 +244,154 @@ def test_runner_recovers_interrupted_jobs(factory, settings, h264_clip) -> None:
         job = db.get(Job, job.id)
         assert job.status == JOB_DONE
         assert "Restarted" in job.log
+
+
+def test_job_that_keeps_stopping_the_importer_is_failed(factory, settings, h264_clip) -> None:
+    with factory() as db:
+        job = jobs.create_import_job(db, "https://example.com/x", None)
+        job.status = "running"
+        job.attempts = 2
+        db.commit()
+    downloader = FakeDownloader(h264_clip, ["a1"])
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    runner.start()
+    runner.stop(timeout=30)
+    with factory() as db:
+        job = db.get(Job, job.id)
+        assert job.status == JOB_FAILED
+        assert "2 times" in (job.error or "")
+    assert downloader.downloaded == []
+
+
+def test_attempts_counted(factory, settings, h264_clip) -> None:
+    runner = _runner(factory, settings, FakeDownloader(h264_clip, ["a1"]), FakeTastebud())
+    assert _run(factory, runner).attempts == 1
+
+
+def test_failed_download_remembered_and_retried_later(
+    factory, settings, h264_clip, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    from app.models import DOWNLOAD_FAILED
+
+    errors = {"b2": DownloadError("ERROR: Private video")}
+    downloader = FakeDownloader(h264_clip, ["a1", "b2"], errors)
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    first = _run(factory, runner)
+    assert (first.new, first.failed) == (1, 1)
+    with factory() as db:
+        row = db.scalar(select(Download).where(Download.external_id == "b2"))
+        assert (row.status, row.failures) == (DOWNLOAD_FAILED, 1)
+
+    # The next check doesn't try it again.
+    second = _run(factory, runner)
+    assert (second.new, second.failed, second.skipped) == (0, 0, 2)
+    assert downloader.downloaded == ["a1"]
+
+    # A week later it's tried again, and this time it works.
+    with factory() as db:
+        row = db.scalar(select(Download).where(Download.external_id == "b2"))
+        row.failed_at = row.failed_at - timedelta(days=8)
+        db.commit()
+    del errors["b2"]
+    third = _run(factory, runner)
+    assert third.new == 1
+    with factory() as db:
+        row = db.scalar(select(Download).where(Download.external_id == "b2"))
+        assert row.status == "ok"
+        assert row.file_path == "videos/youtube/b2.mp4"
+
+
+def test_failed_download_given_up_after_three_tries(factory, settings, h264_clip) -> None:
+    from datetime import timedelta
+
+    errors = {"b2": DownloadError("ERROR: Video unavailable")}
+    downloader = FakeDownloader(h264_clip, ["b2"], errors)
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    for _ in range(4):
+        _run(factory, runner)
+        with factory() as db:
+            row = db.scalar(select(Download).where(Download.external_id == "b2"))
+            row.failed_at = row.failed_at - timedelta(days=8)
+            db.commit()
+    with factory() as db:
+        assert db.scalar(select(Download).where(Download.external_id == "b2")).failures == 3
+    assert "Giving up" in _last_logs(factory)
+
+
+def _last_logs(factory) -> str:
+    with factory() as db:
+        return "".join(j.log for j in db.scalars(select(Job)))
+
+
+def test_known_video_without_an_id_in_the_listing_is_not_downloaded(
+    factory, settings, h264_clip
+) -> None:
+    class NoIds(FakeDownloader):
+        def list(self, url: str, limit: int) -> Listing:
+            listing = super().list(url, limit)
+            for entry in listing.entries:
+                entry.external_id = None
+            return listing
+
+    downloader = NoIds(h264_clip, ["a1"])
+    runner = _runner(factory, settings, downloader, FakeTastebud())
+    assert _run(factory, runner).new == 1
+    again = _run(factory, runner)
+    assert (again.new, again.skipped) == (0, 1)
+    assert downloader.downloaded == ["a1"]
+    assert downloader.looked_up == ["a1"]
+
+
+def test_failure_partway_leaves_no_files(factory, settings, h264_clip, monkeypatch) -> None:
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(jobs.metadata, "write_metadata", broken)
+    runner = _runner(factory, settings, FakeDownloader(h264_clip, ["a1"]), FakeTastebud())
+    job = _run(factory, runner)
+    assert job.failed == 1
+    media = settings.media_dir
+    assert not (media / "videos/youtube/a1.mp4").exists()
+    assert not (media / "thumbs/youtube/a1.jpg").exists()
+    with factory() as db:
+        assert db.scalar(select(Download)).status == "failed"
+
+
+def test_job_never_left_running_when_saving_its_end_fails(factory, settings, h264_clip) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    state = {"failed": False}
+
+    def flaky_factory():
+        db = factory()
+        real_commit = db.commit
+
+        def commit() -> None:
+            finished = any(
+                isinstance(o, Job) and o.finished_at is not None for o in db.identity_map.values()
+            )
+            if finished and not state["failed"]:
+                state["failed"] = True
+                raise OperationalError("COMMIT", {}, Exception("database is locked"))
+            real_commit()
+
+        db.commit = commit
+        return db
+
+    downloader = FakeDownloader(h264_clip, ["a1"])
+    runner = jobs.JobRunner(
+        flaky_factory, settings, FakeTastebud(), downloader_factory=lambda s, log: downloader
+    )
+    with factory() as db:
+        job = jobs.create_import_job(db, "https://www.youtube.com/@andy_cooks/shorts", None)
+    runner.run_job(job.id)
+    assert state["failed"]
+    with factory() as db:
+        job = db.get(Job, job.id)
+        assert job.status == JOB_DONE
+        assert job.finished_at is not None
 
 
 class SourcesTastebud(FakeTastebud):

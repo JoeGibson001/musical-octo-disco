@@ -45,6 +45,7 @@ from app.services import (
     verdicts,
     visibility,
 )
+from app.services.taste import feed_title
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(csrf_protect)])
 
@@ -217,12 +218,7 @@ def get_feed(
     if flt is not None and flt.kind in _HISTORY_TITLES:
         title = _HISTORY_TITLES[flt.kind]
     elif flt is not None:
-        entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
-        title = getattr(entity, "name", None)
-        if flt.kind == "tag" and title:
-            title = f"#{title}"
-        if isinstance(entity, Mood) and entity.icon:
-            title = f"{entity.icon} {title}"
+        title = feed_title(db, rule, flt, _FILTER_MODELS)
     ids = [v.id for v in videos]
     mine = verdicts.verdicts_for(db, viewer.user.id, ids) if viewer.user else {}
     hearts = collections.favourite_ids(db, viewer.user.id, ids) if viewer.user else set()
@@ -329,7 +325,9 @@ def fetch_creator(
     creator = _creator_or_404(db, user, creator_id)
     after = db.scalar(select(func.max(Video.id))) or 0
     state = creator_fetch.start(db, user, creator, importer, settings.request_import_limit)
-    return CreatorFetchOut(status=state.status, after=after)
+    return CreatorFetchOut(
+        status=state.status, after=after, new=state.new, exhausted=state.exhausted
+    )
 
 
 @router.get(
@@ -359,6 +357,8 @@ def creator_fetch_status(
     hearts = collections.favourite_ids(db, user.id, ids)
     return CreatorFetchOut(
         status=state.status,
+        new=state.new,
+        exhausted=state.exhausted,
         after=max(ids, default=after),
         items=[VideoOut.from_video(v, mine.get(v.id), v.id in hearts) for v in videos],
     )

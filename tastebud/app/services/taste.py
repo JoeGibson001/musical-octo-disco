@@ -7,6 +7,9 @@ everything, so nothing you saved disappears.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 from sqlalchemy import ColumnElement, and_, delete, func, null, or_, select
 from sqlalchemy.orm import Session
 
@@ -39,9 +42,67 @@ def _model(entity_type: str) -> type[Creator] | type[Tag]:
     raise TasteError(f"Unknown type {entity_type!r}.")
 
 
-def hide(db: Session, user_id: int, entity_type: str, entity_id: int) -> None:
+def visible_ids(
+    db: Session, rule: visibility.Rule, entity_type: str, ids: Iterable[int]
+) -> set[int]:
+    """Which of these creators or tags this viewer may see by name: a creator that isn't
+    hidden, on a source they can see; a tag that isn't hidden, on a video or recipe they
+    can see. Everything else stays nameless to them (feed titles, moods, Taste)."""
+    from app.services.feed import visible_videos  # feed imports this module
+    from app.services.recipes import visible_recipes
+
+    wanted = set(ids)
+    if not wanted:
+        return set()
+    if entity_type == ENTITY_CREATOR:
+        rows = db.execute(
+            select(Creator.id, Creator.source_id).where(
+                Creator.id.in_(wanted), Creator.is_hidden.is_(False)
+            )
+        )
+        return {id_ for id_, source_id in rows if rule.allows(source_id)}
+    if entity_type != ENTITY_TAG:
+        raise TasteError(f"Unknown type {entity_type!r}.")
+    shown = set(db.scalars(select(Tag.id).where(Tag.id.in_(wanted), Tag.is_hidden.is_(False))))
+    if not shown:
+        return set()
+    on_videos = (
+        visible_videos(rule)
+        .join(video_tags, video_tags.c.video_id == Video.id)
+        .where(video_tags.c.tag_id.in_(shown))
+        .with_only_columns(video_tags.c.tag_id)
+        .distinct()
+    )
+    found = set(db.scalars(on_videos))
+    rest = shown - found
+    if rest:
+        on_recipes = (
+            visible_recipes(rule)
+            .join(recipe_tags, recipe_tags.c.recipe_id == Recipe.id)
+            .where(recipe_tags.c.tag_id.in_(rest))
+            .with_only_columns(recipe_tags.c.tag_id)
+            .distinct()
+        )
+        found |= set(db.scalars(on_recipes))
+    return found
+
+
+def is_visible(db: Session, rule: visibility.Rule, entity_type: str, entity_id: int) -> bool:
+    return entity_id in visible_ids(db, rule, entity_type, [entity_id])
+
+
+def hide(
+    db: Session,
+    user_id: int,
+    entity_type: str,
+    entity_id: int,
+    rule: visibility.Rule | None = None,
+) -> None:
+    """Hide a creator or tag for yourself. With a rule, only ones you can see."""
     model = _model(entity_type)
     if db.get(model, entity_id) is None:
+        raise TasteError(f"Unknown {entity_type}.")
+    if rule is not None and not is_visible(db, rule, entity_type, entity_id):
         raise TasteError(f"Unknown {entity_type}.")
     if db.get(HiddenEntity, (user_id, entity_type, entity_id)) is None:
         db.add(HiddenEntity(user_id=user_id, entity_type=entity_type, entity_id=entity_id))
@@ -70,16 +131,24 @@ def hidden_ids(db: Session, user_id: int, entity_type: str) -> set[int]:
     )
 
 
-def list_hidden(db: Session, user_id: int) -> list[tuple[str, int, str]]:
-    """(entity_type, entity_id, name), newest first."""
+def list_hidden(
+    db: Session, user_id: int, rule: visibility.Rule | None = None
+) -> list[tuple[str, int, str]]:
+    """(entity_type, entity_id, name), newest first. With a rule, only the ones the
+    viewer can still see (the rest stay hidden, but nameless)."""
     result = []
     for entity_type in ENTITY_TYPES:
         model = _model(entity_type)
-        rows = db.execute(
-            select(HiddenEntity.entity_id, model.name, HiddenEntity.created_at)
-            .join(model, model.id == HiddenEntity.entity_id)
-            .where(HiddenEntity.user_id == user_id, HiddenEntity.entity_type == entity_type)
+        rows = list(
+            db.execute(
+                select(HiddenEntity.entity_id, model.name, HiddenEntity.created_at)
+                .join(model, model.id == HiddenEntity.entity_id)
+                .where(HiddenEntity.user_id == user_id, HiddenEntity.entity_type == entity_type)
+            )
         )
+        if rule is not None:
+            seen = visible_ids(db, rule, entity_type, [id_ for id_, _, _ in rows])
+            rows = [row for row in rows if row[0] in seen]
         result.extend((entity_type, id_, name, when) for id_, name, when in rows)
     result.sort(key=lambda row: row[3], reverse=True)
     return [(entity_type, id_, name) for entity_type, id_, name, _ in result]
@@ -162,3 +231,23 @@ def search(
         stmt = stmt.where(Tag.name.contains(needle.lstrip("#"), autoescape=True))
     stmt = stmt.order_by((v_count + r_count).desc(), order_name).limit(limit)
     return [tuple(row) for row in db.execute(stmt)]  # type: ignore[misc]
+
+
+def feed_title(
+    db: Session, rule: visibility.Rule, flt: Any, models: dict[str, type[Any]]
+) -> str | None:
+    """A filtered feed's title: the creator's, tag's, source's, mood's or collection's
+    name. None for a creator, tag or source the viewer can't see, so a feed link never
+    reveals a name they shouldn't know. (Moods and collections are already their own.)"""
+    if flt.kind in (ENTITY_CREATOR, ENTITY_TAG) and not is_visible(db, rule, flt.kind, flt.id):
+        return None
+    if flt.kind == "source" and not rule.allows(flt.id):
+        return None
+    entity = db.get(models[flt.kind], flt.id)
+    title = getattr(entity, "name", None)
+    if title is None:
+        return None
+    if flt.kind == ENTITY_TAG:
+        return f"#{title}"
+    icon = getattr(entity, "icon", None)
+    return f"{icon} {title}" if flt.kind == "mood" and icon else title

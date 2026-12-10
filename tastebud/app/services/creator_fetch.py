@@ -34,13 +34,29 @@ class FetchState:
     # couldn't be reached).
     status: str
     job_id: int | None
+    # Once the job is done: how many videos it brought that weren't here before.
+    new: int | None = None
+    # Done, nothing new, and it reached the end of the creator's videos on the site (or
+    # looked MAX_DEPTH deep): there are no more to get.
+    exhausted: bool = False
 
 
-def _job_status(importer: ImporterClient, job_id: int) -> str:
+def _job(importer: ImporterClient, job_id: int) -> dict:
     try:
-        return str(importer.get_job(job_id).get("status") or "unknown")
+        return importer.get_job(job_id)
     except ImporterError:
-        return "unknown"
+        return {}
+
+
+def _state(job: dict, job_id: int | None, depth: int | None) -> FetchState:
+    status = str(job.get("status") or "unknown")
+    if status != "done":
+        return FetchState(status, job_id)
+    new = int(job.get("new") or 0)
+    found = int(job.get("found") or 0)
+    limit = int(job.get("max_items") or depth or 0)
+    exhausted = new == 0 and (found < limit or (depth or 0) >= MAX_DEPTH)
+    return FetchState(status, job_id, new, exhausted)
 
 
 def start(
@@ -54,12 +70,16 @@ def start(
     """Ask the importer for more of the creator, unless it's too soon or one is running."""
     now = now or utcnow()
     row = db.get(CreatorFetch, creator.id)
+    last = None
     if row is not None and row.job_id is not None:
-        status = _job_status(importer, row.job_id)
-        if status in ACTIVE:
-            return FetchState(status, row.job_id)
+        last = _state(_job(importer, row.job_id), row.job_id, row.depth)
+        if last.status in ACTIVE:
+            return last
     if row is not None and row.fetched_at is not None and now - row.fetched_at < FETCH_GAP:
-        return FetchState("recent", row.job_id)
+        # One ran a moment ago: say how it went.
+        return FetchState(
+            "recent", row.job_id, last.new if last else None, last.exhausted if last else False
+        )
     source = db.get(Source, creator.source_id)
     if source is None or not source.is_enabled or source.kind != "video":
         return FetchState("none", None)
@@ -87,4 +107,4 @@ def status(db: Session, creator_id: int, importer: ImporterClient) -> FetchState
     row = db.get(CreatorFetch, creator_id)
     if row is None or row.job_id is None:
         return FetchState("none", None)
-    return FetchState(_job_status(importer, row.job_id), row.job_id)
+    return _state(_job(importer, row.job_id), row.job_id, row.depth)

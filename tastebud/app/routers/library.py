@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 
-from app.deps import DbDep, UserDep, csrf_protect
+from app.deps import DbDep, UserDep, ViewerDep, csrf_protect
 from app.models import (
     COLLECTION_CUSTOM,
     COLLECTION_LIKED,
@@ -28,6 +28,7 @@ from app.schemas.library import (
     MoodIn,
     MoodOut,
     MoodPatch,
+    RuleIn,
     RuleOut,
 )
 from app.services import collections, feed, moods, recipes, taste, visibility
@@ -219,8 +220,42 @@ def _mood_counts(db: DbDep, user: User, mood: Mood) -> tuple[int, int, str | Non
     return count, recipe_count, cover_url
 
 
+def _seen_rules(db: DbDep, user: User, items: list[Mood]) -> set[tuple[str, int]]:
+    """The mood rules whose creator or tag this user may see by name."""
+    rule = visibility.rule_for(db, user)
+    seen: set[tuple[str, int]] = set()
+    for kind in ("creator", "tag"):
+        ids = {r.entity_id for mood in items for r in mood.rules if r.entity_type == kind}
+        seen |= {(kind, id_) for id_ in taste.visible_ids(db, rule, kind, ids)}
+    return seen
+
+
+def _rules_in(
+    db: DbDep, user: User, rules: list[RuleIn] | None, mood: Mood | None = None
+) -> list[tuple[str, int]] | None:
+    """Rules sent for a mood: only creators and tags the user can see. Rules already on
+    the mood that they can no longer see (not shown to them) are kept."""
+    if rules is None:
+        return None
+    wanted = [(r.entity_type, r.entity_id) for r in rules]
+    seen = _seen_rules(db, user, [mood] if mood else [])
+    rule = visibility.rule_for(db, user)
+    for kind in ("creator", "tag"):
+        ids = {id_ for k, id_ in wanted if k == kind and (k, id_) not in seen}
+        if ids - taste.visible_ids(db, rule, kind, ids):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown {kind}.")
+    if mood is not None:
+        wanted += [
+            (r.entity_type, r.entity_id)
+            for r in mood.rules
+            if (r.entity_type, r.entity_id) not in seen
+        ]
+    return wanted
+
+
 def _moods_out(db: DbDep, items: list[Mood], user: User) -> list[MoodOut]:
     names = moods.rule_names(db, items)
+    seen = _seen_rules(db, user, items)
     result = []
     for mood in items:
         count, recipe_count, cover_url = _mood_counts(db, user, mood)
@@ -231,6 +266,7 @@ def _moods_out(db: DbDep, items: list[Mood], user: User) -> list[MoodOut]:
                 name=names.get((r.entity_type, r.entity_id), "?"),
             )
             for r in mood.rules
+            if (r.entity_type, r.entity_id) in seen
         ]
         rules.sort(key=lambda r: (r.entity_type, r.name.lower()))
         result.append(
@@ -276,7 +312,7 @@ def create_mood(body: MoodIn, user: UserDep, db: DbDep) -> MoodOut:
             user.id,
             body.name,
             body.icon,
-            [(r.entity_type, r.entity_id) for r in body.rules],
+            _rules_in(db, user, body.rules) or [],
             feed_sort=body.feed_sort,
             new_only=body.new_only,
             mode=body.mode,
@@ -296,9 +332,7 @@ def update_mood(mood_id: int, body: MoodPatch, user: UserDep, db: DbDep) -> Mood
             name=body.name,
             icon=body.icon,
             sort_order=body.sort_order,
-            rules=None
-            if body.rules is None
-            else [(r.entity_type, r.entity_id) for r in body.rules],
+            rules=_rules_in(db, user, body.rules, mood),
             feed_sort=body.feed_sort,
             new_only=body.new_only,
             mode=body.mode,
@@ -325,7 +359,7 @@ def list_hidden(user: UserDep, db: DbDep) -> list[HiddenOut]:
     """Creators and tags you've hidden from your feed and moods."""
     return [
         HiddenOut(entity_type=kind, entity_id=id_, name=name)  # type: ignore[arg-type]
-        for kind, id_, name in taste.list_hidden(db, user.id)
+        for kind, id_, name in taste.list_hidden(db, user.id, visibility.rule_for(db, user))
     ]
 
 
@@ -338,7 +372,7 @@ def hide(
     entity_type: Literal["creator", "tag"], entity_id: int, user: UserDep, db: DbDep
 ) -> Response:
     try:
-        taste.hide(db, user.id, entity_type, entity_id)
+        taste.hide(db, user.id, entity_type, entity_id, visibility.rule_for(db, user))
     except taste.TasteError:
         raise _not_found(entity_type.capitalize()) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -357,18 +391,20 @@ def unhide(
 
 
 @router.get("/creators", response_model=list[EntityOut], tags=["taste"])
-def search_creators(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
-    """Creators with videos or recipes you can see, most first (for building moods)."""
-    return _search(db, user, "creator", q, limit)
+def search_creators(viewer: ViewerDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
+    """Creators with videos or recipes you can see, most first (search, building moods).
+    Guests too: only what guests can see."""
+    return _search(db, viewer.user, "creator", q, limit)
 
 
 @router.get("/tags", response_model=list[EntityOut], tags=["taste"])
-def search_tags(user: UserDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
-    """Tags on videos or recipes you can see, most first (for building moods)."""
-    return _search(db, user, "tag", q, limit)
+def search_tags(viewer: ViewerDep, db: DbDep, q: str = "", limit: int = 30) -> list[EntityOut]:
+    """Tags on videos or recipes you can see, most first (search, building moods).
+    Guests too: only what guests can see."""
+    return _search(db, viewer.user, "tag", q, limit)
 
 
-def _search(db: DbDep, user: User, kind: str, q: str, limit: int) -> list[EntityOut]:
+def _search(db: DbDep, user: User | None, kind: str, q: str, limit: int) -> list[EntityOut]:
     rule = visibility.rule_for(db, user)
     return [
         EntityOut(

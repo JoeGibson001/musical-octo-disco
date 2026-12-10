@@ -60,10 +60,19 @@ class DownloadedVideo:
     thumb_file: Path | None
 
 
+# Says whether a video (platform, id) is already imported, so it isn't downloaded again.
+KnownFn = Callable[[str, str], bool]
+
+
 class Downloader(Protocol):
     def list(self, url: str, limit: int) -> Listing: ...
 
-    def download(self, url: str, workdir: Path) -> DownloadedVideo: ...
+    def download(
+        self, url: str, workdir: Path, known: KnownFn | None = None
+    ) -> DownloadedVideo | None:
+        """Download one video. None if `known` says we already have it (checked once
+        the video's id is known, before anything is downloaded)."""
+        ...
 
 
 class _YtdlpLogger:
@@ -178,7 +187,9 @@ class YtDlpDownloader:
         )
         return Listing(is_single=True, entries=[single], title=info.get("title"))
 
-    def download(self, url: str, workdir: Path) -> DownloadedVideo:
+    def download(
+        self, url: str, workdir: Path, known: KnownFn | None = None
+    ) -> DownloadedVideo | None:
         import yt_dlp
 
         workdir.mkdir(parents=True, exist_ok=True)
@@ -199,7 +210,18 @@ class YtDlpDownloader:
         }
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+                # Look the video up first: a listing entry may not have said its id, and
+                # a video we already have shouldn't be downloaded just to find that out.
+                info = ydl.extract_info(url, download=False)
+                if (
+                    info
+                    and known is not None
+                    and info.get("id") is not None
+                    and known(platform_of(info), str(info["id"]))
+                ):
+                    return None
+                if info:
+                    info = ydl.process_ie_result(info, download=True)
                 info = ydl.sanitize_info(info)
         except yt_dlp.utils.DownloadError as exc:
             raise DownloadError(str(exc)) from exc

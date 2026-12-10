@@ -2,6 +2,16 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.46 - 10 Dec 2026
+
+- Search (burger > Search, or `/` on a keyboard): find creators and tags by name and open their feed. Only ones on videos or recipes you can see; guests can search too (`GET /api/v1/creators` and `/tags` no longer need a login).
+- Opening a creator shows a small pill while it looks for more of their videos ("Looking for more videos...", then "3 new videos added"), and says when there are none: "No new videos from X just now", or "That's all of X's videos" once their listing on the site has run out. `CreatorFetchOut` gains `new` and `exhausted`.
+- The last video stops playing (and counts as passed) on "You're all caught up", instead of playing on off screen.
+- Undo goes back to the video you judged only if it's in the feed that's open, instead of scrolling the open feed to the same position.
+- Names of creators, tags and sources you can't see no longer show anywhere: feed titles, the Taste hide list (you can only hide ones you can see) and mood rules (rules you can no longer see stay on the mood, unnamed).
+- Only super admins can change a source's base URL or proxy setting.
+- Importer: a job the importer stopped in the middle of twice is failed instead of retried on every start (`jobs.attempts`). Videos that fail to download are remembered and tried again after 7 days, 3 tries at most (`downloads.failures`, `failed_at`; migration 0006). A video is looked up before it's downloaded, so one we already have isn't downloaded again just to find that out. Files are removed again if an import fails half-way, and a job is never left "running" when saving its result fails.
+
 ## 0.1.45 - 10 Dec 2026
 
 - New videos that arrive while you're on "You're all caught up" (or the loading spinner) now show in its place, instead of one video above the message.

@@ -79,6 +79,9 @@ def create_user(body: UserCreateIn, db: DbDep, actor: AdminDep, settings: Settin
     return _user_out(db, actor, user)
 
 
+SUPER_ONLY_SOURCE_FIELDS = ("base_url", "use_proxy")
+
+
 @router.get("/sources", response_model=list[SourceOut])
 def list_sources(db: DbDep, actor: AdminDep) -> list[SourceOut]:
     allowed = scope.rule(db, actor)
@@ -101,6 +104,17 @@ def update_source(source_id: int, body: SourcePatch, db: DbDep, actor: AdminDep)
     source = db.get(Source, source_id)
     if source is None or not scope.allows(scope.rule(db, actor), source.id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such source.")
+    if not actor.is_super_admin:
+        # Where the importer connects, and whether through the proxy: super admins only.
+        for key in SUPER_ONLY_SOURCE_FIELDS:
+            value = getattr(body, key)
+            current = getattr(source, key)
+            if isinstance(value, str):
+                value, current = value.strip().rstrip("/"), (current or "").rstrip("/")
+            if value is not None and value != current:
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "Only a super admin can change that."
+                )
     try:
         updated = sources.update_source(db, source, **body.model_dump())
     except sources.SourceError as exc:

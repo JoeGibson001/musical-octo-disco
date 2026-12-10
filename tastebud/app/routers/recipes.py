@@ -28,7 +28,8 @@ from app.schemas.recipes import (
     RecipeOut,
     RecipeVerdictOut,
 )
-from app.services import collections, feed, links, recipes, visibility
+from app.services import collections, feed, links, recipes, taste, visibility
+from app.services.taste import feed_title
 
 router = APIRouter(prefix="/api/v1/recipes", tags=["recipes"], dependencies=[Depends(csrf_protect)])
 
@@ -95,7 +96,7 @@ def get_feed(
         tag = db.get(Tag, category)
         if tag is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
-        title = tag.name
+        title = tag.name if taste.is_visible(db, rule, "tag", tag.id) else None
     elif flt is not None and flt.kind in _HISTORY_TITLES:
         title = _HISTORY_TITLES[flt.kind]
     elif flt is not None and flt.kind in feed.LINK_KINDS:
@@ -107,12 +108,7 @@ def get_feed(
             else f"{partner.username}'s likes"
         )
     elif flt is not None:
-        entity = db.get(_FILTER_MODELS[flt.kind], flt.id)
-        title = getattr(entity, "name", None)
-        if flt.kind == "tag" and title:
-            title = f"#{title}"
-        if isinstance(entity, Mood) and entity.icon:
-            title = f"{entity.icon} {title}"
+        title = feed_title(db, rule, flt, _FILTER_MODELS)
     return RecipeFeedOut(
         items=_out(db, viewer.user, items),
         next_cursor=next_cursor,

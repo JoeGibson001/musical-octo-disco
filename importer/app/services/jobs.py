@@ -28,16 +28,21 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.db import utcnow
 from app.models import (
+    DOWNLOAD_FAILED,
+    DOWNLOAD_MAX_FAILURES,
     DOWNLOAD_OK,
+    DOWNLOAD_RETRY_DAYS,
     JOB_DONE,
     JOB_FAILED,
     JOB_KIND_IMPORT,
     JOB_KIND_WATCH,
+    JOB_MAX_ATTEMPTS,
     JOB_QUEUED,
     JOB_RUNNING,
     MEDIA_RECIPE,
@@ -160,9 +165,24 @@ class JobRunner(RecipeJobsMixin):
 
     def start(self) -> None:
         with self.session_factory() as db:
-            for job in db.scalars(select(Job).where(Job.status == JOB_RUNNING)):
-                job.status = JOB_QUEUED
-                _JobLog(job)("Restarted after the importer stopped mid-job.")
+            for job in list(db.scalars(select(Job).where(Job.status == JOB_RUNNING))):
+                if job.attempts >= JOB_MAX_ATTEMPTS:
+                    # It stopped the importer every time it ran: don't loop on it.
+                    job.status = JOB_FAILED
+                    job.finished_at = utcnow()
+                    job.error = (
+                        f"The importer stopped in the middle of this job {job.attempts} times, "
+                        "so it was not tried again."
+                    )
+                    _JobLog(job)(f"Failed: {job.error}")
+                    if job.kind == JOB_KIND_WATCH:
+                        try:
+                            watches.record_result(db, job, self.settings, rate_limited=False)
+                        except Exception:
+                            log.exception("Could not record the result of job %s", job.id)
+                else:
+                    job.status = JOB_QUEUED
+                    _JobLog(job)("Restarted after the importer stopped mid-job.")
             db.commit()
             pending = list(
                 db.scalars(select(Job.id).where(Job.status == JOB_QUEUED).order_by(Job.id))
@@ -220,6 +240,7 @@ class JobRunner(RecipeJobsMixin):
                 return
             job.status = JOB_RUNNING
             job.started_at = utcnow()
+            job.attempts = (job.attempts or 0) + 1
             job_log = _JobLog(job)
             job_log(f"Started: {job.url}")
             db.commit()
@@ -262,14 +283,50 @@ class JobRunner(RecipeJobsMixin):
                 write_log(f"Failed: {job.error}")
             finally:
                 network.close()
-                job.finished_at = utcnow()
-                if job.kind == JOB_KIND_WATCH:
+                self._finish(db, job, job_id, rate_limited)
+                shutil.rmtree(self.settings.incoming_dir / f"job{job_id}", ignore_errors=True)
+
+    def _finish(self, db: Session, job: Job, job_id: int, rate_limited: bool) -> None:
+        """Save how a job ended. If that fails (e.g. the database was busy), try again in
+        a fresh session, so a job never stays "running" (which holds up watches)."""
+        try:
+            status = job.status if job.status in (JOB_DONE, JOB_FAILED) else JOB_FAILED
+            error = job.error
+        except Exception:
+            status, error = JOB_FAILED, None
+        try:
+            job.status = status
+            job.finished_at = utcnow()
+            if job.kind == JOB_KIND_WATCH:
+                try:
+                    watches.record_result(db, job, self.settings, rate_limited=rate_limited)
+                except Exception:
+                    log.exception("Could not record the result of job %s", job_id)
+            db.commit()
+            return
+        except Exception:
+            log.exception("Could not save the end of job %s; trying again", job_id)
+            db.rollback()
+        try:
+            with self.session_factory() as fresh:
+                again = fresh.get(Job, job_id)
+                if again is None:
+                    return
+                again.status = status
+                again.finished_at = utcnow()
+                if status == JOB_FAILED and not again.error:
+                    again.error = error or "The job stopped, and its result could not be saved."
+                _JobLog(again)(f"Finished ({status}); the first save of its result failed.")
+                if again.kind == JOB_KIND_WATCH:
                     try:
-                        watches.record_result(db, job, self.settings, rate_limited=rate_limited)
+                        watches.record_result(
+                            fresh, again, self.settings, rate_limited=rate_limited
+                        )
                     except Exception:
-                        log.exception("Could not record the result of job %s", job.id)
-                db.commit()
-                shutil.rmtree(self.settings.incoming_dir / f"job{job.id}", ignore_errors=True)
+                        log.exception("Could not record the result of job %s", job_id)
+                fresh.commit()
+        except Exception:
+            log.exception("Could not save the end of job %s", job_id)
 
     def _run_videos(self, db: Session, job: Job, settings: Settings, write_log: LogFn) -> None:
         downloader = self.downloader_factory(settings, write_log)
@@ -472,7 +529,7 @@ class JobRunner(RecipeJobsMixin):
         """Import one listed video. True if it was already imported (seen before)."""
         if entry.platform and entry.external_id:
             existing = self._find_download(db, entry.platform, entry.external_id)
-            if existing is not None:
+            if existing is not None and not self._retry_due(existing):
                 job.skipped += 1
                 if already_had is not None:
                     already_had.append(existing)
@@ -491,9 +548,11 @@ class JobRunner(RecipeJobsMixin):
         except DownloadError as exc:
             job.failed += 1
             write_log(f"Could not download {entry.url}: {exc}")
-            db.commit()
             if exc.rate_limited:
+                db.commit()
                 raise  # stop the whole job; the source is rate limiting us
+            self._record_failure(db, job, entry, write_log)
+            db.commit()
             if exc.maybe_outdated:
                 write_log(OUTDATED_HINT)
             return False
@@ -501,6 +560,7 @@ class JobRunner(RecipeJobsMixin):
             log.exception("Import of %s failed", entry.url)
             job.failed += 1
             write_log(f"Could not import {entry.url}: {type(exc).__name__}: {exc}")
+            self._record_failure(db, job, entry, write_log)
             db.commit()
             return False
         if created:
@@ -518,14 +578,70 @@ class JobRunner(RecipeJobsMixin):
             )
         )
 
+    @staticmethod
+    def _retry_due(record: Download) -> bool:
+        """A video that failed before, and is due another try."""
+        if record.status != DOWNLOAD_FAILED or (record.failures or 0) >= DOWNLOAD_MAX_FAILURES:
+            return False
+        last = record.failed_at or record.created_at
+        return utcnow() - last >= timedelta(days=DOWNLOAD_RETRY_DAYS)
+
+    def _known(self, db: Session, platform: str, external_id: str) -> bool:
+        """We have this video already (or it failed and isn't due another try)."""
+        record = self._find_download(db, platform, external_id)
+        return record is not None and not self._retry_due(record)
+
+    def _record_failure(self, db: Session, job: Job, entry: ListedEntry, write_log: LogFn) -> None:
+        """Remember a video that failed (private, removed, blocked...), so checks don't
+        download it again every time. It's tried again later, a few times at most."""
+        if not (entry.platform and entry.external_id):
+            return
+        try:
+            record = self._find_download(db, entry.platform, entry.external_id)
+            if record is None:
+                record = Download(
+                    platform=entry.platform,
+                    external_id=entry.external_id,
+                    job_id=job.id,
+                    title=(entry.title or "")[:1024],
+                    file_path="",
+                    metadata_path="",
+                    status=DOWNLOAD_FAILED,
+                    registered=False,
+                    origin_sent=True,
+                    created_at=utcnow(),
+                    failures=0,
+                )
+                db.add(record)
+            elif record.status != DOWNLOAD_FAILED:
+                return
+            record.failures = (record.failures or 0) + 1
+            record.failed_at = utcnow()
+            if record.failures >= DOWNLOAD_MAX_FAILURES:
+                write_log(f"Giving up on {entry.url} after {record.failures} failed tries.")
+            else:
+                write_log(f"Will try {entry.url} again in {DOWNLOAD_RETRY_DAYS} days.")
+        except Exception:
+            log.exception("Could not record the failed download %s", entry.url)
+            db.rollback()
+
     def _import_one(
         self, db: Session, job: Job, downloader: Downloader, url: str, write_log: LogFn
     ) -> bool:
         """Download, finalise and register one video. False if we already had it."""
         workdir = self.settings.incoming_dir / f"job{job.id}"
-        downloaded = downloader.download(url, workdir)
+        downloaded = downloader.download(
+            url, workdir, known=lambda platform, vid: self._known(db, platform, vid)
+        )
+        if downloaded is None:
+            return False  # already had it: found out before downloading
+        # Files moved into the media folder for this video, removed again if it fails
+        # before its record is saved (so nothing is left without a record).
+        placed: list[Path] = []
+        saved = False
         try:
-            if self._find_download(db, downloaded.platform, downloaded.external_id) is not None:
+            earlier = self._find_download(db, downloaded.platform, downloaded.external_id)
+            if earlier is not None and earlier.status != DOWNLOAD_FAILED:
                 return False
             root = self.settings.media_dir
             paths = metadata.media_paths(downloaded.platform, downloaded.external_id)
@@ -533,6 +649,7 @@ class JobRunner(RecipeJobsMixin):
             staging = workdir / f"{metadata.safe_id(downloaded.external_id)}.final.mp4"
             probed = self.finaliser(downloaded.video_file, staging)
             video_path.parent.mkdir(parents=True, exist_ok=True)
+            placed.append(video_path)
             os.replace(staging, video_path)
 
             info = dict(downloaded.info)
@@ -544,6 +661,7 @@ class JobRunner(RecipeJobsMixin):
                 info["duration"] = probed.duration
 
             has_thumb = downloaded.thumb_file is not None
+            placed.append(root / paths.thumb)
             if downloaded.thumb_file is not None:
                 thumb_path = root / paths.thumb
                 thumb_path.parent.mkdir(parents=True, exist_ok=True)
@@ -554,6 +672,7 @@ class JobRunner(RecipeJobsMixin):
             avatar = self._ensure_avatar(downloader, downloaded.platform, info, workdir, write_log)
 
             imported_at = utcnow()
+            placed.append(root / paths.metadata)
             metadata.write_metadata(
                 root,
                 paths.metadata,
@@ -568,21 +687,22 @@ class JobRunner(RecipeJobsMixin):
                     "creator_avatar": avatar,
                 },
             )
-            record = Download(
-                platform=downloaded.platform,
-                external_id=downloaded.external_id,
-                job_id=job.id,
-                title=(info.get("title") or "")[:1024],
-                file_path=paths.video,
-                metadata_path=paths.metadata,
-                status=DOWNLOAD_OK,
-                registered=False,
-                origin_sent=True,  # the registration says which job found it
-                created_at=imported_at,
-                published_at=metadata.published_at(info),
+            record = earlier or Download(
+                platform=downloaded.platform, external_id=downloaded.external_id
             )
-            db.add(record)
+            record.job_id = job.id
+            record.title = (info.get("title") or "")[:1024]
+            record.file_path = paths.video
+            record.metadata_path = paths.metadata
+            record.status = DOWNLOAD_OK
+            record.registered = False
+            record.origin_sent = True  # the registration says which job found it
+            record.created_at = imported_at
+            record.published_at = metadata.published_at(info)
+            if earlier is None:
+                db.add(record)
             db.commit()
+            saved = True
             self._append_archive(downloaded.platform, downloaded.external_id)
 
             info["_tastebud_has_thumb"] = has_thumb
@@ -597,6 +717,13 @@ class JobRunner(RecipeJobsMixin):
                 f"Imported {downloaded.platform}:{downloaded.external_id} {record.title[:80]}"
             )
             return True
+        except Exception as exc:
+            if not saved:
+                if isinstance(exc, SQLAlchemyError):
+                    db.rollback()
+                for path in placed:
+                    path.unlink(missing_ok=True)
+            raise
         finally:
             for leftover in (downloaded.video_file, downloaded.thumb_file):
                 if leftover is not None:

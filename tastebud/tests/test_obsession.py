@@ -34,7 +34,8 @@ def importer(app: FastAPI) -> dict[str, Any]:
             state["imports"].append(json.loads(request.content))
             return httpx.Response(202, json={"id": 70 + len(state["imports"]), "status": "queued"})
         if request.url.path.startswith("/api/jobs/"):
-            return httpx.Response(200, json={"id": 1, "status": state["status"]})
+            job = {"id": 1, "status": state["status"], **state.get("job", {})}
+            return httpx.Response(200, json=job)
         return httpx.Response(404, json={"detail": "Not found"})
 
     app.state.importer = ImporterClient(

@@ -1011,6 +1011,9 @@ function sourceFields(s) {
     type: "url",
     required: true,
     placeholder: "https://www.youtube.com",
+    // Where the importer connects: super admins only (a new source has no URL yet).
+    readOnly: !isSuper && Boolean(s.base_url),
+    title: !isSuper && s.base_url ? "Only a super admin can change this." : "",
   });
   const [creatorLabel, creator] = field("Creator profile suffix", s.creator_url_suffix, {
     placeholder: "/@{name}/shorts",
@@ -1105,15 +1108,18 @@ function sourceCard(s) {
         }),
         el("span", {}, "Enabled"),
       ),
-      el(
-        "span",
-        { className: "ap-meta" },
-        switchInput(s.use_proxy, `${s.name} uses the proxy`, async (on) => {
-          Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { use_proxy: on }));
-          toast(on ? `${s.name} goes through the proxy.` : `${s.name} connects directly.`);
-        }),
-        el("span", {}, "Use the proxy"),
-      ),
+      // Proxy or direct: super admins only.
+      isSuper
+        ? el(
+            "span",
+            { className: "ap-meta" },
+            switchInput(s.use_proxy, `${s.name} uses the proxy`, async (on) => {
+              Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { use_proxy: on }));
+              toast(on ? `${s.name} goes through the proxy.` : `${s.name} connects directly.`);
+            }),
+            el("span", {}, "Use the proxy"),
+          )
+        : null,
       el(
         "span",
         { className: "ap-meta" },

@@ -53,6 +53,14 @@ DOWNLOAD_OK = "ok"
 DOWNLOAD_DELETED = "deleted"
 # A page that turned out not to be a recipe: remembered so it is never fetched again.
 DOWNLOAD_NOT_RECIPE = "not_recipe"
+# A video that could not be downloaded (private, removed, region blocked...). It is
+# tried again at most DOWNLOAD_MAX_FAILURES times in all, no sooner than
+# DOWNLOAD_RETRY_DAYS after the last try.
+DOWNLOAD_FAILED = "failed"
+DOWNLOAD_MAX_FAILURES = 3
+DOWNLOAD_RETRY_DAYS = 7
+# A job the importer stopped in the middle of this many times is failed, not retried.
+JOB_MAX_ATTEMPTS = 2
 
 
 class Job(Base):
@@ -73,6 +81,8 @@ class Job(Base):
     # The tastebud username that asked for it (fetch, import, follow), if any.
     requested_by: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), default=JOB_QUEUED, index=True)
+    # How many times it has started running (a crash mid-job leaves it "running").
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -107,6 +117,9 @@ class Download(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # When the source published it; metrics stop being refreshed once it's old.
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # DOWNLOAD_FAILED rows: how many tries failed, and when the last one did.
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    failed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Watch(Base):
@@ -169,12 +182,16 @@ class Cooldown(Base):
 
 __all__ = [
     "DOWNLOAD_DELETED",
+    "DOWNLOAD_FAILED",
+    "DOWNLOAD_MAX_FAILURES",
     "DOWNLOAD_NOT_RECIPE",
     "DOWNLOAD_OK",
+    "DOWNLOAD_RETRY_DAYS",
     "JOB_DONE",
     "JOB_FAILED",
     "JOB_KIND_IMPORT",
     "JOB_KIND_WATCH",
+    "JOB_MAX_ATTEMPTS",
     "JOB_QUEUED",
     "JOB_RUNNING",
     "MEDIA_RECIPE",

@@ -343,6 +343,42 @@ a {
   cursor: pointer;
 }
 
+/* Opening a creator: how the fetch for more of their videos is going. */
+.fetch-pill {
+  position: fixed;
+  top: calc(3.2rem + var(--safe-top));
+  left: calc(0.6rem + var(--safe-left));
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: 80vw;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none !important;
+}
+
+.fetch-pill[hidden] {
+  display: none;
+}
+
+.fetch-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
 .filter-x {
   font-size: 1.2rem;
   line-height: 1;

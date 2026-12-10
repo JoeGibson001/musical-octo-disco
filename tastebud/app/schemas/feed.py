@@ -165,6 +165,10 @@ class CreatorFetchOut(BaseModel):
 
     status: str
     after: int
+    # Done (or recent): how many new videos it brought, and whether that's all of the
+    # creator's videos there are to get.
+    new: int | None = None
+    exhausted: bool = False
     # Polling: the creator's videos (the viewer can see) registered after `after`.
     items: list[VideoOut] = Field(default_factory=list)
 

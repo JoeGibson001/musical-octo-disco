@@ -49,6 +49,7 @@ export class Player {
     this.items = [];
     this.slides = [];
     this.active = -1;
+    this.atEnd = false;
     this.nextCursor = null;
     this.filter = null;
     this.kept = null; // the main feed, put aside while a filtered feed shows
@@ -136,6 +137,7 @@ export class Player {
     this.items = [];
     this.slides = [];
     this.active = -1;
+    this.atEnd = false;
     this.nextCursor = null;
     this.loading = null;
     this.hideControls();
@@ -150,6 +152,7 @@ export class Player {
     this.items = [];
     this.slides = [];
     this.active = -1;
+    this.atEnd = false;
     this.nextCursor = null;
     this.filter = filter;
     this.loading = null;
@@ -546,12 +549,41 @@ export class Player {
     const position = this.root.scrollTop / height;
     const index = Math.round(position);
     if (Math.abs(position - index) > 0.4) return; // between two slides
+    if (index >= this.slides.length && this.slides.length && this.statusSlide.isConnected) {
+      this.restAtEnd();
+      return;
+    }
+    if (this.atEnd && index === this.active) {
+      // Back from the end message onto the last video: it plays again.
+      this.atEnd = false;
+      this.slides[index]?.classList.add("active");
+      if (this.options.prefs.autoplay()) this.play();
+      else this.showPaused();
+      this.showCaption();
+      return;
+    }
     if (this.slides[index]) this.setActive(index);
+  }
+
+  /** On the end message ("You're all caught up", or loading more): the last video
+   * stops (it would otherwise play on, with sound, off screen) and counts as passed. */
+  restAtEnd() {
+    if (this.atEnd || this.active < 0) return;
+    this.atEnd = true;
+    const slide = this.slides[this.active];
+    slide?.querySelector("video")?.pause();
+    slide?.classList.remove("active");
+    this.emit("left", { item: this.items[this.active], ...this.progress });
+    this.resetProgress();
+    this.hideControls();
   }
 
   setActive(index) {
     if (index === this.active || !this.slides[index]) return;
-    const previous = this.slides[this.active];
+    // Coming off the end message: the last video was already paused and left.
+    const previous = this.atEnd ? null : this.slides[this.active];
+    this.slides[this.active]?.classList.remove("active");
+    this.atEnd = false;
     const glide = this.glideOn();
     if (previous) {
       const old = previous.querySelector("video");
@@ -590,7 +622,7 @@ export class Player {
 
   play() {
     const video = this.currentVideo;
-    if (!video) return;
+    if (!video || this.atEnd) return; // the end message is on screen
     video.muted = this.muted;
     this.userPaused = false;
     this.pauseBadge.classList.remove("show");
@@ -968,9 +1000,12 @@ export class Player {
     }, FLY_OUT_MS);
   }
 
-  /** Scroll to a slide by index (used by undo). */
-  goTo(index) {
+  /** Scroll to an item's slide (used by undo). False if it isn't in this feed. */
+  goToItem(item) {
+    const index = this.items.findIndex((i) => i === item || i.id === item.id);
+    if (index < 0) return false;
     this.scrollToSlide(this.slides[index]);
+    return true;
   }
   // Sound only changes with the mute button: a tap never turns it on.
   onTap() {

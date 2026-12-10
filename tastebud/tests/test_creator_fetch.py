@@ -101,3 +101,29 @@ def test_who_can_fetch(
     assert user_client.post(url, headers=csrf(user_client)).status_code == 404
     assert user_client.get(url).status_code == 404
     assert importer["imports"] == []
+
+
+def test_fetch_says_when_there_are_no_more(
+    admin_client: TestClient,
+    user_client: TestClient,
+    settings: Settings,
+    importer: dict[str, Any],  # noqa: F811
+) -> None:
+    andy = creator_of(admin_client, add_video(admin_client, settings, "a1", 100))
+    assert open_creator(user_client, andy)["exhausted"] is False
+    importer["status"] = "done"
+
+    def poll() -> Any:
+        return user_client.get(f"/api/v1/creators/{andy}/fetch?after=0").json()
+
+    importer["job"] = {"new": 4, "found": 30, "max_items": 30}
+    assert (poll()["new"], poll()["exhausted"]) == (4, False)
+    # Nothing new in a full listing: there may be more further back.
+    importer["job"] = {"new": 0, "found": 30, "max_items": 30}
+    assert (poll()["new"], poll()["exhausted"]) == (0, False)
+    # Nothing new, and the listing ended before the limit: that's all of them.
+    importer["job"] = {"new": 0, "found": 12, "max_items": 30}
+    assert (poll()["new"], poll()["exhausted"]) == (0, True)
+    # Opening again a moment later says so too.
+    again = open_creator(user_client, andy)
+    assert (again["status"], again["exhausted"]) == ("recent", True)

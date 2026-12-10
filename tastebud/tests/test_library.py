@@ -26,8 +26,6 @@ USER_ENDPOINTS = [
     ("GET", "/api/v1/hidden", None),
     ("PUT", "/api/v1/hidden/creator/1", None),
     ("DELETE", "/api/v1/hidden/creator/1", None),
-    ("GET", "/api/v1/creators", None),
-    ("GET", "/api/v1/tags", None),
 ]
 
 

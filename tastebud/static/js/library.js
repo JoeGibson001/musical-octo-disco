@@ -775,3 +775,87 @@ export function openTaste({ openFeed, videos = true }) {
 
   load();
 }
+
+// --- search -------------------------------------------------------------------------------
+
+/** Search creators and tags by name (only ones on videos or recipes the viewer can see),
+ * and open the feed of one. Before you type, the ones with the most come first. */
+export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = false }) {
+  const input = el("input", {
+    type: "search",
+    placeholder: videos ? "A creator or a tag" : "An author or a tag",
+    autocomplete: "off",
+    spellcheck: false,
+    enterKeyHint: "search",
+    "aria-label": "Search creators and tags",
+  });
+  const creators = el("div", { className: "taste-list" });
+  const tags = el("div", { className: "taste-list" });
+  const creatorHead = el("h3", {}, videos ? "Creators" : "Authors");
+  const tagHead = el("h3", {}, "Tags");
+  const status = el("p", { className: "muted small" }, "Searching...");
+  const body = el("div", { className: "library search-sheet" }, input, status, creatorHead, creators, tagHead, tags);
+  const overlay = openOverlay({ title: "Search", body });
+
+  function counts(e) {
+    const parts = [];
+    if (videos && e.video_count) parts.push(plural(e.video_count, "video"));
+    if (e.recipe_count) parts.push(plural(e.recipe_count, "recipe"));
+    return parts.join(", ");
+  }
+
+  function open(e) {
+    const filter = `${e.entity_type}:${e.id}`;
+    overlay.close();
+    const hasVideos = videos && e.video_count > 0;
+    if (!hasVideos || (inRecipes && e.recipe_count > 0)) openRecipes(filter);
+    else openFeed(filter);
+  }
+
+  function row(e) {
+    const name = e.entity_type === "tag" ? `#${e.name}` : e.name;
+    const handle = e.entity_type === "creator" && e.handle && e.handle !== e.name ? ` @${e.handle}` : "";
+    return el(
+      "button",
+      { type: "button", className: "taste-open", onClick: () => open(e) },
+      el("span", { className: "taste-name" }, name, el("span", { className: "muted" }, handle)),
+      el("span", { className: "muted small" }, counts(e)),
+    );
+  }
+
+  let timer = null;
+  let seq = 0;
+  async function find() {
+    const q = input.value.trim().replace(/^[@#]/, "");
+    const mine = ++seq;
+    try {
+      const [foundCreators, foundTags] = await Promise.all([
+        api("GET", `/creators?limit=10&q=${encodeURIComponent(q)}`),
+        api("GET", `/tags?limit=15&q=${encodeURIComponent(q)}`),
+      ]);
+      if (mine !== seq) return;
+      creators.replaceChildren(...foundCreators.map(row));
+      tags.replaceChildren(...foundTags.map(row));
+      creatorHead.hidden = !foundCreators.length;
+      tagHead.hidden = !foundTags.length;
+      status.hidden = Boolean(foundCreators.length || foundTags.length);
+      status.textContent = q ? "Nothing matches." : "Nothing to search yet.";
+    } catch (err) {
+      if (mine !== seq) return;
+      status.hidden = false;
+      status.textContent = errorText(err, "Search failed.");
+    }
+  }
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(find, 200);
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const first = body.querySelector(".taste-open");
+    first?.click();
+  });
+  find();
+  setTimeout(() => input.focus(), 60);
+}

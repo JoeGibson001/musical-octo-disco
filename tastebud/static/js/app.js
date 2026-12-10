@@ -11,7 +11,7 @@
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, foundByText, richText } from "./format.js";
 import { icons } from "./icons.js";
-import { openAddToCollection, openCollections, openMoods, openTaste } from "./library.js";
+import { openAddToCollection, openCollections, openMoods, openSearch, openTaste } from "./library.js";
 import {
   canObsess,
   experimentsSettings,
@@ -188,7 +188,7 @@ async function sendVerdict(item, value, index) {
   item.verdict = value;
   try {
     const result = await api("PUT", `/videos/${item.id}/verdict`, { value });
-    state.lastVerdict = { item, index, previous: result.previous };
+    state.lastVerdict = { item, previous: result.previous };
     noteVerdict("video", item, value);
   } catch (err) {
     item.verdict = before;
@@ -207,7 +207,8 @@ async function undoVerdict() {
       await api("DELETE", `/videos/${last.item.id}/verdict`);
     }
     last.item.verdict = last.previous;
-    player.goTo(last.index);
+    // Back to it if it's in the feed that's open now (the feed may have changed since).
+    player.goToItem(last.item);
     noteVerdict("video", last.item, last.previous);
     toast("Undone.");
   } catch (err) {
@@ -249,6 +250,7 @@ $("menu-button").addEventListener("click", () => {
     items: [
       state.videos ? { label: "Videos", current: state.mode === "videos" && !state.filter, onSelect: () => go(null) } : null,
       { label: "Recipes", current: state.mode === "recipes", onSelect: () => goRecipes(null) },
+      { label: "Search", hint: state.videos ? "Creators and tags" : "Authors and tags", onSelect: openSearchSheet },
       state.user ? { label: "Moods", current: state.filter?.startsWith("mood:"), onSelect: () => openMoods(library) } : null,
       state.user
         ? {
@@ -336,6 +338,7 @@ function route() {
   state.mode = mode;
   state.filter = filter;
   state.category = category;
+  hideFetchPill();
   setFilterChip("");
   setCategoryChip("");
   const recipes = mode === "recipes";
@@ -359,19 +362,43 @@ const FETCH_POLL_MS = 4000;
 const FETCH_WATCH_MS = 20 * 60_000;
 let creatorFetch = 0;
 
+let fetchPillTimer = 0;
+
+/** The small pill under the top bar saying how a creator's fetch is going. */
+function showFetchPill(text, { busy = false, ms = 0 } = {}) {
+  clearTimeout(fetchPillTimer);
+  const pill = $("fetch-pill");
+  pill.replaceChildren(...(busy ? [el("span", { className: "fetch-dot" })] : []), text);
+  pill.hidden = false;
+  if (ms) fetchPillTimer = setTimeout(hideFetchPill, ms);
+}
+
+function hideFetchPill() {
+  clearTimeout(fetchPillTimer);
+  $("fetch-pill").hidden = true;
+}
+
 async function fetchCreator(filter) {
   const token = ++creatorFetch;
   if (!state.user) return;
   const id = Number(filter.slice("creator:".length));
   const here = () => token === creatorFetch && state.mode === "videos" && state.filter === filter;
   const running = (status) => status === "queued" || status === "running";
+  const who = () => $("filter-title").textContent.trim() || "this creator";
+  const allOf = () => `That's all of ${who()}'s videos`;
   let result;
   try {
     result = await api("POST", `/creators/${id}/fetch`);
   } catch {
     return;
   }
-  if (!running(result.status)) return;
+  if (!here()) return;
+  if (!running(result.status)) {
+    // One ran a moment ago and found there are no more.
+    if (result.exhausted) showFetchPill(allOf(), { ms: 5000 });
+    return;
+  }
+  showFetchPill("Looking for more videos...", { busy: true });
   let after = result.after;
   let added = 0;
   const started = Date.now();
@@ -385,10 +412,17 @@ async function fetchCreator(filter) {
     }
     if (!here()) return;
     after = result.after;
-    added += player.addNew(result.items, filter);
+    const fresh = player.addNew(result.items, filter);
+    added += fresh;
+    if (fresh) showFetchPill(added === 1 ? "1 new video so far..." : `${added} new videos so far...`, { busy: true });
     if (!running(result.status)) break;
   }
-  if (added) toast(added === 1 ? "1 new video added." : `${added} new videos added.`);
+  if (!here()) return;
+  if (added) showFetchPill(added === 1 ? "1 new video added" : `${added} new videos added`, { ms: 4000 });
+  else if (result.exhausted) showFetchPill(allOf(), { ms: 6000 });
+  else if (result.status === "done") showFetchPill(`No new videos from ${who()} just now`, { ms: 5000 });
+  else if (result.status === "failed") showFetchPill("Couldn't look for more just now", { ms: 5000 });
+  else hideFetchPill();
 }
 
 window.addEventListener("hashchange", route);
@@ -890,6 +924,10 @@ function passwordForm() {
   return form;
 }
 
+function openSearchSheet() {
+  openSearch({ ...library, videos: state.videos, inRecipes: state.mode === "recipes" });
+}
+
 function openRequestsSheet() {
   openRequests({
     isAdmin: isAdmin(),
@@ -907,6 +945,11 @@ function openRequestsSheet() {
 
 document.addEventListener("keydown", (event) => {
   if (overlayOpen() || event.target.closest?.("input, textarea, select")) return;
+  if (event.key === "/") {
+    event.preventDefault();
+    openSearchSheet();
+    return;
+  }
   if (state.mode === "recipes") {
     if (event.key === "c" && !state.filter) {
       pickCategory();

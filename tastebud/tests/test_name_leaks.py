@@ -138,3 +138,53 @@ def test_search_finds_only_what_you_can_see(
     assert guest.get("/api/v1/creators").json() == []
     put(admin_client, "/visibility/guest", {"mode": "only", "source_ids": [ids["vimeo"]]})
     assert [t["name"] for t in guest.get("/api/v1/tags").json()] == ["secret"]
+
+
+def test_taste_scores_only_name_what_you_can_see(
+    app: FastAPI, admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    ids = _setup(app, admin_client, user_client, settings)
+    video = user_client.get("/api/v1/feed").json()["items"][0]["id"]
+    liked = user_client.put(
+        f"/api/v1/videos/{video}/verdict", json={"value": "like"}, headers=csrf(user_client)
+    )
+    assert liked.status_code == 200
+    assert [s["name"] for s in user_client.get("/api/v1/scores?type=tag").json()] == ["pasta"]
+    put(admin_client, f"/visibility/users/{ids['alice']}", {"mode": "only", "source_ids": []})
+    assert user_client.get("/api/v1/scores?type=tag").json() == []
+    assert user_client.get("/api/v1/scores?type=creator").json() == []
+
+
+def test_requesters_fetch_only_tags_and_creators_they_can_see(
+    app: FastAPI,
+    admin_client: TestClient,
+    user_client: TestClient,
+    new_client: Callable[[], TestClient],
+    settings: Settings,
+) -> None:
+    from tests.conftest import USER_PASSWORD, create_user, login
+
+    ids = _setup(app, admin_client, user_client, settings)
+    made = create_user(admin_client, "rita", role="requester")
+    only_youtube = {"mode": "only", "source_ids": [ids["youtube"]]}
+    put(admin_client, f"/visibility/users/{made['id']}", only_youtube)
+    rita = new_client()
+    assert login(rita, "rita", USER_PASSWORD).status_code == 200
+    secret = {"kind": "tag", "id": ids["secret"], "source_id": ids["youtube"]}
+    response = rita.post("/api/v1/requests/fetch", json=secret, headers=csrf(rita))
+    assert response.status_code == 404
+    assert "secret" not in response.text
+
+
+def test_hidden_creators_pictures_only_for_admins(
+    app: FastAPI, admin_client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    from app.models import Creator
+
+    ids = _setup(app, admin_client, user_client, settings)
+    assert user_client.get(f"/media/avatars/{ids['andy']}").status_code == 200
+    with app.state.sessionmaker() as db:
+        db.get(Creator, ids["andy"]).is_hidden = True
+        db.commit()
+    assert user_client.get(f"/media/avatars/{ids['andy']}").status_code == 404
+    assert admin_client.get(f"/media/avatars/{ids['andy']}").status_code == 200

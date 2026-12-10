@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.47 - 10 Dec 2026
+
+- More places that could name creators and tags you can't see now leave them out: Taste scores, the list of creators you follow, and "Fetch more" (a tag or hidden creator you can't see answers "not found" instead of naming it in the import URL). Follow refuses hidden creators, and a hidden creator's picture is only shown to admins.
+
 ## 0.1.46 - 10 Dec 2026
 
 - Search (burger > Search, or `/` on a keyboard): find creators and tags by name and open their feed. Only ones on videos or recipes you can see; guests can search too (`GET /api/v1/creators` and `/tags` no longer need a login).

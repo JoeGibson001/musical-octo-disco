@@ -67,6 +67,9 @@ def avatar_file(
     super_admin = user is not None and user.is_super_admin
     if not super_admin and not visibility.rule_for(db, user).allows(creator.source_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    # A hidden creator's picture: admins only (the admin page lists hidden creators).
+    if creator.is_hidden and not (user is not None and user.is_admin):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
     if creator.avatar_path and (settings.media_dir / creator.avatar_path).is_file():
         path = _resolve(settings.media_dir, creator.avatar_path)
         # A day, not a week: a creator's picture can be replaced under the same URL.

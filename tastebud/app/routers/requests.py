@@ -31,7 +31,7 @@ from app.schemas.media import (
     WatchIn,
     WatchPatch,
 )
-from app.services import follows, scope, sources, visibility
+from app.services import follows, scope, sources, taste, visibility
 
 # require_requester runs first so guests get 401 and users 403 before any CSRF check.
 router = APIRouter(
@@ -100,15 +100,17 @@ def fetch_more(
     The URL is built from the source's creator or tag suffix, like a watch. Videos
     already in the library are skipped.
     """
+    # Only creators and tags the user can see (the answer names them in its URL).
+    rule = None if user.is_super_admin else visibility.rule_for(db, user)
     if body.kind == "creator":
         creator = db.get(Creator, body.id)
-        if creator is None:
+        if creator is None or (rule is not None and creator.is_hidden):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")
         source = _usable_source(db, user, creator.source_id)
         name = creator.handle or creator.name
     else:
         tag = db.get(Tag, body.id)
-        if tag is None:
+        if tag is None or (rule is not None and not taste.is_visible(db, rule, "tag", tag.id)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Tag not found.")
         source = _usable_source(db, user, body.source_id)
         name = tag.name
@@ -227,7 +229,11 @@ def check_watch(watch_id: int, db: DbDep, user: RequesterDep, importer: Importer
 
 @router.get("/follows", response_model=list[FollowedOut])
 def list_follows(db: DbDep, user: RequesterDep) -> list[FollowedOut]:
-    """The creators you follow, latest first."""
+    """The creators you follow, latest first (ones you can no longer see are left out)."""
+    followed = follows.list_followed(db, user.id)
+    seen = {c.id for c, _ in followed}
+    if not user.is_super_admin:
+        seen = taste.visible_ids(db, visibility.rule_for(db, user), "creator", seen)
     return [
         FollowedOut(
             id=c.id,
@@ -238,6 +244,7 @@ def list_follows(db: DbDep, user: RequesterDep) -> list[FollowedOut]:
             followed_at=f.created_at,
         )
         for c, f in follows.list_followed(db, user.id)
+        if c.id in seen
     ]
 
 
@@ -250,7 +257,11 @@ def follow_creator(
     creator = db.get(Creator, creator_id)
     source = db.get(Source, creator.source_id) if creator else None
     visible = source is not None and (
-        user.is_super_admin or visibility.rule_for(db, user).allows(source.id)
+        user.is_super_admin
+        or (
+            not (creator is not None and creator.is_hidden)
+            and visibility.rule_for(db, user).allows(source.id)
+        )
     )
     if creator is None or source is None or not visible:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")

@@ -420,8 +420,12 @@ def get_scores(
         .join(model, model.id == Score.entity_id)
         .where(Score.user_id == user.id, Score.entity_type == type)
         .order_by(Score.score.desc(), (Score.likes + Score.dislikes).desc())
-        .limit(max(1, min(limit, 500)))
+    ).all()
+    # Only creators and tags you can still see by name.
+    seen = taste.visible_ids(
+        db, visibility.rule_for(db, user), type, [score.entity_id for score, _ in rows]
     )
+    rows = [row for row in rows if row[0].entity_id in seen][: max(1, min(limit, 500))]
     return [
         ScoreOut(
             entity_type=type,

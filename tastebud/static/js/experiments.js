@@ -219,6 +219,50 @@ function hideLock() {
   if (!lock) return;
   lock.remove();
   lock = null;
+  restMessage = null;
+}
+
+// The "Time's up" screen: a heading and a line, one picked at random each time it opens
+// (never the same as last time on this device).
+const REST_MESSAGES = [
+  ["Time's up", "Tastebud is resting. Go and cook something!"],
+  ["That's a wrap", "The feed's having a lie-down. Your kitchen isn't."],
+  ["Pens down", "Time to stop watching and start chopping."],
+  ["Kitchen's open", "You've seen enough recipes for now. Go make one."],
+  ["Screens off, stove on", "That last video won't cook itself."],
+  ["Out of time", "The best recipe is the one you actually make."],
+  ["Break time", "Stretch your legs. Maybe in the direction of the fridge."],
+  ["Time's up", "Somewhere a pan is waiting for you."],
+  ["Let it rest", "Like a good steak, Tastebud needs a rest too."],
+  ["All done for now", "Go and see what's in the pantry."],
+  ["Enough scrolling", "Your chopping board misses you."],
+  ["Time for real food", "The videos will still be here. Dinner might not."],
+  ["Step away from the feed", "Nobody ever regretted making a cuppa."],
+  ["Time's up", "Pick one thing you saw and give it a go."],
+  ["Resting", "Tastebud is simmering on low. Back soon."],
+  ["Off you go", "Go get some fresh air. Or some fresh herbs."],
+  ["That's your lot", "Have a glass of water. Chef's orders."],
+  ["Last call", "The kitchen's calling, and it's not on mute."],
+  ["Time to cook", "Watching someone else cook doesn't count as dinner."],
+  ["Phew", "That was a lot of food. Time to digest it."],
+  ["Proving", "Like good dough, you need some time to rise. Back soon."],
+  ["Time's up", "Write down one recipe you want to try this week."],
+  ["Taking five", "Tastebud's on a smoko. Back shortly."],
+  ["Bon appetit", "Now go and make something worth watching."],
+];
+const LAST_REST_KEY = "tastebud.restMessage";
+let restMessage = null;
+
+function pickRestMessage() {
+  const last = Number(localStorage.getItem(LAST_REST_KEY));
+  let index = Math.floor(Math.random() * REST_MESSAGES.length);
+  if (index === last) index = (index + 1 + Math.floor(Math.random() * (REST_MESSAGES.length - 1))) % REST_MESSAGES.length;
+  try {
+    localStorage.setItem(LAST_REST_KEY, String(index));
+  } catch {
+    // private mode: fine
+  }
+  return REST_MESSAGES[index];
 }
 
 function renderLock() {
@@ -229,12 +273,15 @@ function renderLock() {
 
 function renderCooldown() {
   const until = untilMs();
+  // Picked once when the screen opens, so it doesn't change while it's showing.
+  restMessage ||= pickRestMessage();
+  const [title, line] = restMessage;
   lock.replaceChildren(
     el(
       "div",
       { className: "timed-box" },
-      el("h2", {}, "Time's up"),
-      el("p", { className: "muted" }, "Tastebud is resting. Go and cook something!"),
+      el("h2", {}, title),
+      el("p", { className: "muted" }, line),
       el("div", { className: "timed-big", "data-countdown": "" }, clock(until - serverNow())),
       el("p", { className: "muted small" }, `Back at ${TIME_FORMAT.format(new Date(until - offset))}.`),
       el("button", { type: "button", className: "button small", onClick: () => hooks.logout?.() }, "Log out"),
@@ -248,6 +295,7 @@ function renderCountdown() {
 }
 
 function renderPicker() {
+  restMessage = null; // the next "Time's up" gets a new one
   const max = data.timer_max_minutes;
   const last = Number(localStorage.getItem(LAST_TIMER_KEY)) || 15;
   const range = el("input", { type: "range", min: 1, max, step: 1, value: Math.min(last, max), "aria-label": "Minutes" });

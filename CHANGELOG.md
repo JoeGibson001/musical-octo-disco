@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.51 - 11 Dec 2026
+
+- Timed mode's "Time's up" screen picks one of 24 headings and messages at random each time it opens (never the same one twice in a row on a device).
+
 ## 0.1.50 - 11 Dec 2026
 
 - New Stats screen (burger > Stats): your week, month, year or all time, and earlier ones. Totals (videos seen, watch time, likes, dislikes, like rate, recipes judged, favourites, saves, follows, obsessions, matches, active days) compared with the same stretch of the period before, a chart over the period, your habits and streaks, and your top creators, tags, moods, obsessions and most popular likes. Tap any of them to open its feed.

@@ -168,7 +168,8 @@ def get_feed(
     Main feed (no filter): unwatched videos, ranked. For the next page, call again
     with exclude = the ids you already have (comma separated).
     Filtered feeds include watched videos; pass next_cursor back for the next page.
-    filter = 'creator:<id>', 'tag:<id>', 'source:<id>', or for logged-in users
+    filter = 'creator:<id>', 'tag:<id>', 'source:<id>', 'search:c<id>,t<id>,...' (a creator
+    and/or tags, all on the video; only unwatched unless it ends ',all'), or for logged-in users
     'collection:<id>', 'mood:<id>', 'disliked' or 'history'.
     Collections and moods use their stored sort and only-new switch; sort, new_only and
     seed (for shuffle) override them. Only-new feeds page by exclusion (next_cursor

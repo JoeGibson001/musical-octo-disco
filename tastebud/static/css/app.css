@@ -2390,3 +2390,35 @@ body.recipe-mode #mute {
 .taste-when {
   grid-column: 1 / -1;
 }
+
+/* Search: pick a creator and tags, then Show. */
+.search-picks {
+  margin: 0.5rem 0 0;
+}
+
+.search-picks .pick-chip {
+  cursor: pointer;
+}
+
+.search-row.selected {
+  border-color: var(--accent);
+  background: rgba(230, 57, 70, 0.25);
+}
+
+.search-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding: 0.6rem 0 0.2rem;
+  background: var(--surface);
+}
+
+.search-footer .toggle {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.9rem;
+}

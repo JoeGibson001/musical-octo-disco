@@ -278,9 +278,10 @@ $("menu-button").addEventListener("click", () => {
 
 // --- routing -------------------------------------------------------------------------
 
-const FILTER = "((?:creator|tag|source|collection|mood):\\d+|history|disliked)";
+// search:c12,t3,t5 = a creator and tags from Search, all of them on it (',all': seen ones too).
+const FILTER = "((?:creator|tag|source|collection|mood):\\d+|search:[a-z0-9,]+|history|disliked)";
 // The recipe feed also takes the linked-account feeds.
-const RECIPE_FILTER = "((?:creator|tag|source|collection|mood|match|partner):\\d+|history|disliked)";
+const RECIPE_FILTER = "((?:creator|tag|source|collection|mood|match|partner):\\d+|search:[a-z0-9,]+|history|disliked)";
 
 function routeFromHash() {
   const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${RECIPE_FILTER}|category:(\\d+)))?$`));
@@ -351,11 +352,12 @@ function route() {
     lookForMatches();
   } else {
     player.start(filter);
-    if (filter?.startsWith("creator:")) fetchCreator(filter);
+    const creator = filter?.match(/^(?:creator:|search:c)(\d+)(?:,all)?$/);
+    if (creator) fetchCreator(filter, Number(creator[1]));
   }
 }
 
-// Opening a creator's videos asks the importer for more of them (signed in only; the
+// Opening a creator's videos (or a search for just them) asks the importer for more of them (signed in only; the
 // server skips it if one ran a few minutes ago), and new ones join the feed as they
 // arrive, until the fetch is over or you leave the feed.
 const FETCH_POLL_MS = 4000;
@@ -378,10 +380,9 @@ function hideFetchPill() {
   $("fetch-pill").hidden = true;
 }
 
-async function fetchCreator(filter) {
+async function fetchCreator(filter, id) {
   const token = ++creatorFetch;
   if (!state.user) return;
-  const id = Number(filter.slice("creator:".length));
   const here = () => token === creatorFetch && state.mode === "videos" && state.filter === filter;
   const running = (status) => status === "queued" || status === "running";
   const who = () => $("filter-title").textContent.trim() || "this creator";
@@ -461,9 +462,18 @@ function openSave(item) {
   openAddToCollection(item);
 }
 
-// An empty collection or mood feed: say so when it only shows new ones.
+// An empty collection, mood or search feed: say so when it only shows new ones.
 function filteredEmpty() {
   if (!state.newOnly) return el("p", {}, "Nothing here yet.");
+  if (state.filter?.startsWith("search:")) {
+    return el(
+      "div",
+      {},
+      el("p", {}, "Nothing new here."),
+      el("p", { className: "muted small" }, "To see the ones you've already seen too, search again with 'Only new' off."),
+      el("button", { type: "button", className: "button primary", onClick: openSearchSheet }, "Search again"),
+    );
+  }
   return el(
     "div",
     {},

@@ -29,7 +29,7 @@ class CollectionOut(BaseModel):
     # Recipes in it (count is videos).
     recipe_count: int = 0
     # Its feed: the sort and whether it shows only new (unwatched / unjudged) ones.
-    feed_sort: FeedSort = "added"
+    feed_sort: FeedSort = "shuffle"
     new_only: bool = False
 
 
@@ -64,7 +64,7 @@ class MoodIn(BaseModel):
     icon: str = Field(default="", max_length=16)
     rules: list[RuleIn] = Field(default_factory=list, max_length=100)
     feed_sort: FeedSort | None = None
-    new_only: bool = False
+    new_only: bool = True
     # "exclude": everything except these creators and tags.
     mode: Literal["include", "exclude"] = "include"
 
@@ -89,7 +89,7 @@ class MoodOut(BaseModel):
     sort_order: int
     rules: list[RuleOut]
     feed_sort: FeedSort = "popular"
-    new_only: bool = False
+    new_only: bool = True
     # Like collections: how many videos and recipes you can see in it, and a cover (the
     # thumbnail of its most popular video, or recipe when it has no videos).
     count: int = 0

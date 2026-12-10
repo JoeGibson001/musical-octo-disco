@@ -227,9 +227,11 @@ def test_mood_crud_and_feed(
     assert ids(feed) == [curry, andy, pie]
     assert feed.json()["title"] == "\U0001f372 Comfort food"
 
-    # Watched videos stay in moods.
+    # Moods show only new videos by default; with that off, watched ones stay in.
     verdict(user_client, curry, "dislike")
-    assert curry in ids(user_client.get("/api/v1/feed", params={"filter": f"mood:{mood['id']}"}))
+    params = {"filter": f"mood:{mood['id']}"}
+    assert curry not in ids(user_client.get("/api/v1/feed", params=params))
+    assert curry in ids(user_client.get("/api/v1/feed", params={**params, "new_only": "false"}))
 
     changed = user_client.patch(
         f"/api/v1/moods/{mood['id']}",

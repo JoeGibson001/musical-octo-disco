@@ -58,11 +58,13 @@ def test_collection_sorts(app: FastAPI, admin_client: TestClient, settings: Sett
         add_to(admin_client, c["id"], video_id)
     flt = f"filter=collection:{c['id']}"
 
-    # Default: recently added first.
-    assert c["feed_sort"] == "added" and c["new_only"] is False
+    # Default: shuffled.
+    assert c["feed_sort"] == "shuffle" and c["new_only"] is False
     body = admin_client.get(f"/api/v1/feed?{flt}").json()
-    assert [v["id"] for v in body["items"]] == [mid, old, big]
-    assert body["sort"] == "added" and body["new_only"] is False
+    assert body["sort"] == "shuffle" and body["new_only"] is False
+    # Recently added first.
+    assert patch_collection(admin_client, c["id"], feed_sort="added")["feed_sort"] == "added"
+    assert videos(admin_client, flt) == [mid, old, big]
 
     assert patch_collection(admin_client, c["id"], feed_sort="popular")["feed_sort"] == "popular"
     assert videos(admin_client, flt)[0] == big
@@ -142,11 +144,13 @@ def test_mood_sorts_and_only_new(
     )
     assert response.status_code == 201, response.text
     mood = response.json()
-    assert mood["feed_sort"] == "newest" and mood["new_only"] is False
+    # Only new ones by default.
+    assert mood["feed_sort"] == "newest" and mood["new_only"] is True
+    url = f"/api/v1/moods/{mood['id']}"
+    admin_client.patch(url, json={"new_only": False}, headers=csrf(admin_client))
     flt = f"filter=mood:{mood['id']}"
     assert videos(admin_client, flt) == [small, big]
 
-    url = f"/api/v1/moods/{mood['id']}"
     patched = admin_client.patch(url, json={"feed_sort": "popular"}, headers=csrf(admin_client))
     assert patched.json()["feed_sort"] == "popular"
     assert videos(admin_client, flt) == [big, small]

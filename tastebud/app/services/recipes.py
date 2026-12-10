@@ -63,6 +63,7 @@ from app.services.feed import (
     MORE,
     PAGE_SIZE,
     PERSONAL_KINDS,
+    SEARCH,
     FeedFilter,
     FeedNotFoundError,
     FeedView,
@@ -412,6 +413,11 @@ def filtered_feed(
         query = query.where(Recipe.tags.any(Tag.id == flt.id))
     elif flt.kind == "source":
         query = query.where(Recipe.source_id == flt.id)
+    elif flt.kind == SEARCH:
+        if flt.id:
+            query = query.where(Recipe.creator_id == flt.id)
+        for tag_id in flt.tags:
+            query = query.where(Recipe.tags.any(Tag.id == tag_id))
     elif flt.kind == "collection":
         assert user is not None
         try:
@@ -474,8 +480,10 @@ def filtered_feed(
         if flt.kind == "disliked":
             query = query.where(RecipeVerdict.value == DISLIKE)
         order = (RecipeVerdict.updated_at.desc(), Recipe.id.desc())
-    if view is not None and view.new_only and user is not None:
-        query = query.where(Recipe.id.not_in(judged_ids(user.id)))
+    if view is not None and view.new_only:
+        # Guests (search only): what they've seen is in the browser, sent as exclude.
+        if user is not None:
+            query = query.where(Recipe.id.not_in(judged_ids(user.id)))
         if exclude:
             query = query.where(Recipe.id.not_in(exclude))
         rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))

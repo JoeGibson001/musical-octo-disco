@@ -65,6 +65,7 @@ def ensure_following(db: Session, user_id: int) -> Mood:
         name=name,
         icon="",
         kind=MOOD_FOLLOWING,
+        new_only=True,
         sort_order=(first if first is not None else 1) - 1,
     )
     db.add(mood)
@@ -149,7 +150,7 @@ def create_mood(
     icon: str = "",
     rules: Iterable[tuple[str, int]] = (),
     feed_sort: str | None = None,
-    new_only: bool = False,
+    new_only: bool = True,
     mode: str | None = None,
 ) -> Mood:
     _check_sort(feed_sort)

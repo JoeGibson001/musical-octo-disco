@@ -114,9 +114,13 @@ export class RecipeDeck {
     if (this.filter) {
       params.set("filter", this.filter);
       params.set("seed", this.seed);
-      // "more": an only-new collection or mood, paged by exclusion.
-      if (!first && this.nextCursor === "more") params.set("exclude", this.items.map((r) => r.id).slice(-450).join(","));
-      else if (!first && this.nextCursor) params.set("cursor", this.nextCursor);
+      // "more": an only-new collection, mood or search, paged by exclusion. A guest's
+      // search also leaves out what they've seen on this device.
+      const seen = this.filter.startsWith("search:") && !this.user ? guestSeen.list().slice(-300) : [];
+      if ((!first && this.nextCursor === "more") || (first && seen.length)) {
+        const have = first ? [] : this.items.map((r) => r.id);
+        params.set("exclude", [...new Set([...have, ...seen])].slice(-450).join(","));
+      } else if (!first && this.nextCursor) params.set("cursor", this.nextCursor);
     } else {
       const have = this.items.map((r) => r.id);
       const seen = this.user ? [] : guestSeen.list().slice(-300);

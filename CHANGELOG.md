@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.48 - 11 Dec 2026
+
+- Search can pick one creator and any number of tags, then Show opens a feed of what has all of them (`search:c12,t3,t5`). It shows only videos you haven't watched and recipes you haven't judged, unless you turn Only new off.
+- New moods show only new ones by default (existing moods keep their setting), and collections shuffle by default (ones you set a sort for keep it).
+
 ## 0.1.47 - 10 Dec 2026
 
 - More places that could name creators and tags you can't see now leave them out: Taste scores, the list of creators you follow, and "Fetch more" (a tag or hidden creator you can't see answers "not found" instead of naming it in the import URL). Follow refuses hidden creators, and a hidden creator's picture is only shown to admins.

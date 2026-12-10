@@ -100,7 +100,7 @@ class Collection(Base):
     name: Mapped[str] = mapped_column(String(100))
     kind: Mapped[str] = mapped_column(String(16), default=COLLECTION_CUSTOM)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
-    # How its feed is shown: a sort (None = the default, recently added) and whether
+    # How its feed is shown: a sort (None = the default, shuffle) and whether
     # it shows only videos you haven't watched and recipes you haven't judged.
     feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)
     new_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
@@ -146,7 +146,7 @@ class Mood(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     # Feed sort (None = the default, most popular) and only-new switch.
     feed_sort: Mapped[str | None] = mapped_column(String(16), nullable=True)
-    new_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    new_only: Mapped[bool] = mapped_column(Boolean, default=True, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     rules: Mapped[list[MoodRule]] = relationship(

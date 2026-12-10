@@ -69,7 +69,9 @@ const SORT_LABELS = {
   oldest: "Oldest first",
   shuffle: "Shuffle",
 };
-const DEFAULT_SORTS = { collection: "added", mood: "popular" };
+const DEFAULT_SORTS = { collection: "shuffle", mood: "popular" };
+// Moods show only new ones unless you say otherwise; collections show everything.
+const DEFAULT_NEW_ONLY = { collection: false, mood: true };
 
 /** A sort select and an only-new switch. onChange({feed_sort} or {new_only}) fires as
  * they change; node.value() gives both. */
@@ -113,7 +115,8 @@ function feedSettings({ kind, sort, newOnly, showNewOnly = true, onChange }) {
 
 /** "Newest first · only new", or "" for the defaults. */
 function viewSummary(kind, sort, newOnly) {
-  return [sort && sort !== DEFAULT_SORTS[kind] ? SORT_LABELS[sort] : null, newOnly ? "only new" : null]
+  const seen = Boolean(newOnly) === DEFAULT_NEW_ONLY[kind] ? null : newOnly ? "only new" : "seen ones too";
+  return [sort && sort !== DEFAULT_SORTS[kind] ? SORT_LABELS[sort] : null, seen]
     .filter(Boolean)
     .join(" · ");
 }
@@ -510,7 +513,7 @@ function openMoodEditor(mood, done) {
   const search = el("input", { type: "search", placeholder: "Find a tag or creator", autocomplete: "off" });
   const results = el("div", { className: "chips results" });
   const error = el("p", { className: "error", role: "alert" });
-  const settings = feedSettings({ kind: "mood", sort: mood?.feed_sort || "popular", newOnly: mood?.new_only });
+  const settings = feedSettings({ kind: "mood", sort: mood?.feed_sort || "popular", newOnly: mood ? mood.new_only : DEFAULT_NEW_ONLY.mood });
   const mode = el(
     "select",
     { "aria-label": "Which videos and recipes" },
@@ -778,8 +781,21 @@ export function openTaste({ openFeed, videos = true }) {
 
 // --- search -------------------------------------------------------------------------------
 
-/** Search creators and tags by name (only ones on videos or recipes the viewer can see),
- * and open the feed of one. Before you type, the ones with the most come first. */
+/** The filter string for a search: 'search:c12,t3,t5' (',all' with watched ones too). */
+export function searchFilter(picked, newOnly) {
+  const creator = picked.find((e) => e.entity_type === "creator");
+  const parts = [
+    ...(creator ? [`c${creator.id}`] : []),
+    ...picked.filter((e) => e.entity_type === "tag").map((e) => `t${e.id}`),
+  ];
+  if (!newOnly) parts.push("all");
+  return `search:${parts.join(",")}`;
+}
+
+/** Search creators and tags by name (only ones on videos or recipes the viewer can see).
+ * Tap to pick one creator and any number of tags, then Show opens a feed of what has all
+ * of them: only new ones (unwatched videos, unjudged recipes) unless Only new is off.
+ * Before you type, the ones with the most come first. */
 export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = false }) {
   const input = el("input", {
     type: "search",
@@ -789,13 +805,50 @@ export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = f
     enterKeyHint: "search",
     "aria-label": "Search creators and tags",
   });
+  const picks = el("div", { className: "chips search-picks" });
   const creators = el("div", { className: "taste-list" });
   const tags = el("div", { className: "taste-list" });
   const creatorHead = el("h3", {}, videos ? "Creators" : "Authors");
   const tagHead = el("h3", {}, "Tags");
   const status = el("p", { className: "muted small" }, "Searching...");
-  const body = el("div", { className: "library search-sheet" }, input, status, creatorHead, creators, tagHead, tags);
+  const newOnly = el("input", { type: "checkbox", role: "switch", checked: true });
+  const show = el("button", { type: "button", className: "button primary", disabled: true, onClick: () => open() }, "Show");
+  const footer = el(
+    "div",
+    { className: "search-footer" },
+    el(
+      "label",
+      { className: "toggle" },
+      el(
+        "span",
+        {},
+        el("span", { className: "toggle-label" }, "Only new"),
+        el("span", { className: "muted small" }, videos ? "Leave out videos you've watched and recipes you've judged" : "Leave out recipes you've judged"),
+      ),
+      newOnly,
+    ),
+    show,
+  );
+  const hint = el("p", { className: "muted small" }, `Pick ${videos ? "a creator" : "an author"} and any number of tags: you'll see what has all of them.`);
+  const body = el(
+    "div",
+    { className: "library search-sheet" },
+    input,
+    picks,
+    hint,
+    status,
+    creatorHead,
+    creators,
+    tagHead,
+    tags,
+    footer,
+  );
   const overlay = openOverlay({ title: "Search", body });
+
+  // What's picked, in the order picked (at most one creator).
+  let picked = [];
+  const key = (e) => `${e.entity_type}:${e.id}`;
+  const isPicked = (e) => picked.some((p) => key(p) === key(e));
 
   function counts(e) {
     const parts = [];
@@ -804,27 +857,65 @@ export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = f
     return parts.join(", ");
   }
 
-  function open(e) {
-    const filter = `${e.entity_type}:${e.id}`;
+  const label = (e) => (e.entity_type === "tag" ? `#${e.name}` : e.name);
+
+  function toggle(e) {
+    if (isPicked(e)) picked = picked.filter((p) => key(p) !== key(e));
+    else if (e.entity_type === "tag" && picked.filter((p) => p.entity_type === "tag").length >= 10) {
+      toast("That's as many tags as one search takes.");
+    } else {
+      // One creator at a time: a new one takes the place of the last.
+      if (e.entity_type === "creator") picked = picked.filter((p) => p.entity_type !== "creator");
+      picked.push(e);
+    }
+    renderPicks();
+  }
+
+  function renderPicks() {
+    picks.replaceChildren(
+      ...picked.map((e) =>
+        el(
+          "button",
+          { type: "button", className: "chip chip-remove pick-chip", "aria-label": `Remove ${label(e)}`, onClick: () => toggle(e) },
+          label(e),
+          el("span", { className: "muted", "aria-hidden": "true" }, "x"),
+        ),
+      ),
+    );
+    picks.hidden = !picked.length;
+    hint.hidden = Boolean(picked.length);
+    show.disabled = !picked.length;
+    for (const button of body.querySelectorAll(".taste-open")) {
+      const on = picked.some((p) => key(p) === button.dataset.key);
+      button.classList.toggle("selected", on);
+      button.setAttribute("aria-pressed", String(on));
+    }
+  }
+
+  function open() {
+    if (!picked.length) return;
+    const filter = searchFilter(picked, newOnly.checked);
     overlay.close();
-    const hasVideos = videos && e.video_count > 0;
-    if (!hasVideos || (inRecipes && e.recipe_count > 0)) openRecipes(filter);
+    // Videos unless you're on the recipes, they're off, or what's picked has no videos.
+    const hasVideos = videos && picked.every((e) => e.video_count > 0);
+    const hasRecipes = picked.every((e) => e.recipe_count > 0);
+    if (!hasVideos || (inRecipes && hasRecipes)) openRecipes(filter);
     else openFeed(filter);
   }
 
   function row(e) {
-    const name = e.entity_type === "tag" ? `#${e.name}` : e.name;
     const handle = e.entity_type === "creator" && e.handle && e.handle !== e.name ? ` @${e.handle}` : "";
     return el(
       "button",
-      { type: "button", className: "taste-open", onClick: () => open(e) },
-      el("span", { className: "taste-name" }, name, el("span", { className: "muted" }, handle)),
+      { type: "button", className: "taste-open search-row", "data-key": key(e), "aria-pressed": "false", onClick: () => toggle(e) },
+      el("span", { className: "taste-name" }, label(e), el("span", { className: "muted" }, handle)),
       el("span", { className: "muted small" }, counts(e)),
     );
   }
 
   let timer = null;
   let seq = 0;
+  let first = null;
   async function find() {
     const q = input.value.trim().replace(/^[@#]/, "");
     const mine = ++seq;
@@ -836,10 +927,12 @@ export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = f
       if (mine !== seq) return;
       creators.replaceChildren(...foundCreators.map(row));
       tags.replaceChildren(...foundTags.map(row));
+      first = foundCreators[0] || foundTags[0] || null;
       creatorHead.hidden = !foundCreators.length;
       tagHead.hidden = !foundTags.length;
       status.hidden = Boolean(foundCreators.length || foundTags.length);
       status.textContent = q ? "Nothing matches." : "Nothing to search yet.";
+      renderPicks();
     } catch (err) {
       if (mine !== seq) return;
       status.hidden = false;
@@ -850,12 +943,21 @@ export function openSearch({ openFeed, openRecipes, videos = true, inRecipes = f
     clearTimeout(timer);
     timer = setTimeout(find, 200);
   });
+  // Enter picks the first result (and clears the box for the next); on an empty box it
+  // shows what's picked.
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    const first = body.querySelector(".taste-open");
-    first?.click();
+    if (input.value.trim() && first) {
+      if (!isPicked(first)) toggle(first);
+      input.value = "";
+      clearTimeout(timer);
+      find();
+    } else {
+      open();
+    }
   });
+  renderPicks();
   find();
   setTimeout(() => input.focus(), 60);
 }

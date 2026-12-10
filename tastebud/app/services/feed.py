@@ -9,7 +9,8 @@ which adds recent ones to the exclusions).
 Filtered feeds show watched videos too, paged with an offset cursor:
 
 - creator, tag, source, mood: most popular first
-- collection: most recently added first
+- collection: shuffled (or as its settings say)
+- search: a creator and/or tags, all of them on it; only unwatched ones by default
 - disliked, history: most recent first (history = watched videos)
 
 Collections, moods, disliked and history belong to a user, so guests can't open
@@ -54,6 +55,10 @@ from app.services import (
 )
 
 ID_KINDS = ("creator", "tag", "source", "collection", "mood")
+# Search: a creator and/or tags, every one of them on the video ('search:c12,t3,t5').
+# Only unwatched videos (unjudged recipes) unless it ends ',all'.
+SEARCH = "search"
+MAX_SEARCH_TAGS = 10
 HISTORY_KINDS = ("disliked", "history")
 # Recipe feeds only: recipes you and a linked account both like, and ones they like
 # that you haven't judged yet (the id is the other user's).
@@ -84,11 +89,24 @@ class FeedNotFoundError(LookupError):
 
 @dataclass(frozen=True)
 class FeedFilter:
+    """id: the creator, tag, source... For search, id is the creator (0 for none), tags
+    the tags (all of them must be on it) and everything: watched ones too."""
+
     kind: str
     id: int
+    tags: tuple[int, ...] = ()
+    everything: bool = False
 
     def __str__(self) -> str:
-        return self.kind if self.kind in HISTORY_KINDS else f"{self.kind}:{self.id}"
+        if self.kind in HISTORY_KINDS:
+            return self.kind
+        if self.kind == SEARCH:
+            parts = [f"c{self.id}"] if self.id else []
+            parts += [f"t{t}" for t in self.tags]
+            if self.everything:
+                parts.append("all")
+            return f"{SEARCH}:{','.join(parts)}"
+        return f"{self.kind}:{self.id}"
 
 
 # How a collection or mood feed is shown (stored on it, or overridden per request).
@@ -99,7 +117,7 @@ SORT_OLDEST = "oldest"
 SORT_SHUFFLE = "shuffle"
 SORTS = (SORT_ADDED, SORT_POPULAR, SORT_NEWEST, SORT_OLDEST, SORT_SHUFFLE)
 VIEW_KINDS = ("collection", "mood")
-DEFAULT_SORT = {"collection": SORT_ADDED, "mood": SORT_POPULAR}
+DEFAULT_SORT = {"collection": SORT_SHUFFLE, "mood": SORT_POPULAR, SEARCH: SORT_POPULAR}
 _SHUFFLE_MULTIPLIER = 2654435761
 _SHUFFLE_MODULUS = 4294967291
 
@@ -154,17 +172,44 @@ def view_order(
 
 
 def parse_filter(raw: str | None, extra_kinds: tuple[str, ...] = ()) -> FeedFilter | None:
-    """'creator:12', 'tag:3', 'source:1', 'collection:4', 'mood:2', 'disliked' or
-    'history'. Empty means the main feed. extra_kinds: more id kinds this feed takes
+    """'creator:12', 'tag:3', 'source:1', 'collection:4', 'mood:2', 'search:c12,t3',
+    'disliked' or 'history'. Empty means the main feed. extra_kinds: more id kinds this feed takes
     (the recipe feed: LINK_KINDS)."""
     if not raw:
         return None
     if raw in HISTORY_KINDS:
         return FeedFilter(raw, 0)
     kind, _, value = raw.partition(":")
+    if kind == SEARCH:
+        return _parse_search(raw, value)
     if kind not in (*ID_KINDS, *extra_kinds) or not value.isdigit() or len(value) > 9:
         raise FeedError(f"Unknown filter {raw!r}.")
     return FeedFilter(kind, int(value))
+
+
+def _parse_search(raw: str, value: str) -> FeedFilter:
+    """'c12,t3,t5' (and ',all'): at most one creator, at least one of anything."""
+    creator = 0
+    tags: list[int] = []
+    everything = False
+    for part in value.split(","):
+        if part == "all":
+            everything = True
+            continue
+        kind, number = part[:1], part[1:]
+        if kind not in ("c", "t") or not number.isdigit() or len(number) > 9 or not int(number):
+            raise FeedError(f"Unknown filter {raw!r}.")
+        if kind == "c":
+            if creator and creator != int(number):
+                raise FeedError("Search for one creator at a time.")
+            creator = int(number)
+        elif int(number) not in tags:
+            tags.append(int(number))
+    if not creator and not tags:
+        raise FeedError(f"Unknown filter {raw!r}.")
+    if len(tags) > MAX_SEARCH_TAGS:
+        raise FeedError(f"Search for at most {MAX_SEARCH_TAGS} tags.")
+    return FeedFilter(SEARCH, creator, tuple(tags), everything)
 
 
 def decode_cursor(cursor: str | None) -> int:
@@ -323,6 +368,11 @@ def filtered_feed(
         query = query.where(Video.tags.any(Tag.id == flt.id))
     elif flt.kind == "source":
         query = query.where(Video.source_id == flt.id)
+    elif flt.kind == SEARCH:
+        if flt.id:
+            query = query.where(Video.creator_id == flt.id)
+        for tag_id in flt.tags:
+            query = query.where(Video.tags.any(Tag.id == tag_id))
     elif flt.kind == "collection":
         assert user is not None
         try:
@@ -363,8 +413,10 @@ def filtered_feed(
             func.coalesce(Verdict.updated_at, View.last_viewed_at),
         )
         order = (seen.desc(), Video.id.desc())
-    if view is not None and view.new_only and user is not None:
-        query = query.where(Video.id.not_in(verdicts.watched_video_ids(user.id, settings)))
+    if view is not None and view.new_only:
+        # Guests (search only): what they've watched is in the browser, sent as exclude.
+        if user is not None:
+            query = query.where(Video.id.not_in(verdicts.watched_video_ids(user.id, settings)))
         if exclude:
             query = query.where(Video.id.not_in(exclude))
         rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))
@@ -410,7 +462,10 @@ def view_for_filter(
     seed: int = 0,
 ) -> FeedView | None:
     """The view for a collection or mood feed (its stored settings, with any request
-    overrides). None for other feeds. Raises FeedNotFoundError if it isn't yours."""
+    overrides), or a search (only new unless it says all). None for other feeds. Raises
+    FeedNotFoundError if it isn't yours."""
+    if flt is not None and flt.kind == SEARCH:
+        return resolve_view(SEARCH, None, not flt.everything, sort, new_only, seed)
     if flt is None or flt.kind not in VIEW_KINDS:
         return None
     if user is None:

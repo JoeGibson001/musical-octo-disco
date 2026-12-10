@@ -238,7 +238,14 @@ def feed_title(
 ) -> str | None:
     """A filtered feed's title: the creator's, tag's, source's, mood's or collection's
     name. None for a creator, tag or source the viewer can't see, so a feed link never
-    reveals a name they shouldn't know. (Moods and collections are already their own.)"""
+    reveals a name they shouldn't know. (Moods and collections are already their own.)
+    A search: the names of the ones they can see, joined with ' + '."""
+    if flt.kind == "search":
+        parts = [(ENTITY_TAG, tag_id) for tag_id in flt.tags]
+        if flt.id:
+            parts.insert(0, (ENTITY_CREATOR, flt.id))
+        names = [feed_title(db, rule, type(flt)(kind, eid), models) for kind, eid in parts]
+        return " + ".join(n for n in names if n) or None
     if flt.kind in (ENTITY_CREATOR, ENTITY_TAG) and not is_visible(db, rule, flt.kind, flt.id):
         return None
     if flt.kind == "source" and not rule.allows(flt.id):

@@ -1029,7 +1029,14 @@ async function logout() {
   } catch {
     // the session is gone either way
   }
-  setMe({ user: null, version: state.version });
+  // Ask again what a guest may see (guests may have videos off).
+  let me = { user: null, version: state.version, videos: false };
+  try {
+    me = await api("GET", "/auth/me");
+  } catch {
+    // offline: assume the least
+  }
+  setMe(me.user ? { ...me, user: null, videos: false } : me);
   toast("Logged out.");
   goHome();
 }
@@ -1189,8 +1196,10 @@ document.addEventListener("keydown", (event) => {
 
 function setMe(me) {
   if (state.user?.id !== me.user?.id) {
+    // Another account (or logged out): nothing loaded for the last one may stay, not
+    // even the main feed kept aside or the videos still buffered in the player.
     state.lastVerdict = null;
-    player.forgetMain();
+    player.stop(false);
     lastMatchCheck = 0;
   }
   state.user = me.user;

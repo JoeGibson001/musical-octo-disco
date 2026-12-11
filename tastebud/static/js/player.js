@@ -128,9 +128,12 @@ export class Player {
 
   // --- loading -------------------------------------------------------------
 
-  /** Stop and empty the feed (the recipe feed is showing instead). */
-  stop() {
-    this.keepMain();
+  /** Stop and empty the feed (the recipe feed is showing instead). keep: put the main
+   * feed aside to come back to; off when the account changes (nothing of theirs stays). */
+  stop(keep = true) {
+    if (keep) this.keepMain();
+    else this.forgetMain();
+    this.filter = null;
     this.generation += 1;
     for (const slide of this.slides) this.unload(slide);
     this.root.replaceChildren();

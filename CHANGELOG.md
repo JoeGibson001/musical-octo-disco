@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.60 - 11 Dec 2026
+
+- Logging out (or changing account) now empties the video player completely: the feed you were on, and the one kept aside, can't be reopened or played as a guest any more.
+- After logging out, the app asks the server what guests may see, so the Videos tile and menu item only show when guests are allowed videos.
+
 ## 0.1.59 - 11 Dec 2026
 
 - Fixed a stray "null" on the Date ideas "Your area and trips" sheet (no linked accounts' areas, or no trips yet) and on Stats (an empty list, or Obsessions with videos off).

@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.55 - 11 Dec 2026
+
+- The Unraid compose file now passes the Jellyfin settings, the Claude API key and model, and `REQUEST_IMPORT_LIMIT` to the containers (they only reached local Docker before). New `deploy/unraid/.env.example` lists every setting the Unraid stack's .env can hold.
+
 ## 0.1.54 - 11 Dec 2026
 
 - New landing page: the app opens on tiles for Videos, Recipes, Movies & TV and Date ideas instead of going straight into a feed. The video feed moved to `#/videos`; burger > Home goes back.

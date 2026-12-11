@@ -10,6 +10,10 @@
 # No secrets here: service tokens are generated into /secrets on first start,
 # and the first admin's password is written to
 # /mnt/user/appdata/tastebud/tastebud/initial-admin-password.txt
+#
+# Paths, ports and users are fixed below. The stack's .env (Edit Stack > .env)
+# holds the settings that can change: proxy, tuning, and the Jellyfin and Claude
+# API keys. deploy/unraid/.env.example lists every one of them.
 
 name: tastebud
 
@@ -31,6 +35,11 @@ services:
       IMPORTER_URL: http://tastebud-importer:8000
       WATCHED_SECONDS: ${WATCHED_SECONDS:-3}
       PREFERENCE_WEIGHT: ${PREFERENCE_WEIGHT:-0.2}
+      REQUEST_IMPORT_LIMIT: ${REQUEST_IMPORT_LIMIT:-30}
+      # Movies and TV from Jellyfin (set in the stack's .env; empty URL = off).
+      JELLYFIN_URL: ${JELLYFIN_URL:-}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
+      JELLYFIN_LINK_URL: ${JELLYFIN_LINK_URL:-}
       COOKIE_SECURE: "true"
       SESSION_DAYS: "365"
       # SWAG reaches us through Docker's bridge, so trust X-Forwarded-For from there.
@@ -70,6 +79,9 @@ services:
       PROXY_URL: ${PROXY_URL:-}
       DOH_URLS: ${DOH_URLS:-https://1.1.1.1/dns-query,https://8.8.8.8/resolve}
       EXTRA_PIP_PACKAGES: ${EXTRA_PIP_PACKAGES:-}
+      # Date ideas research with the Claude API (set the key in the stack's .env).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
     volumes:
       - /mnt/user/appdata/tastebud/importer:/data
       - /mnt/user/appdata/tastebud/secrets:/secrets

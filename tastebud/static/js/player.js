@@ -144,6 +144,9 @@ export class Player {
     this.nextCursor = null;
     this.loading = null;
     this.hideControls();
+    // The play badge lives outside the feed, so it would stay on the next screen.
+    this.pauseBadge.classList.remove("show");
+    this.userPaused = false;
   }
 
   /** (Re)start the feed, optionally filtered ("creator:12", "tag:3", "source:1"). */
@@ -160,6 +163,7 @@ export class Player {
     this.filter = filter;
     this.loading = null;
     this.hideControls();
+    this.pauseBadge.classList.remove("show");
     // Back from a creator, tag or other feed: the main feed as you left it.
     if (!filter && this.restoreMain()) return;
     // A fresh shuffle order each visit, kept while paging.

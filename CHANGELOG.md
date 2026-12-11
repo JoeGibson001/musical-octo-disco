@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.61 - 12 Dec 2026
+
+- The play button that shows on a paused video no longer stays in the middle of the screen after leaving the video feed (for example logging out at the end of a timed session).
+
 ## 0.1.60 - 11 Dec 2026
 
 - Logging out (or changing account) now empties the video player completely: the feed you were on, and the one kept aside, can't be reopened or played as a guest any more.

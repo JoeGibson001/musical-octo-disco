@@ -555,15 +555,18 @@ export function openDateSetup({ onChange }) {
       ),
     );
 
+    // replaceChildren would show a null as the text "null", so leave them out.
     body.replaceChildren(
-      el("h3", {}, "Your area"),
-      el("p", { className: "muted small" }, "Date ideas are found for where you live, and for your linked accounts' areas too."),
-      homeForm,
-      setup.partner_homes.length ? el("p", { className: "muted small" }, `Also showing ideas for ${setup.partner_homes.join(", ")}.`) : null,
-      el("h3", {}, "Travel mode"),
-      el("p", { className: "muted small" }, "Going somewhere? Add a trip and you'll get date ideas there, including events on while you're away."),
-      trips.length ? el("div", { className: "pick-trips" }, ...trips) : null,
-      tripForm,
+      ...[
+        el("h3", {}, "Your area"),
+        el("p", { className: "muted small" }, "Date ideas are found for where you live, and for your linked accounts' areas too."),
+        homeForm,
+        setup.partner_homes.length ? el("p", { className: "muted small" }, `Also showing ideas for ${setup.partner_homes.join(", ")}.`) : null,
+        el("h3", {}, "Travel mode"),
+        el("p", { className: "muted small" }, "Going somewhere? Add a trip and you'll get date ideas there, including events on while you're away."),
+        trips.length ? el("div", { className: "pick-trips" }, ...trips) : null,
+        tripForm,
+      ].filter(Boolean),
     );
   }
 

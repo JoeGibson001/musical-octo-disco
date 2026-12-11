@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.59 - 11 Dec 2026
+
+- Fixed a stray "null" on the Date ideas "Your area and trips" sheet (no linked accounts' areas, or no trips yet) and on Stats (an empty list, or Obsessions with videos off).
+
 ## 0.1.58 - 11 Dec 2026
 
 - Date ideas, Movies & TV and Recipes are now grouped as **Spark** at the top of the landing page, in that order, with Videos separate below.

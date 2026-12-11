@@ -132,15 +132,18 @@ export function openStats({ openFeed, openRecipes, videos = true }) {
       );
       return;
     }
+    // replaceChildren would show a null (an empty section) as the text "null".
     content.replaceChildren(
-      tiles(),
-      chart(),
-      habits(),
-      section("Top creators", creatorRows()),
-      section("Top tags", tagChips()),
-      section("Your moods", moodRows(), "How many of your likes fall in each mood."),
-      videos ? section("Obsessions", obsessionRows()) : null,
-      section(videos ? "What you liked" : "Recipes you liked", likedStrip(), "The most popular. Tap one for more from them."),
+      ...[
+        tiles(),
+        chart(),
+        habits(),
+        section("Top creators", creatorRows()),
+        section("Top tags", tagChips()),
+        section("Your moods", moodRows(), "How many of your likes fall in each mood."),
+        videos ? section("Obsessions", obsessionRows()) : null,
+        section(videos ? "What you liked" : "Recipes you liked", likedStrip(), "The most popular. Tap one for more from them."),
+      ].filter(Boolean),
     );
   }
 

@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.53 - 11 Dec 2026
+
+- Merging tags keeps a merge rule: later imports of videos and recipes (and admin re-tags) with a merged tag's name get the kept tag. Renaming a tag keeps its old name the same way. The Tags tab shows each tag's rules with a button to remove one.
+
 ## 0.1.52 - 11 Dec 2026
 
 - The "Time's up" messages are now kept in the database (seeded with the 24 from 0.1.51) and super admins can add, edit and remove them on a new "Time's up" tab of the admin page.

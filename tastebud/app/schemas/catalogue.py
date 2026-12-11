@@ -88,6 +88,8 @@ class TagAdminOut(BaseModel):
     videos: int
     user_likes: int
     user_dislikes: int
+    # Merge rules: names merged into this tag, which imports turn into it.
+    aliases: list[str] = []
 
     @classmethod
     def build(cls, row: TagRow) -> TagAdminOut:
@@ -98,6 +100,7 @@ class TagAdminOut(BaseModel):
             videos=row.videos,
             user_likes=row.user_likes,
             user_dislikes=row.user_dislikes,
+            aliases=[a.name for a in row.tag.aliases],
         )
 
 

@@ -10,7 +10,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import utcnow
-from app.models import VIDEO_MISSING, VIDEO_READY, Creator, Source, Tag, Video, VideoMetrics
+from app.models import (
+    VIDEO_MISSING,
+    VIDEO_READY,
+    Creator,
+    Source,
+    Tag,
+    TagAlias,
+    Video,
+    VideoMetrics,
+)
 from app.schemas.media import (
     CreatorIn,
     FoundByIn,
@@ -56,18 +65,37 @@ def safe_media_path(path: str | None) -> str | None:
     return str(pure)
 
 
-def get_or_create_tags(db: Session, names: list[str]) -> list[Tag]:
+def tags_by_name(db: Session, names: list[str]) -> dict[str, Tag]:
+    """The tag for each (normalised) name, made if needed. A name merged into another tag
+    (a merge rule in tag_aliases) gives that tag, so several names can share one."""
     if not names:
-        return []
+        return {}
+    aliased = {
+        name: tag
+        for name, tag in db.execute(
+            select(TagAlias.name, Tag)
+            .join(Tag, Tag.id == TagAlias.tag_id)
+            .where(TagAlias.name.in_(names))
+        ).tuples()
+    }
     existing = {t.name: t for t in db.scalars(select(Tag).where(Tag.name.in_(names)))}
-    tags = []
+    found: dict[str, Tag] = {}
     for name in names:
-        tag = existing.get(name)
+        tag = aliased.get(name) or existing.get(name)
         if tag is None:
             tag = Tag(name=name)
             db.add(tag)
             existing[name] = tag
-        tags.append(tag)
+        found[name] = tag
+    return found
+
+
+def get_or_create_tags(db: Session, names: list[str]) -> list[Tag]:
+    """The tags for these names, in order, each once (merge rules applied)."""
+    tags: list[Tag] = []
+    for tag in tags_by_name(db, names).values():
+        if not any(tag is t for t in tags):
+            tags.append(tag)
     return tags
 
 

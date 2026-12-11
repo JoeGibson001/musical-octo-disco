@@ -772,7 +772,7 @@ function entityTab({ kind, path, sorts, searchLabel, extraFilters = () => [], ro
     function fill(current) {
       Object.assign(item, current);
       node.className = `ap-row${item.is_hidden ? " is-hidden" : ""}${check.checked ? " selected" : ""}`;
-      body.replaceChildren(...rowBody(item));
+      body.replaceChildren(...rowBody(item, fill));
       setChildren(actions, 
         switchInput(!item.is_hidden, item.is_hidden ? `Hidden from every feed` : `Shown in feeds`, async (shown) => {
           const saved = await api("PATCH", `${path}/${item.id}`, { is_hidden: !shown });
@@ -931,14 +931,49 @@ function renderTags() {
       ["videos", "Sort: videos"],
       ["name", "Sort: name"],
     ],
-    rowBody: (t) => [
+    rowBody: (t, refill) => [
       el("div", { className: "ap-name" }, `#${t.name}`),
       el("div", { className: "ap-stats" }, stat("Videos", t.videos), stat("User likes", t.user_likes), stat("User dislikes", t.user_dislikes)),
+      t.aliases?.length ? aliasChips(t, refill) : null,
     ],
-    mergeNote: "Their videos get the kept tag.",
+    mergeNote: "Their videos get the kept tag, and so do later imports with their names.",
     top,
   });
   top.refresh();
+}
+
+// Merge rules: names merged into (or renamed to) this tag. Imports with them get this tag.
+function aliasChips(tag, refill) {
+  return el(
+    "div",
+    { className: "ap-aliases" },
+    el("span", { className: "muted small" }, "Imports also merge:"),
+    ...tag.aliases.map((name) =>
+      el(
+        "span",
+        { className: "ap-alias" },
+        `#${name}`,
+        el(
+          "button",
+          {
+            type: "button",
+            className: "ap-alias-x",
+            title: `Stop merging #${name}`,
+            "aria-label": `Stop merging #${name} into #${tag.name}`,
+            onClick: async () => {
+              try {
+                refill(await api("DELETE", `/admin/tags/${tag.id}/aliases/${encodeURIComponent(name)}`));
+                toast(`Imports with #${name} get a tag of their own again.`);
+              } catch (err) {
+                toast(message(err, "Could not remove the rule."));
+              }
+            },
+          },
+          "\u00d7",
+        ),
+      ),
+    ),
+  );
 }
 
 function renderCreators() {

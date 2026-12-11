@@ -82,6 +82,26 @@ class Tag(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
     is_hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Names merged into this tag: imports with one of them get this tag instead.
+    aliases: Mapped[list[TagAlias]] = relationship(
+        back_populates="tag",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        order_by="TagAlias.name",
+    )
+
+
+class TagAlias(Base):
+    """A merge rule: a tag name that was merged into (or renamed to) another tag. Videos
+    and recipes imported with this name get the tag it points to."""
+
+    __tablename__ = "tag_aliases"
+
+    name: Mapped[str] = mapped_column(String(100), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tags.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    tag: Mapped[Tag] = relationship(back_populates="aliases")
 
 
 class Video(Base):

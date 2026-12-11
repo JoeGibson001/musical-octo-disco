@@ -38,6 +38,7 @@ from app.models import (
     Score,
     Source,
     Tag,
+    TagAlias,
     Verdict,
     Video,
     recipe_tags,
@@ -418,10 +419,21 @@ def update_tag(
             raise CatalogueConflictError(
                 f"There's already a tag called {clean!r}. Merge the two instead."
             )
-        tag.name = clean
+        rule = db.get(TagAlias, clean)
+        if rule is not None and rule.tag_id != tag.id:
+            raise CatalogueConflictError(
+                f"{clean!r} is merged into {rule.tag.name!r}. Remove that merge rule first."
+            )
+        if clean != tag.name:
+            # Imports with the old name keep getting this tag.
+            if rule is not None:
+                db.delete(rule)
+            _add_alias(db, tag.name, tag.id)
+            tag.name = clean
     if is_hidden is not None:
         tag.is_hidden = is_hidden
     db.commit()
+    db.expire(tag, ["aliases"])  # rules added by name, not through the collection
     return tag
 
 
@@ -470,14 +482,28 @@ def _move_recipe_tags(db: Session, target_id: int, source_ids: set[int]) -> None
     db.execute(delete(recipe_tags).where(recipe_tags.c.tag_id.in_(source_ids)))
 
 
+def _add_alias(db: Session, name: str, tag_id: int) -> None:
+    rule = db.get(TagAlias, name)
+    if rule is None:
+        db.add(TagAlias(name=name, tag_id=tag_id))
+    else:
+        rule.tag_id = tag_id
+    db.flush()
+
+
 def merge_tags(db: Session, target: Tag, source_ids: Iterable[int]) -> Tag:
-    """Fold other tags into the target: their videos get the target tag, then they go."""
+    """Fold other tags into the target: their videos get the target tag, then they go.
+    Their names (and names merged into them before) become merge rules for the target,
+    so later imports with them get the target tag."""
     ids = {i for i in source_ids if i != target.id}
     if not ids:
         raise CatalogueError("Choose at least one other tag to merge.")
-    found = set(db.scalars(select(Tag.id).where(Tag.id.in_(ids))))
-    if found != ids:
+    found = {t.id: t.name for t in db.scalars(select(Tag).where(Tag.id.in_(ids)))}
+    if set(found) != ids:
         raise CatalogueNotFoundError
+    db.execute(update(TagAlias).where(TagAlias.tag_id.in_(ids)).values(tag_id=target.id))
+    for name in found.values():
+        _add_alias(db, name, target.id)
     video_ids = set(db.scalars(select(video_tags.c.video_id).where(video_tags.c.tag_id.in_(ids))))
     already = set(db.scalars(select(video_tags.c.video_id).where(video_tags.c.tag_id == target.id)))
     new = sorted(video_ids - already)
@@ -501,6 +527,16 @@ def delete_tag(db: Session, tag: Tag) -> None:
     db.delete(tag)
     db.commit()
     db.expire_all()
+
+
+def remove_tag_alias(db: Session, tag: Tag, name: str) -> None:
+    """Drop a merge rule: imports with that name make (or use) a tag of their own again."""
+    rule = db.get(TagAlias, name)
+    if rule is None or rule.tag_id != tag.id:
+        raise CatalogueNotFoundError
+    db.delete(rule)
+    db.commit()
+    db.expire(tag, ["aliases"])
 
 
 # --- creators ----------------------------------------------------------------------------

@@ -215,6 +215,15 @@ def merge_tags(body: MergeIn, db: DbDep, actor: AdminDep) -> TagAdminOut:
     return TagAdminOut.build(catalogue.tag_row(db, target, rule))
 
 
+@router.delete("/tags/{tag_id}/aliases/{name}", response_model=TagAdminOut)
+def remove_tag_alias(tag_id: int, name: str, db: DbDep, actor: AdminDep) -> TagAdminOut:
+    """Drop a merge rule, so imports with that name get a tag of their own again."""
+    rule = _video_scope(db, actor)
+    tag = _scoped_tag(db, rule, tag_id)
+    _call(lambda: catalogue.remove_tag_alias(db, tag, name))
+    return TagAdminOut.build(catalogue.tag_row(db, tag, rule))
+
+
 @router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_tag(tag_id: int, db: DbDep, actor: AdminDep) -> Response:
     tag = _scoped_tag(db, _video_scope(db, actor), tag_id)

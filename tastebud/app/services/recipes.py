@@ -70,7 +70,7 @@ from app.services.feed import (
     decode_cursor,
     view_order,
 )
-from app.services.media import get_or_create_tags, normalise_tag, safe_media_path
+from app.services.media import normalise_tag, safe_media_path, tags_by_name
 from app.services.sources import get_source_by_platform, source_for_url
 
 SOURCE_KIND_VIDEO = "video"
@@ -145,18 +145,22 @@ def _set_tags(db: Session, recipe: Recipe, names: list[tuple[str, str]]) -> set[
     before = set(
         db.scalars(select(recipe_tags.c.tag_id).where(recipe_tags.c.recipe_id == recipe.id))
     )
-    tags = get_or_create_tags(db, [name for name, _ in names])
+    found = tags_by_name(db, [name for name, _ in names])
     db.flush()
+    # Merge rules can point several names at one tag: it keeps the first name's kind.
+    kinds: dict[int, str] = {}
+    for name, kind in names:
+        kinds.setdefault(found[name].id, kind)
     db.execute(delete(recipe_tags).where(recipe_tags.c.recipe_id == recipe.id))
-    if tags:
+    if kinds:
         db.execute(
             insert(recipe_tags),
             [
-                {"recipe_id": recipe.id, "tag_id": tag.id, "kind": kind}
-                for tag, (_, kind) in zip(tags, names, strict=True)
+                {"recipe_id": recipe.id, "tag_id": tag_id, "kind": kind}
+                for tag_id, kind in kinds.items()
             ],
         )
-    after = {tag.id for tag in tags}
+    after = set(kinds)
     db.expire(recipe, ["tags"])
     return before ^ after
 

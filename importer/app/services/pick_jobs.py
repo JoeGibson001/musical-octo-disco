@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import hashlib
+import html as htmllib
+import ipaddress
 import json
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
@@ -16,31 +20,95 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db import utcnow
 from app.models import Job
-from app.services import avatars, date_research, jellyfin, metadata
+from app.services import avatars, date_research, jellyfin, metadata, netguard
 from app.services.downloader import LogFn
 from app.services.tastebud_client import TastebudError
 
 JellyfinFactory = Callable[[str, str, Settings], jellyfin.JellyfinClient]
 ResearcherFactory = Callable[[Settings], date_research.Researcher]
 ImageFetcher = Callable[[str, Settings], bytes]
+PageFetcher = Callable[[str, Settings], str]
 POSTER_SIDE = 600
 IDEA_SIDE = 900
 MAX_IDEA_IMAGE = 6 * 1024 * 1024
+MAX_PAGE = 3 * 1024 * 1024
+USER_AGENT = "Tastebud (self-hosted recipe and date app)"
+# The page's own preview picture, best first.
+_IMAGE_KEYS = (
+    "og:image:secure_url",
+    "og:image",
+    "og:image:url",
+    "twitter:image",
+    "twitter:image:src",
+)
+_META = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
+_ATTR = re.compile(r"""([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 
 def default_jellyfin(base_url: str, api_key: str, settings: Settings) -> jellyfin.JellyfinClient:
     return jellyfin.JellyfinClient(base_url, api_key, settings.proxy_url)
 
 
-def fetch_image(url: str, settings: Settings) -> bytes:
-    """A picture of a date idea, through the proxy (when set)."""
-    with httpx.Client(
+def is_public_url(url: str) -> bool:
+    """Date idea links come from the web, so they may only point at the public internet:
+    never at the LAN, the server itself or another container (also checked on redirects)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".").lower()
+    if parts.scheme not in ("http", "https") or not host or netguard.is_internal_name(host):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return not host.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+    return address.is_global
+
+
+def _check_request(request: httpx.Request) -> None:
+    if not is_public_url(str(request.url)):
+        raise ValueError("not a public address")
+
+
+def _web_client(settings: Settings) -> httpx.Client:
+    return httpx.Client(
         proxy=settings.proxy_url or None,
         trust_env=False,
         timeout=20,
         follow_redirects=True,
-        headers={"User-Agent": "Tastebud (self-hosted recipe and date app)"},
-    ) as client:
+        headers={"User-Agent": USER_AGENT},
+        event_hooks={"request": [_check_request]},
+    )
+
+
+def fetch_page(url: str, settings: Settings) -> str:
+    """A date idea's web page (HTML only), to find its preview picture."""
+    with _web_client(settings) as client:
+        response = client.get(url)
+    response.raise_for_status()
+    if "html" not in response.headers.get("content-type", ""):
+        raise ValueError("not a web page")
+    return response.content[:MAX_PAGE].decode(response.encoding or "utf-8", "replace")
+
+
+def page_image(page: str, base_url: str) -> str | None:
+    """The picture a page shows when it's shared (og:image, twitter:image), if any."""
+    found: dict[str, str] = {}
+    for tag in _META.findall(page):
+        attrs = {m.group(1).lower(): m.group(2) or m.group(3) or "" for m in _ATTR.finditer(tag)}
+        key = (attrs.get("property") or attrs.get("name") or "").lower()
+        content = htmllib.unescape(attrs.get("content", "")).strip()
+        if key in _IMAGE_KEYS and content and key not in found:
+            found[key] = content
+    for key in _IMAGE_KEYS:
+        if key in found:
+            url = urljoin(base_url, found[key])
+            if is_public_url(url):
+                return url
+    return None
+
+
+def fetch_image(url: str, settings: Settings) -> bytes:
+    """A picture of a date idea, through the proxy (when set)."""
+    with _web_client(settings) as client:
         response = client.get(url)
     response.raise_for_status()
     if not response.headers.get("content-type", "").startswith("image/"):
@@ -62,6 +130,7 @@ class PickJobsMixin:
     jellyfin_factory: JellyfinFactory
     researcher_factory: ResearcherFactory
     image_fetcher: ImageFetcher
+    page_fetcher: PageFetcher
 
     def _save_jpeg(self, job: Job, data: bytes, target: Path, side: int) -> None:
         workdir = self.settings.incoming_dir / f"job{job.id}"
@@ -170,19 +239,14 @@ class PickJobsMixin:
         db.commit()
         result = self.researcher_factory(settings)(params, write_log)
         job.found = len(result.ideas)
+        photos = 0
         root = self.settings.media_dir
         for idea in result.ideas:
             external_id = date_research.idea_id(area_key, idea["title"])
             paths = metadata.media_paths(platform, external_id)
             thumb = root / paths.thumb
-            has_thumb = thumb.is_file()
-            if not has_thumb and idea.get("image_url"):
-                try:
-                    data = self.image_fetcher(idea["image_url"], settings)
-                    self._save_jpeg(job, data, thumb, IDEA_SIDE)
-                    has_thumb = True
-                except Exception:
-                    pass  # many found image links don't work; the card does without
+            has_thumb = thumb.is_file() or self._idea_photo(job, idea, settings, thumb)
+            photos += has_thumb
             payload = date_research.idea_payload(
                 idea,
                 platform=platform,
@@ -211,4 +275,29 @@ class PickJobsMixin:
                     "trip": [params.get("starts_on"), params.get("ends_on")],
                 },
             )
+        if result.ideas:
+            write_log(f"Photos for {photos} of {len(result.ideas)} idea(s).")
         db.commit()
+
+    def _idea_photo(self, job: Job, idea: dict[str, Any], settings: Settings, thumb: Path) -> bool:
+        """The photo Claude found, else the preview picture on the idea's own page."""
+        image_url = idea.get("image_url") or ""
+        if image_url and self._save_photo(job, image_url, settings, thumb):
+            return True
+        page_url = idea.get("url") or ""
+        if not page_url or not is_public_url(page_url):
+            return False
+        try:
+            found = page_image(self.page_fetcher(page_url, settings), page_url)
+        except Exception:
+            return False  # many pages refuse robots; the card does without
+        return bool(found and found != image_url and self._save_photo(job, found, settings, thumb))
+
+    def _save_photo(self, job: Job, url: str, settings: Settings, thumb: Path) -> bool:
+        if not is_public_url(url):
+            return False
+        try:
+            self._save_jpeg(job, self.image_fetcher(url, settings), thumb, IDEA_SIDE)
+        except Exception:
+            return False
+        return True

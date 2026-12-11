@@ -303,3 +303,78 @@ def test_failed_registration_doesnt_mark_others_gone(factory, settings, png_imag
     job = _sync(factory, runner)
     assert job.failed == 1
     assert tastebud.present == []
+
+
+def test_page_image_finds_the_preview_picture() -> None:
+    from app.services.pick_jobs import page_image
+
+    page = """<html><head>
+      <meta name="twitter:image" content="https://cdn.example.com/twitter.jpg">
+      <meta content="/images/hero.jpg?w=1200&amp;h=630" property="og:image" />
+    </head></html>"""
+    assert page_image(page, "https://example.com/venue/") == (
+        "https://example.com/images/hero.jpg?w=1200&h=630"
+    )
+    assert (
+        page_image("<meta property='og:image' content='http://10.0.0.5/x.jpg'>", "https://a.b/")
+        is None
+    )
+    assert page_image("<p>no pictures</p>", "https://a.b/") is None
+
+
+def test_only_public_addresses() -> None:
+    from app.services.pick_jobs import is_public_url
+
+    assert is_public_url("https://www.sydneyoperahouse.com/whats-on")
+    for url in (
+        "http://10.38.1.2:5001/",
+        "http://127.0.0.1/",
+        "http://192.168.1.10/pic.jpg",
+        "http://tastebud:8000/internal/picks",
+        "http://localhost/",
+        "http://nas.local/x.jpg",
+        "file:///etc/passwd",
+        "ftp://example.com/x.jpg",
+    ):
+        assert not is_public_url(url), url
+
+
+def test_research_falls_back_to_the_page_picture(factory, settings, png_image) -> None:
+    tastebud = FakeTastebud()
+    no_photo = {**IDEA, "image_url": None}
+
+    def researcher(s):
+        return lambda params, write_log: ResearchResult(
+            clean_ideas({"ideas": [no_photo]}), 3, 100, 50
+        )
+
+    fetched: list[str] = []
+
+    def image(url, s):
+        fetched.append(url)
+        return Path(png_image).read_bytes()
+
+    def page(url, s):
+        assert url == IDEA["url"]
+        return '<meta property="og:image" content="/hero.jpg">'
+
+    runner = jobs.JobRunner(
+        factory,
+        settings,
+        tastebud,
+        researcher_factory=researcher,
+        image_fetcher=image,
+        page_fetcher=page,
+    )
+    with factory() as db:
+        job = jobs.create_research_job(
+            db, {"area_key": "newtown", "place": "Newtown", "count": 5, "avoid": []}
+        )
+    runner.run_job(job.id)
+    with factory() as db:
+        job = db.get(Job, job.id)
+    assert job.status == "done", job.log
+    assert fetched == ["https://example.com/hero.jpg"]
+    (pick,) = tastebud.picks.values()
+    assert (settings.media_dir / pick["thumb_path"]).is_file()
+    assert "Photos for 1 of 1 idea(s)." in job.log

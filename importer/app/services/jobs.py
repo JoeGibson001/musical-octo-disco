@@ -64,10 +64,12 @@ from app.services.downloader import Downloader, DownloadError, ListedEntry, LogF
 from app.services.pick_jobs import (
     ImageFetcher,
     JellyfinFactory,
+    PageFetcher,
     PickJobsMixin,
     ResearcherFactory,
     default_jellyfin,
     fetch_image,
+    fetch_page,
 )
 from app.services.recipe_jobs import FetcherFactory, RecipeJobsMixin
 from app.services.recipes import YtDlpFetcher
@@ -184,10 +186,12 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
         jellyfin_factory: JellyfinFactory = default_jellyfin,
         researcher_factory: ResearcherFactory = claude_researcher,
         image_fetcher: ImageFetcher = fetch_image,
+        page_fetcher: PageFetcher = fetch_page,
     ) -> None:
         self.jellyfin_factory = jellyfin_factory
         self.researcher_factory = researcher_factory
         self.image_fetcher = image_fetcher
+        self.page_fetcher = page_fetcher
         self.session_factory = session_factory
         self.settings = settings
         self.client = client

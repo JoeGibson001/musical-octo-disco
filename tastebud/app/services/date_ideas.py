@@ -22,6 +22,7 @@ from app.models import (
     DateHome,
     DateResearch,
     DateTrip,
+    Pick,
     User,
 )
 from app.services import picks
@@ -36,12 +37,15 @@ DATE_PLATFORM = "dateideas"
 LOW_WATER = 5
 # Don't ask twice for the same area within this long (a run takes minutes).
 MIN_GAP = timedelta(hours=6)
+# A run usually takes a few minutes; after this long without results it has failed.
+RESEARCH_WINDOW = timedelta(minutes=30)
 
 # reasons
 WEEKLY = "weekly"
 MORE = "more"
 TRIP = "trip"
 ADMIN = "admin"
+AREA = "area"  # someone set an area nobody had researched lately
 
 
 @dataclass
@@ -211,7 +215,7 @@ def for_new_home(db: Session, importer: ImporterClient, user: User) -> DateResea
         return None
     if runs_today(db, user.id) >= max(1, get_settings(db).user_daily):
         return None
-    return _request(db, importer, home.area, reason=MORE, user=user)
+    return _request(db, importer, home.area, reason=AREA, user=user)
 
 
 def for_new_trip(
@@ -274,3 +278,16 @@ def areas_in_use(db: Session) -> list[tuple[DateArea, int, int]]:
     ids = set(homes) | set(trips)
     areas = db.scalars(select(DateArea).where(DateArea.id.in_(ids)).order_by(DateArea.label))
     return [(a, homes.get(a.id, 0), trips.get(a.id, 0)) for a in areas]
+
+
+def researching(db: Session, area_id: int, since: datetime | None) -> bool:
+    """A run asked for at `since` is still going: recent, and none of the area's ideas
+    has arrived or changed since (each run registers its ideas together at the end)."""
+    if since is None or utcnow() - since > RESEARCH_WINDOW or not available(db):
+        return False
+    arrived = db.scalar(
+        select(func.count())
+        .select_from(Pick)
+        .where(Pick.area_id == area_id, Pick.updated_at >= since)
+    )
+    return not arrived

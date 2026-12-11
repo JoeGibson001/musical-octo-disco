@@ -1558,7 +1558,7 @@ async function renderDates() {
       ),
     );
   });
-  const reasons = { weekly: "regular", more: "ran out", trip: "trip", admin: "by an admin" };
+  const reasons = { weekly: "regular", more: "ran out", area: "new area", trip: "trip", admin: "by an admin" };
   const runs = data.runs.map((r) =>
     el(
       "div",
@@ -1579,7 +1579,7 @@ async function renderDates() {
     el(
       "p",
       { className: "muted" },
-      "Date ideas are researched with Claude (claude-opus-5-5) and web search for each account's area and trips: when someone sets their area, regularly after that, when someone runs out, and for every new trip. Each run costs roughly US$0.50 to $1.",
+      "Date ideas are researched with Claude (claude-opus-5-5) and web search for each account's area and trips: when someone sets their area, regularly after that, when someone runs out, and for every new trip. Each run costs about US$1 to $1.50.",
     ),
     el("p", { className: "muted small" }, ready),
     form,

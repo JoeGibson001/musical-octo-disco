@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.56 - 11 Dec 2026
+
+- Date ideas get a photo from the idea's own web page (its preview picture) when Claude didn't find a working one. Those links are only followed to public addresses, never the home network.
+- The date feed stops saying "Finding date ideas" as soon as the ideas arrive, instead of for 6 hours.
+- The admin page lists a new area's first research run as "new area" instead of "ran out", and the cost notes now say about US$1 to $1.50 a run (the first real run: about 200k input tokens and 20 searches).
+
 ## 0.1.55 - 11 Dec 2026
 
 - The Unraid compose file now passes the Jellyfin settings, the Claude API key and model, and `REQUEST_IMPORT_LIMIT` to the containers (they only reached local Docker before). New `deploy/unraid/.env.example` lists every setting the Unraid stack's .env can hold.

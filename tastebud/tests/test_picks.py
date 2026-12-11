@@ -207,8 +207,11 @@ def test_home_area_research_and_shared_pool(
     assert response.json()["home"] == "Newtown, Sydney"
     assert [r["place"] for r in importer["research"]] == ["Newtown, Sydney"]
     assert importer["research"][0]["area_key"] == "newtown, sydney"
+    assert feed(bob, "date")["researching"] is True
 
     near = idea(admin_client, "Pasta night", "newtown, sydney", appeal=9)
+    # The run's ideas have arrived, so it's no longer researching.
+    assert feed(bob, "date")["researching"] is False
     idea(admin_client, "Elsewhere", "hobart")
     old = idea(
         admin_client,
@@ -282,6 +285,13 @@ def test_trips(admin_client: TestClient, bob: TestClient, importer: dict) -> Non
 
 def test_admin_date_settings(admin_client: TestClient, bob: TestClient, importer: dict) -> None:
     assert bob.get("/api/v1/admin/dates").status_code == 403
+    # A new area's first run is listed as that, not as running out.
+    admin_client.put(
+        "/api/v1/picks/dates/home", json={"place": "Hobart"}, headers=csrf(admin_client)
+    )
+    runs = admin_client.get("/api/v1/admin/dates").json()["runs"]
+    assert [(r["place"], r["reason"]) for r in runs] == [("Hobart", "area")]
+    importer["research"].clear()
     data = admin_client.get("/api/v1/admin/dates").json()
     assert data["settings"] == {
         "enabled": True,

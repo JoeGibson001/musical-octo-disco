@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
-from app.db import utcnow
 from app.deps import ContentGate, DbDep, ImporterDep, NotObsessed, UserDep, csrf_protect
 from app.models import PICK_DATE, DateTrip, User
 from app.schemas.feed import VerdictIn
@@ -49,14 +46,14 @@ def _setup(db: DbDep, user: User) -> DateSetupOut:
         if theirs is not None and (home is None or theirs.area_id != home.area_id):
             partner_homes.append(theirs.area.label)
     trips = [TripOut.build(t, user.id, names) for t in picks.trips_for(db, user)]
-    researching = False
-    if home is not None and home.area.last_requested_at is not None:
-        researching = utcnow() - home.area.last_requested_at < date_ideas.MIN_GAP
+    researching = home is not None and date_ideas.researching(
+        db, home.area_id, home.area.last_requested_at
+    )
     return DateSetupOut(
         home=home.area.label if home else None,
         partner_homes=sorted(set(partner_homes)),
         trips=trips,
-        researching=researching and date_ideas.available(db),
+        researching=researching,
     )
 
 
@@ -95,7 +92,9 @@ def get_feed(
             _more(db, importer, user, trip)
         setup = _setup(db, user)
         out.home, out.partner_homes, out.trips = setup.home, setup.partner_homes, setup.trips
-        out.researching = setup.researching or _trip_researching(trip)
+        out.researching = setup.researching or (
+            trip is not None and date_ideas.researching(db, trip.area_id, trip.last_requested_at)
+        )
     return out
 
 
@@ -104,12 +103,6 @@ def _more(db: DbDep, importer: ImporterClient, user: User, trip: DateTrip | None
         date_ideas.maybe_more(db, importer, user, trip)
     except Exception:  # never let a research request break the feed
         db.rollback()
-
-
-def _trip_researching(trip: DateTrip | None) -> bool:
-    if trip is None or trip.last_requested_at is None:
-        return False
-    return utcnow() - trip.last_requested_at < timedelta(minutes=30)
 
 
 @router.get("/item/{pick_id}", response_model=PickOut, dependencies=GATES)

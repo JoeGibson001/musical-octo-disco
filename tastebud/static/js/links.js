@@ -4,6 +4,7 @@
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate } from "./format.js";
+import { linkPickStats } from "./picks.js";
 import { openOverlay, toast } from "./sheets.js";
 
 const errorText = (err, fallback) => (err instanceof ApiError ? err.message : fallback);
@@ -19,7 +20,7 @@ function minutesLeft(iso) {
 /**
  * The Matches screen. openRecipes(filter): open a recipe feed ("match:3", "partner:3").
  */
-export function openLinked({ openRecipes, videos = true }) {
+export function openLinked({ openRecipes, openPicks, videos = true }) {
   const list = el("div", { className: "link-list" }, el("div", { className: "list-loading" }, el("span", { className: "spinner" })));
   const codeBox = el("div", { className: "link-code-box" });
   const enterInput = el("input", {
@@ -46,8 +47,8 @@ export function openLinked({ openRecipes, videos = true }) {
       "p",
       { className: "muted small" },
       videos
-        ? "Link with someone to compare recipe likes. When you both like a recipe, it's a match. Only recipe likes are shared: dislikes, videos and collections stay private."
-        : "Link with someone to compare recipe likes. When you both like a recipe, it's a match. Only recipe likes are shared: dislikes and collections stay private.",
+        ? "Link with someone to compare likes on recipes, movies and TV, and date ideas. When you both like one, it's a match. Only those likes are shared: dislikes, videos and collections stay private."
+        : "Link with someone to compare likes on recipes, movies and TV, and date ideas. When you both like one, it's a match. Only those likes are shared: dislikes and collections stay private.",
     ),
     list,
     el("h3", {}, "Link an account"),
@@ -59,15 +60,16 @@ export function openLinked({ openRecipes, videos = true }) {
   const overlay = openOverlay({ title: "Matches", body });
   let maxLinks = 10;
 
-  function go(filter) {
+  function go(filter, kind = null) {
     overlay.close();
-    openRecipes(filter);
+    if (kind) openPicks(kind, filter);
+    else openRecipes(filter);
   }
 
-  function stat(count, label, filter, strong = false) {
+  function stat(count, label, filter, strong = false, kind = null) {
     return el(
       "button",
-      { type: "button", className: `link-stat${strong ? " strong" : ""}`, disabled: !count, onClick: () => go(filter) },
+      { type: "button", className: `link-stat${strong ? " strong" : ""}`, disabled: !count, onClick: () => go(filter, kind) },
       el("span", { className: "link-stat-count" }, formatCount(count)),
       el("span", { className: "link-stat-label" }, label),
     );
@@ -119,7 +121,31 @@ export function openLinked({ openRecipes, videos = true }) {
         { className: "muted small" },
         `You like ${recipesText(link.you_like)}, ${link.username} likes ${formatCount(link.they_like)}.`,
       ),
+      openPicks ? pickStats(link) : null,
     );
+  }
+
+  // Movies and TV, and Date ideas (CLAUDE.md section 22): filled in once they load.
+  function pickStats(link) {
+    const box = el("div", { className: "link-picks" });
+    linkPickStats(link.user_id).then((rows) => {
+      box.replaceChildren(
+        ...rows.map((row) =>
+          el(
+            "div",
+            { className: "link-pick" },
+            el("h4", {}, row.label),
+            el(
+              "div",
+              { className: "link-stats" },
+              stat(row.both_like, "you both like", `match:${link.user_id}`, true, row.kind),
+              stat(row.to_try, `${link.username} likes, new to you`, `partner:${link.user_id}`, false, row.kind),
+            ),
+          ),
+        ),
+      );
+    });
+    return box;
   }
 
   function showCode(code, expiresAt) {
@@ -231,11 +257,11 @@ function namesText(users) {
  *   more: how many other new matches there are (0 for a live match)
  *   onOpen(): show the recipe. onSeeAll(): open the matches (only when more > 0).
  */
-export function showMatch({ recipe, users, me, more = 0, onOpen, onSeeAll }) {
+export function showMatch({ recipe, users, me, more = 0, onOpen, onSeeAll, openLabel = "Open recipe", placeholder = "🍽" }) {
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const photo = recipe.thumb_url
     ? el("img", { className: "match-photo", src: recipe.thumb_url, alt: "" })
-    : el("div", { className: "match-photo empty" }, "🍽");
+    : el("div", { className: "match-photo empty" }, placeholder);
   const hearts = el("div", { className: "match-hearts", "aria-hidden": "true" });
   if (!reduce) {
     for (let i = 0; i < 14; i += 1) {
@@ -255,7 +281,7 @@ export function showMatch({ recipe, users, me, more = 0, onOpen, onSeeAll }) {
   const buttons = el(
     "div",
     { className: "match-buttons" },
-    el("button", { type: "button", className: "button primary match-open", onClick: done(onOpen) }, "Open recipe"),
+    el("button", { type: "button", className: "button primary match-open", onClick: done(onOpen) }, openLabel),
     more > 0 && onSeeAll
       ? el("button", { type: "button", className: "button match-more", onClick: done(onSeeAll) }, `See all ${formatCount(more + 1)} new matches`)
       : null,
@@ -277,7 +303,7 @@ export function showMatch({ recipe, users, me, more = 0, onOpen, onSeeAll }) {
       el("div", { className: "match-photo-ring" }, photo),
       el("span", { className: "match-face them" }, initial(users[0]?.username)),
     ),
-    el("p", { className: "match-recipe" }, recipe.title || "this recipe"),
+    el("p", { className: "match-recipe" }, recipe.title || "this one"),
     buttons,
   );
   overlay = openOverlay({ kind: "match", body, label: "It's a match" });

@@ -72,6 +72,23 @@ class ImporterClient:
             body.update(media="recipe", platform=recipe_platform)
         return self._request("POST", "/api/import", json=body)
 
+    def start_sync(
+        self, url: str, platform: str, requested_by: str | None = None
+    ) -> dict[str, Any]:
+        """Sync a Jellyfin server's movies and series now (CLAUDE.md section 22)."""
+        body = {
+            "url": url,
+            "media": "jellyfin",
+            "platform": platform,
+            "origin": "sync",
+            "requested_by": requested_by,
+        }
+        return self._request("POST", "/api/import", json=body)
+
+    def start_research(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Research date ideas for a place (and dates) with the Claude API."""
+        return self._request("POST", "/api/research", json=body)
+
     def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
         return self._request("GET", "/api/jobs", params={"limit": limit})
 

@@ -18,6 +18,7 @@ from app.generated_secrets import with_generated_secrets
 from app.routers import (
     admin,
     admin_catalogue,
+    admin_picks,
     api_v1,
     experiments,
     health,
@@ -25,12 +26,13 @@ from app.routers import (
     library,
     links,
     media,
+    picks,
     recipes,
     requests,
     stats,
     web,
 )
-from app.services import auth, ranking, users
+from app.services import auth, date_ideas, jellyfin_source, ranking, users
 from app.services.importer_client import ImporterClient
 
 log = logging.getLogger(__name__)
@@ -75,12 +77,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session_factory() as db:
             users.ensure_initial_admin(db, settings)
             auth.prune(db, settings)
+            jellyfin_source.ensure_source(db, settings)
 
         def refresh() -> None:
             with session_factory() as db:
                 ranking.recompute_popularity(db)
                 ranking.recompute_recipe_popularity(db)
                 auth.prune(db, settings)
+            with session_factory() as db:
+                try:
+                    date_ideas.weekly(db, app.state.importer)
+                except Exception:
+                    log.exception("Date idea refresh failed")
+                source = jellyfin_source.ensure_source(db, settings)
+                if source is not None:
+                    try:
+                        jellyfin_source.ensure_watch(app.state.importer, source)
+                    except Exception:
+                        log.warning("Couldn't set up the daily Jellyfin sync yet.")
 
         async def refresher() -> None:
             if not settings.refresh_on_start:
@@ -134,10 +148,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(library.router)
     app.include_router(recipes.router)
     app.include_router(links.router)
+    app.include_router(picks.router)
     app.include_router(stats.router)
     app.include_router(experiments.router)
     app.include_router(requests.router)
     app.include_router(admin.router)
+    app.include_router(admin_picks.router)
     app.include_router(admin_catalogue.router)
     app.include_router(internal.router, include_in_schema=False)
     app.include_router(media.router)

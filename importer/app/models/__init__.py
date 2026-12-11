@@ -34,12 +34,27 @@ ORIGIN_FOLLOW = "follow"
 ORIGIN_FETCH = "fetch"
 ORIGIN_IMPORT = "import"
 ORIGIN_OBSESSION = "obsession"
-ORIGINS = (ORIGIN_WATCH, ORIGIN_FOLLOW, ORIGIN_FETCH, ORIGIN_IMPORT, ORIGIN_OBSESSION)
+# A Jellyfin sync started by hand, and a date idea research run (CLAUDE.md section 22).
+ORIGIN_SYNC = "sync"
+ORIGIN_RESEARCH = "research"
+ORIGINS = (
+    ORIGIN_WATCH,
+    ORIGIN_FOLLOW,
+    ORIGIN_FETCH,
+    ORIGIN_IMPORT,
+    ORIGIN_OBSESSION,
+    ORIGIN_SYNC,
+    ORIGIN_RESEARCH,
+)
 
 # What a job, watch or download is about. Recipes come from recipe websites
 # (services/recipes.py), not yt-dlp.
 MEDIA_VIDEO = "video"
 MEDIA_RECIPE = "recipe"
+# Movies and series from a Jellyfin server, and date ideas researched with Claude.
+MEDIA_JELLYFIN = "jellyfin"
+MEDIA_DATE = "date"
+WATCH_MEDIA = (MEDIA_VIDEO, MEDIA_RECIPE, MEDIA_JELLYFIN)
 
 WATCH_KINDS = ("creator", "tag", "url")
 
@@ -93,6 +108,8 @@ class Job(Base):
     metrics_updated: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     log: Mapped[str] = mapped_column(Text, default="")
+    # JSON: what a date idea research run is for (place, dates, count, ideas to avoid).
+    params: Mapped[str | None] = mapped_column(Text)
 
 
 class Download(Base):
@@ -194,6 +211,8 @@ __all__ = [
     "JOB_MAX_ATTEMPTS",
     "JOB_QUEUED",
     "JOB_RUNNING",
+    "MEDIA_DATE",
+    "MEDIA_JELLYFIN",
     "MEDIA_RECIPE",
     "MEDIA_VIDEO",
     "ORIGINS",
@@ -201,6 +220,8 @@ __all__ = [
     "ORIGIN_FOLLOW",
     "ORIGIN_IMPORT",
     "ORIGIN_OBSESSION",
+    "ORIGIN_RESEARCH",
+    "ORIGIN_SYNC",
     "ORIGIN_WATCH",
     "SLOT_DONE",
     "SLOT_FAILED",
@@ -208,6 +229,7 @@ __all__ = [
     "SLOT_QUEUED",
     "SLOT_SKIPPED",
     "WATCH_KINDS",
+    "WATCH_MEDIA",
     "Cooldown",
     "Download",
     "Job",

@@ -20,10 +20,12 @@ class ImportIn(BaseModel):
     url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
     limit: int | None = Field(default=None, ge=1, le=5000)
     # "recipe" for a recipe website (tastebud knows from the source's kind).
-    media: Literal["video", "recipe"] = "video"
+    # "jellyfin": sync a Jellyfin server's movies and series (url = the server).
+    media: Literal["video", "recipe", "jellyfin"] = "video"
     platform: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9_]+$")
-    # Why: a link imported from the request panel, "Fetch more", a follow or obsession mode.
-    origin: Literal["import", "fetch", "follow", "obsession"] = "import"
+    # Why: a link imported from the request panel, "Fetch more", a follow, obsession
+    # mode, or a Jellyfin "Sync now".
+    origin: Literal["import", "fetch", "follow", "obsession", "sync"] = "import"
     # The tastebud username that asked for it.
     requested_by: str | None = Field(default=None, max_length=64)
 
@@ -68,6 +70,8 @@ def get_status(settings: SettingsDep) -> dict[str, object]:
         "dns": "DNS over HTTPS" if guard else "system",
         "doh_urls": list(guard.resolver.urls) if guard else [],
         "blocked_connections": guard.blocked if guard else 0,
+        # Date idea research (CLAUDE.md section 22): ready once ANTHROPIC_API_KEY is set.
+        "claude": {"ready": bool(settings.anthropic_api_key), "model": settings.claude_model},
     }
 
 
@@ -83,6 +87,27 @@ def start_import(body: ImportIn, request: Request, db: DbDep) -> JobOut:
         origin=body.origin,
         requested_by=body.requested_by,
     )
+    request.app.state.runner.submit(job.id)
+    return JobOut.model_validate(job)
+
+
+class ResearchIn(BaseModel):
+    """Research date ideas for a place (and dates, for a trip) with the Claude API."""
+
+    platform: str = Field(default="dateideas", max_length=64, pattern=r"^[a-z0-9_]+$")
+    area_key: str = Field(min_length=2, max_length=200)
+    place: str = Field(min_length=2, max_length=200)
+    starts_on: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    ends_on: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    count: int = Field(default=20, ge=1, le=40)
+    avoid: list[str] = Field(default=[], max_length=500)
+    today: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    requested_by: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/research", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+def start_research(body: ResearchIn, request: Request, db: DbDep) -> JobOut:
+    job = jobs.create_research_job(db, body.model_dump())
     request.app.state.runner.submit(job.id)
     return JobOut.model_validate(job)
 
@@ -105,7 +130,7 @@ def get_job(job_id: int, db: DbDep) -> JobDetailOut:
 
 class WatchIn(BaseModel):
     kind: Literal["creator", "tag", "url"]
-    media: Literal["video", "recipe"] = "video"
+    media: Literal["video", "recipe", "jellyfin"] = "video"
     url: str = Field(min_length=8, max_length=2048, pattern=r"^https?://")
     name: str | None = Field(default=None, max_length=255)
     platform: str | None = Field(default=None, max_length=64)
@@ -124,7 +149,7 @@ class WatchPatch(BaseModel):
     platform: str | None = Field(default=None, max_length=64)
     source_id: int | None = None
     # With url: "recipe" when the new URL is on a recipe website.
-    media: Literal["video", "recipe"] | None = None
+    media: Literal["video", "recipe", "jellyfin"] | None = None
 
 
 class WatchOut(BaseModel):

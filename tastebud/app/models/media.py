@@ -55,8 +55,18 @@ class Source(Base):
     # Off: the app never links back to this site (no "Open on", no links to it in
     # descriptions), and the API leaves out its video and creator URLs.
     show_links: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
-    # "video" (the default) or "recipe": a recipe website, imported as recipes.
+    # "video" (the default), "recipe" (a recipe website, imported as recipes), "watch"
+    # (movies and TV from a Jellyfin server) or "date" (researched date ideas).
     kind: Mapped[str] = mapped_column(String(8), default="video", server_default="video")
+    # Jellyfin: where phones open items (defaults to base_url), and the server's API key.
+    # The key is never sent to the browser; the importer reads it over /internal.
+    link_url: Mapped[str | None] = mapped_column(String(255))
+    api_key: Mapped[str | None] = mapped_column(String(255))
+
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self.api_key)
+
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 

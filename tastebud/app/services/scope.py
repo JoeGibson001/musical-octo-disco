@@ -136,6 +136,19 @@ def clip_new_account(db: Session, actor: User, user: User) -> None:
     )
 
 
+def grant_source(db: Session, actor: User, source_id: int) -> None:
+    """A source a limited admin added becomes visible to them."""
+    current = visibility.stored_rule(db, visibility.subject_for(actor))
+    if current.mode == visibility.MODE_ALL:
+        return
+    ids = set(current.source_ids)
+    if current.mode == visibility.MODE_ONLY:
+        ids.add(source_id)
+    else:
+        ids.discard(source_id)
+    visibility.set_rule(db, actor, current.mode, ids, current.videos)
+
+
 # --- importer lists (watches, jobs, schedule) ---------------------------------------------
 
 

@@ -15,6 +15,7 @@ schedule are updated.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -45,9 +46,12 @@ from app.models import (
     JOB_MAX_ATTEMPTS,
     JOB_QUEUED,
     JOB_RUNNING,
+    MEDIA_DATE,
+    MEDIA_JELLYFIN,
     MEDIA_RECIPE,
     MEDIA_VIDEO,
     ORIGIN_IMPORT,
+    ORIGIN_RESEARCH,
     ORIGIN_WATCH,
     ORIGINS,
     Download,
@@ -55,7 +59,16 @@ from app.models import (
     Watch,
 )
 from app.services import avatars, metadata, netguard, watches
+from app.services.date_research import claude_researcher
 from app.services.downloader import Downloader, DownloadError, ListedEntry, LogFn, YtDlpDownloader
+from app.services.pick_jobs import (
+    ImageFetcher,
+    JellyfinFactory,
+    PickJobsMixin,
+    ResearcherFactory,
+    default_jellyfin,
+    fetch_image,
+)
 from app.services.recipe_jobs import FetcherFactory, RecipeJobsMixin
 from app.services.recipes import YtDlpFetcher
 from app.services.tastebud_client import TastebudClient, TastebudError
@@ -114,6 +127,30 @@ def create_import_job(
     return job
 
 
+# Where a date idea research job's requests go (for the proxy setting of its source).
+RESEARCH_URL = "https://api.anthropic.com/v1/messages"
+
+
+def create_research_job(db: Session, params: dict[str, Any]) -> Job:
+    """A date idea research run (CLAUDE.md section 22)."""
+    requested_by = params.get("requested_by")
+    job = Job(
+        kind=JOB_KIND_IMPORT,
+        url=RESEARCH_URL,
+        max_items=params.get("count"),
+        media=MEDIA_DATE,
+        platform=params.get("platform"),
+        origin=ORIGIN_RESEARCH,
+        requested_by=requested_by[:64] if requested_by else None,
+        params=json.dumps(params, ensure_ascii=False),
+        status=JOB_QUEUED,
+        created_at=utcnow(),
+    )
+    db.add(job)
+    db.commit()
+    return job
+
+
 def found_by(db: Session, job: Job | None) -> dict[str, Any] | None:
     """Which job found a video, and why it ran, for tastebud's video info."""
     if job is None:
@@ -133,7 +170,7 @@ def list_jobs(db: Session, limit: int = 50) -> list[Job]:
     return list(db.scalars(select(Job).order_by(Job.id.desc()).limit(limit)))
 
 
-class JobRunner(RecipeJobsMixin):
+class JobRunner(RecipeJobsMixin, PickJobsMixin):
     def __init__(
         self,
         session_factory: sessionmaker[Session],
@@ -144,7 +181,13 @@ class JobRunner(RecipeJobsMixin):
         thumbnailer: Thumbnailer = frame_thumbnail,
         fetcher_factory: FetcherFactory = YtDlpFetcher,
         on_restart: Callable[[], None] | None = None,
+        jellyfin_factory: JellyfinFactory = default_jellyfin,
+        researcher_factory: ResearcherFactory = claude_researcher,
+        image_fetcher: ImageFetcher = fetch_image,
     ) -> None:
+        self.jellyfin_factory = jellyfin_factory
+        self.researcher_factory = researcher_factory
+        self.image_fetcher = image_fetcher
         self.session_factory = session_factory
         self.settings = settings
         self.client = client
@@ -258,6 +301,10 @@ class JobRunner(RecipeJobsMixin):
                     settings = replace(settings, proxy_url="")
                 if job.media == MEDIA_RECIPE:
                     self._run_recipes(db, job, settings, write_log)
+                elif job.media == MEDIA_JELLYFIN:
+                    self._run_jellyfin(db, job, settings, write_log)
+                elif job.media == MEDIA_DATE:
+                    self._run_research(db, job, settings, write_log)
                 else:
                     self._run_videos(db, job, settings, write_log)
                 job.status = JOB_DONE

@@ -23,6 +23,9 @@ services:
       IMPORTER_TOKEN: ${IMPORTER_TOKEN:-}
       IMPORTER_API_TOKEN: ${IMPORTER_API_TOKEN:-}
       IMPORTER_URL: http://tastebud-importer:8000
+      JELLYFIN_URL: ${JELLYFIN_URL:-}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY:-}
+      JELLYFIN_LINK_URL: ${JELLYFIN_LINK_URL:-}
       WATCHED_SECONDS: ${WATCHED_SECONDS:-3}
       PREFERENCE_WEIGHT: ${PREFERENCE_WEIGHT:-0.2}
       REQUEST_IMPORT_LIMIT: ${REQUEST_IMPORT_LIMIT:-30}
@@ -63,6 +66,8 @@ services:
       PROXY_URL: ${PROXY_URL:-}
       DOH_URLS: ${DOH_URLS:-https://1.1.1.1/dns-query,https://8.8.8.8/resolve}
       EXTRA_PIP_PACKAGES: ${EXTRA_PIP_PACKAGES:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
     volumes:
       - ${IMPORTER_DATA_PATH:-importer-data}:/data
       - ${SECRETS_PATH:-tastebud-secrets}:/secrets

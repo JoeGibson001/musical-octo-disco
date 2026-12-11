@@ -91,12 +91,23 @@ def list_sources(db: DbDep, actor: AdminDep) -> list[SourceOut]:
     ]
 
 
+# Sources plain admins add and fully manage (CLAUDE.md section 22): Jellyfin servers.
+ADMIN_SOURCE_KINDS = ("watch", "date")
+
+
 @router.post("/sources", response_model=SourceOut, status_code=status.HTTP_201_CREATED)
-def create_source(body: SourceIn, db: DbDep, _: SuperAdminDep) -> SourceOut:
+def create_source(body: SourceIn, db: DbDep, actor: AdminDep) -> SourceOut:
+    """Super admins add any source; admins add Movies and TV (Jellyfin) sources, which
+    are added to what they can see themselves."""
+    if not actor.is_super_admin and body.kind not in ADMIN_SOURCE_KINDS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only a super admin can add that.")
     try:
-        return SourceOut.model_validate(sources.create_source(db, **body.model_dump()))
+        source = sources.create_source(db, **body.model_dump())
     except sources.SourceError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    if not actor.is_super_admin:
+        scope.grant_source(db, actor, source.id)
+    return SourceOut.model_validate(source)
 
 
 @router.patch("/sources/{source_id}", response_model=SourceOut)
@@ -105,8 +116,9 @@ def update_source(source_id: int, body: SourcePatch, db: DbDep, actor: AdminDep)
     source = db.get(Source, source_id)
     if source is None or not scope.allows(scope.rule(db, actor), source.id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such source.")
-    if not actor.is_super_admin:
-        # Where the importer connects, and whether through the proxy: super admins only.
+    if not actor.is_super_admin and source.kind not in ADMIN_SOURCE_KINDS:
+        # Where the importer connects, and whether through the proxy: super admins only
+        # (admins manage Jellyfin and date idea sources fully).
         for key in SUPER_ONLY_SOURCE_FIELDS:
             value = getattr(body, key)
             current = getattr(source, key)

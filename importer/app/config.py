@@ -54,6 +54,10 @@ class Settings:
     recipe_initial_limit: int = 3000
     recipe_check_limit: int = 100
     recipe_refresh_per_check: int = 10
+    # Date idea research (CLAUDE.md section 22): the Claude API key (ANTHROPIC_API_KEY,
+    # set by Joe in .env) and model.
+    anthropic_api_key: str = field(default="", repr=False)
+    claude_model: str = "claude-opus-5-5"
     # Rate-limit cooldown per source; doubles on each repeat.
     cooldown_hours: float = 2.0
     # How often the scheduler looks for due checks.
@@ -110,6 +114,8 @@ class Settings:
             recipe_initial_limit=int(_env("RECIPE_INITIAL_LIMIT", "3000") or 3000),
             recipe_check_limit=int(_env("RECIPE_CHECK_LIMIT", "100") or 100),
             proxy_url=_env("PROXY_URL"),
+            anthropic_api_key=_env("ANTHROPIC_API_KEY"),
+            claude_model=_env("CLAUDE_MODEL", "claude-opus-5-5") or "claude-opus-5-5",
             extra_pip_packages=_env("EXTRA_PIP_PACKAGES"),
             doh_urls=tuple(
                 u.strip()

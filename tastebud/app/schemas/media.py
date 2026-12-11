@@ -156,11 +156,16 @@ class SourceOut(BaseModel):
     is_enabled: bool
     use_proxy: bool = True
     show_links: bool = True
-    kind: Literal["video", "recipe"] = "video"
+    kind: Literal["video", "recipe", "watch", "date"] = "video"
+    # Jellyfin (kind "watch"): where phones open items, and whether an API key is set.
+    # The key itself is never sent back.
+    link_url: str | None = None
+    has_api_key: bool = False
 
 
 SOURCE_SUFFIX = r"^(|/.*\{name\}.*)$"
-BASE_URL = r"^https?://[^/\s]+/?$"
+BASE_URL = r"^https?://[^/\s]+(/[^\s]*)?$"
+API_KEY = r"^[A-Za-z0-9._-]*$"
 
 
 class SourceIn(BaseModel):
@@ -175,7 +180,10 @@ class SourceIn(BaseModel):
     use_proxy: bool = True
     show_links: bool = True
     # "recipe": a recipe website; its URLs are imported as recipes (CLAUDE.md section 17).
-    kind: Literal["video", "recipe"] = "video"
+    # "watch": a Jellyfin server's movies and series (section 22).
+    kind: Literal["video", "recipe", "watch"] = "video"
+    link_url: str | None = Field(default=None, max_length=255, pattern=BASE_URL)
+    api_key: str | None = Field(default=None, max_length=255, pattern=API_KEY)
 
 
 class SourcePatch(BaseModel):
@@ -189,6 +197,9 @@ class SourcePatch(BaseModel):
     use_proxy: bool | None = None
     show_links: bool | None = None
     kind: Literal["video", "recipe"] | None = None
+    # Jellyfin: "" clears the link URL (phones use the base URL) or the API key.
+    link_url: str | None = Field(default=None, max_length=255, pattern=r"^(|https?://\S+)$")
+    api_key: str | None = Field(default=None, max_length=255, pattern=API_KEY)
 
 
 class ImportIn(BaseModel):

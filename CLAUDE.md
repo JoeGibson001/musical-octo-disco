@@ -81,6 +81,7 @@ They share a media volume. The importer writes files into it; `tastebud` only re
 | Front end | Plain HTML, CSS and JavaScript (ES modules), no build step and no SPA framework. Served as static files by FastAPI. Swipe and scroll gestures written with Pointer Events, not a gesture library. |
 | PWA | Web app manifest, service worker caching the app shell (not videos), installable on Android and iOS, standalone display, portrait. |
 | Database | SQLite (WAL mode) via SQLAlchemy 2.x, migrations with Alembic. Each service has its own database file. |
+| Claude API | The official `anthropic` SDK (2.x, on `httpx2`) in the importer only, for date idea research (approved by Joe 11 Dec 2026; section 22). |
 | Downloader | `yt-dlp` with plugin support (section 11), and `ffmpeg`, in the importer image. Plus **Deno** (copied from the official `denoland/deno:bin-<version>` image), the JavaScript runtime yt-dlp needs for full YouTube formats (approved by Joe 5 Dec 2026). |
 | Scheduler | APScheduler inside the importer. |
 | Auth | Local accounts, passwords hashed with argon2 (`argon2-cffi`), long-lived server-side session cookie (the phone should stay logged in). Service-to-service calls use shared bearer tokens from env. |
@@ -119,6 +120,7 @@ Core tables (names indicative):
 - `follows`: user_id, creator_id, created_at (section 20).
 - `creator_fetches`: creator_id (no foreign key), job_id, depth, fetched_at: the last fetch opening a creator's videos started (section 6).
 - `rest_messages`: id, title, body, sort_order, created_at: the headings and messages timed mode's "Time's up" screen picks from (section 19).
+- Picks (section 22): `picks` (Movies and TV, and Date ideas), `pick_tags`, `pick_verdicts`; `date_areas` (a normalised place key and label, last research), `date_homes` (each user's area), `date_trips` (travel mode), `date_research` (every research request, with reason and error), and `app_settings` (key/value, e.g. the date research settings).
 - `obsession_starts`: user_id, creator_id, started_at: every obsession started from v0.1.50, for Stats per period (section 21; `obsession_counts` keeps the totals, from before too). Merging creators moves them.
 
 Each user gets two built-in collections on creation:
@@ -159,6 +161,10 @@ Each user gets two built-in collections on creation:
 
 Mobile-first, dark theme, full-bleed video. **The video should be covered as little as possible.**
 
+### Landing page (Joe, 11 Dec 2026)
+
+The app opens on a landing page (`#/`) with a tile for each section the viewer has: Videos (when on), Recipes, and for signed-in users Movies & TV and Date ideas (section 22). Guests get a Log in button under the tiles. The main video feed is `#/videos`. Burger > Home goes back to it, and logging out does too.
+
 ### Player screen (main)
 
 - One video fills the screen, autoplays muted and loops. Sound only changes with the mute icon; a tap never turns it on (Joe, 6 Dec 2026).
@@ -175,14 +181,16 @@ Mobile-first, dark theme, full-bleed video. **The video should be covered as lit
 ### Burger menu
 
 Slides in from the right over the video, and closes when you tap outside it. Items:
+- Home (the landing page)
 - Videos (the video feed)
 - Recipes (the recipe card feed, section 17)
+- Movies & TV and Date ideas (signed in; section 22)
 - Search (Joe, 10 Dec 2026): creators and tags by name, only ones on videos or recipes the viewer can see, guests too. Tapping picks one creator and any number of tags (Joe, 11 Dec 2026); Show opens a `search:` feed of what has all of them (recipes when they have no videos for the viewer, or from the recipe feed), with an "Only new" switch, on by default. Enter picks the first result, or on an empty box shows. A search for just a creator also fetches more of them, like their feed. Keyboard: `/`. `openSearch` in `static/js/library.js`, on `GET /api/v1/creators` and `/tags`.
 - Moods (tiles laid out like Collections: the thumbnail of the mood's most popular video, or recipe, with its counts; no plate icon. Joe, 8 Dec 2026)
 - Collections (Liked, Favourites, custom)
 - Taste: top creators and tags by score, with counts; hide a creator or tag for yourself
 - Stats (signed in): your week, month, year or all time (section 21)
-- Matches: linked accounts and the recipes you both like (section 18)
+- Matches: linked accounts and the recipes, movies and TV and date ideas you both like (sections 18 and 22)
 - Settings: change password, autoplay and auto-scroll (only with videos on; auto-scroll is off by default and, like autoplay, kept per device: when a video ends the next one comes on instead of it looping, held while a sheet or the control row is open; Joe, 9 Dec 2026), "Install as an app", and Experimental features (only for accounts an admin turned them on for, section 19)
 - After logging in, a popup shows how to install Tastebud as an app on Android (Chrome menu > Install app) and iPhone or iPad (Safari Share > Add to Home Screen), this device first, with an Install button where the browser offers one. Not shown in the installed app or after "Don't show this again" (Joe, 7 Dec 2026; `static/js/install.js`).
 - **Requests** (requesters and admins): the request panel
@@ -254,6 +262,7 @@ Used by the front end (session cookie, CSRF protection on writes) and documented
 - Creator fetch (signed in): `POST /creators/{id}/fetch` (starts one if it's time; returns `status` and `after`, the newest video id), `GET /creators/{id}/fetch?after=<id>` (status and the creator's videos registered since). Both return `new` and `exhausted` once the job is done.
 - Search (guests too): `GET /creators?q=` and `GET /tags?q=` (only ones the viewer can see, most items first).
 - Stats (signed in): `GET /stats?period=week|month|year|all&offset=<periods back>` (section 21).
+- Picks (signed in, section 22): `GET /picks/{watch|date}/feed?filter=&exclude=`, `GET /picks/item/{id}`, `PUT` / `DELETE /picks/item/{id}/verdict`, `GET /picks/dates/setup`, `PUT` / `DELETE /picks/dates/home`, `POST /picks/dates/trips`, `DELETE /picks/dates/trips/{id}`, `GET /picks/links/{user id}` (both-like counts per category). Posters at `/media/pick-thumbs/{id}`. Admin: `POST /admin/sources/{id}/sync`, `GET /admin/dates`, `PUT /admin/dates/settings`, `POST /admin/dates/areas/{id}/research`.
 - Request endpoints under `/api/v1/requests/...` (requesters and admins): `GET /sources`, `POST /import`, `POST /fetch` (`{kind: creator|tag, id, source_id}`), jobs and watches, `GET /follows`, `PUT` / `DELETE /follows/{creator_id}`.
 - Admin endpoints under `/api/v1/admin/...`, admin role only, which call the importer API where needed.
 
@@ -265,6 +274,7 @@ Bearer token (`IMPORTER_TOKEN`), only for the importer, not routed through SWAG.
 - `POST /internal/metrics`: bulk update of popularity metrics for existing videos.
 - `POST /internal/thumbs`: thumbnails the importer made for videos that had none. Only fills in a missing `thumb_path`, never changes anything else.
 - `POST /internal/origins`: which job found videos registered before the importer sent `found_by` with each video. Only fills in videos with none.
+- `GET /internal/sources/{platform}/credentials`, `POST /internal/picks`, `POST /internal/picks/present`: Jellyfin settings, registering movies, series and date ideas, and what a full Jellyfin sync found (section 22).
 
 ### Importer API
 
@@ -481,3 +491,16 @@ Burger > Stats, for signed-in users: a scrolling sheet of your own activity. Cod
 - **Habits**: your busiest day of the week and hour, your current streak of days in a row (still counting until today ends) and your longest.
 - **Lists** (tap to open the feed): top creators (by likes, then videos seen), top tags (on what you liked), your moods by how many of the period's likes fall in them, obsessions (per period from `obsession_starts`; All time from `obsession_counts`) and the most popular things you liked (opens that creator).
 - Counts are all your own, but names follow visibility (section 6): creators and tags you can't see are left out of the lists, and only videos and recipes you can see are shown. With videos off, only recipe stats show.
+
+## 22. Picks: Movies and TV, Date ideas (Joe, 11 Dec 2026)
+
+Tinder gets things started; Tastebud keeps the magic happening. Two more card categories that linked accounts (section 18) swipe together, each showing what you both like. Code: `models/picks.py`, `services/picks.py`, `routers/picks.py`, `static/js/picks.js`; importer `services/jellyfin.py` and `services/date_research.py`.
+
+- **Categories** (`kind`): `watch` (Movies and TV) and `date` (Date ideas). One `picks` table holds both: source, platform + external id (unique), title, subtitle, description, image (`/media/thumbs/<platform>/<id>.jpg`), link, `info` JSON (year, type, runtime, rating, genres; for dates price, when, where, address, event dates), tags (shared `tags` table, `pick_tags`), popularity, status, and for dates the area it's for. `pick_verdicts` holds likes and dislikes (one per user and pick). Signed-in users only; no guests. Sources have kinds `watch` and `date`, and visibility (section 8) applies as for other sources. The timed mode, allowance and obsession gates (section 19) apply like the recipe feed.
+- **Feed**: burger > Movies & TV and Date ideas, `#/picks/<kind>[/<filter>]`, a card stack like Recipes (drag right to like, left to dislike, undo, info sheet with the details and the link). The main feed is unjudged picks by popularity. Filters: `liked`, `disliked`, `match:<user id>` (both like), `partner:<user id>` (they like, you haven't judged), and for dates `trip:<id>`. Liking something a linked account likes shows "It's a match!" (as recipes), and the Matches screen lists both-like counts per category.
+- **Admins** (plain admins too, not only super admins; Joe, 11 Dec 2026) manage everything for these on the admin page: the Jellyfin source's switches and "Sync now" (Sources tab), and the date idea research settings, areas and recent runs (Date ideas tab, `/api/v1/admin/dates`). Sources of kind `watch` and `date` aren't sites the request panel imports links from.
+- **Movies and TV (Jellyfin)**: set in `.env` for now (Joe, 11 Dec 2026): `JELLYFIN_URL` (the server as the importer reaches it), `JELLYFIN_API_KEY` and optionally `JELLYFIN_LINK_URL` (where phones open items; defaults to the URL). With `JELLYFIN_URL` set, tastebud makes or updates a source "Movies & TV" (platform `jellyfin`, kind `watch`, proxy off) on start (`services/jellyfin_source.py`), and its hourly background task makes sure the importer has the daily sync watch. The key is never stored in the database or shown; the importer reads it through `GET /internal/sources/{platform}/credentials`. A sync (a URL watch on the server with media `jellyfin`, daily, plus "Sync now") lists every movie and series (`/Items`, recursive, or the first administrator's `/Users/{id}/Items` on older servers), saves posters (only when the image tag changes), writes metadata JSON, registers each with `POST /internal/picks` (only when something changed), and after a complete sync marks ones no longer on the server as gone (`POST /internal/picks/present`). Popularity: community rating, with a lean towards recently added. "Open in Jellyfin" goes to `<link_url>/web/#/details?id=<id>&serverId=<server id>`; the source's "Link to the site" switch applies. (The `sources` table also has `link_url` and `api_key` columns, for adding servers on the admin page later.)
+- **Date ideas**: researched by the Claude API (official `anthropic` SDK in the importer, approved by Joe 11 Dec 2026; `ANTHROPIC_API_KEY` in `.env`, which Joe sets himself; model `claude-opus-5-5`, Joe's choice) with web search, through the proxy like other traffic. Each user sets a home area (free text, e.g. "Newtown, Sydney"); the date feed shows ideas for your area and your linked accounts' areas, so couples share a pool. Research runs (a job in the importer, origin `research`) add about 20 ideas for an area: weekly per area in use, and again when you've judged nearly all of them (at most `user_daily` runs a day for each account), plus whenever a trip is added. Settings (admins): on/off, ideas per run, refresh days, runs per account per day.
+- **Travel mode**: add a trip (place, from and to dates); it gets its own research run for those dates (events on then included) and its own feed (`trip:<id>`), shared with linked accounts too. Date ideas top left button > "Your area and trips" sets both (`static/js/picks.js` `openDateSetup`).
+- **How research works** (importer `services/date_research.py`, `services/pick_jobs.py`): tastebud asks `POST /api/research` (place, area key, dates, count, titles the area already has); the job calls Claude with `web_search_20260318`, `web_fetch_20260318` and a strict `save_date_ideas` tool (adaptive thinking, effort medium, server-side fallbacks, streaming, `pause_turn` handled), checks every idea it gets back, fetches a photo when the link works, writes metadata JSON and registers each idea. The daily cap per account and the 6 hour gap per area are in `services/date_ideas.py`. A run costs roughly US$0.50 to $1.
+- **Names**: the burger menu says Movies & TV and Date ideas; code and this file call the two together "picks".

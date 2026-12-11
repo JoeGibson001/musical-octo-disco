@@ -28,6 +28,8 @@ _EDITABLE = (
     "use_proxy",
     "show_links",
     "kind",
+    "link_url",
+    "api_key",
 )
 
 
@@ -55,8 +57,12 @@ def update_source(db: Session, source: Source, **changes: Any) -> Source:
                 raise SourceError("Enter a name.")
             if _name_taken(db, value, source.id):
                 raise SourceError(f"There is already a source called {value}.")
-        if key == "base_url":
+        if key in ("base_url", "link_url"):
             value = value.rstrip("/")
+        if key in ("link_url", "api_key") and not value:
+            value = None
+        if key == "kind" and source.kind in ("watch", "date") and value != source.kind:
+            raise SourceError("A Movies and TV or Date ideas source can't change what it imports.")
         setattr(source, key, value)
     db.commit()
     return source
@@ -74,6 +80,8 @@ def create_source(
     use_proxy: bool = True,
     show_links: bool = True,
     kind: str = "video",
+    link_url: str | None = None,
+    api_key: str | None = None,
 ) -> Source:
     name = name.strip()
     platform = platform.strip().lower()
@@ -93,6 +101,8 @@ def create_source(
         use_proxy=use_proxy,
         show_links=show_links,
         kind=kind,
+        link_url=(link_url or "").strip().rstrip("/") or None,
+        api_key=(api_key or "").strip() or None,
     )
     db.add(source)
     db.commit()

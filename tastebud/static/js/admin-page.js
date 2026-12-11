@@ -16,6 +16,7 @@ const ALL_TABS = [
   ["recipes", "Recipes"],
   ["users", "Users and access"],
   ["sources", "Sources"],
+  ["dates", "Date ideas"],
   ["importer", "Importer"],
   ["storage", "Storage"],
   ["rest", "Time's up"],
@@ -213,6 +214,7 @@ function show() {
   else if (tab === "importer") renderImporter();
   else if (tab === "storage") renderStorage();
   else if (tab === "rest") renderRestMessages();
+  else if (tab === "dates") renderDates();
   else renderUsers();
   window.scrollTo(0, 0);
 }
@@ -1124,7 +1126,57 @@ async function renderSources() {
   );
 }
 
+// Movies and TV (Jellyfin, set in .env) and Date ideas sources: on/off switches and
+// Sync now; plain admins manage these fully (CLAUDE.md section 22).
+function pickSourceCard(s) {
+  const toggle = (on, label, field, onText, offText) =>
+    el(
+      "span",
+      { className: "ap-meta" },
+      switchInput(on, `${s.name}: ${label}`, async (value) => {
+        Object.assign(s, await api("PATCH", `/admin/sources/${s.id}`, { [field]: value }));
+        toast(value ? onText : offText);
+      }),
+      el("span", {}, label),
+    );
+  const sync = el("button", { type: "button", className: "button small primary" }, "Sync now");
+  sync.addEventListener("click", async () => {
+    sync.disabled = true;
+    try {
+      await api("POST", `/admin/sources/${s.id}/sync`);
+      toast("Syncing. New movies and shows appear as it goes; it also runs once a day.");
+    } catch (err) {
+      toast(message(err, "Could not start a sync."));
+    } finally {
+      sync.disabled = false;
+    }
+  });
+  const watch = s.kind === "watch";
+  return el(
+    "div",
+    { className: "ap-row ap-source" },
+    el(
+      "div",
+      { className: "ap-user-head" },
+      el("span", { className: "ap-name" }, s.name),
+      el("span", { className: "badge" }, watch ? "movies and TV" : "date ideas"),
+      toggle(s.is_enabled, "Enabled", "is_enabled", `${s.name} is on.`, `${s.name} is off.`),
+      toggle(s.use_proxy, "Use the proxy", "use_proxy", `${s.name} goes through the proxy.`, `${s.name} connects directly.`),
+      toggle(s.show_links !== false, "Links", "show_links", "Cards link out again.", "Cards don't link out now."),
+    ),
+    watch
+      ? el(
+          "p",
+          { className: "muted small" },
+          `Jellyfin at ${s.base_url}${s.link_url ? `, opened from phones at ${s.link_url}` : ""}. The server and API key are set in .env (JELLYFIN_URL, JELLYFIN_API_KEY, JELLYFIN_LINK_URL). Jellyfin is usually on your network, so leave the proxy off.`,
+        )
+      : el("p", { className: "muted small" }, "Researched with the Claude API and web search. Settings are on the Date ideas tab."),
+    watch ? el("div", {}, sync) : null,
+  );
+}
+
 function sourceCard(s) {
+  if (s.kind === "watch" || s.kind === "date") return pickSourceCard(s);
   const fields = sourceFields(s);
   const error = el("p", { className: "error", role: "alert" });
   const form = el(
@@ -1420,6 +1472,122 @@ function restRow(m, reload) {
     }
   });
   return form;
+}
+
+// --- date ideas (CLAUDE.md section 22; plain admins too) ---------------------------------
+
+async function renderDates() {
+  panel.replaceChildren(el("p", { className: "muted" }, "Loading..."));
+  let data;
+  try {
+    data = await api("GET", "/admin/dates");
+  } catch (err) {
+    panel.replaceChildren(el("p", { className: "error" }, message(err, "Could not load date ideas.")));
+    return;
+  }
+  const s = data.settings;
+  const number = (value, min, max) => el("input", { type: "number", min, max, step: 1, value, required: true });
+  const perRun = number(s.ideas_per_run, 5, 40);
+  const refresh = number(s.refresh_days, 1, 60);
+  const daily = number(s.user_daily, 0, 20);
+  let enabled = s.enabled;
+  const error = el("p", { className: "error", role: "alert" });
+  const form = el(
+    "form",
+    { className: "form ap-panel" },
+    el(
+      "div",
+      { className: "ap-user-head" },
+      switchInput(enabled, "Research date ideas", (on) => {
+        enabled = on;
+      }),
+      el("span", {}, "Research new date ideas"),
+    ),
+    el("label", {}, "Ideas per research run (5 to 40)", perRun),
+    el("label", {}, "Research each area again every (days)", refresh),
+    el("label", {}, "Extra runs when someone runs out, per account per day (0 to 20)", daily),
+    error,
+    el("div", {}, el("button", { type: "submit", className: "button primary" }, "Save")),
+  );
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    try {
+      await api("PUT", "/admin/dates/settings", {
+        enabled,
+        ideas_per_run: Number(perRun.value),
+        refresh_days: Number(refresh.value),
+        user_daily: Number(daily.value),
+      });
+      toast("Saved.");
+      renderDates();
+    } catch (err) {
+      error.textContent = message(err, "Could not save.");
+    }
+  });
+  const ready =
+    data.claude_ready === null
+      ? "Couldn't reach the importer to check the Claude API key."
+      : data.claude_ready
+        ? "The importer has a Claude API key."
+        : "No Claude API key yet: set ANTHROPIC_API_KEY in .env and restart. Until then research runs fail.";
+  const areas = data.areas.map((a) => {
+    const run = el("button", { type: "button", className: "button small" }, "Research now");
+    run.addEventListener("click", async () => {
+      run.disabled = true;
+      try {
+        await api("POST", `/admin/dates/areas/${a.id}/research`);
+        toast(`Researching ${a.place}. It takes a few minutes.`);
+        renderDates();
+      } catch (err) {
+        run.disabled = false;
+        toast(message(err, "Could not start it."));
+      }
+    });
+    const uses = [a.homes ? `${a.homes} home${a.homes === 1 ? "" : "s"}` : null, a.trips ? `${a.trips} trip${a.trips === 1 ? "" : "s"}` : null].filter(Boolean);
+    return el(
+      "div",
+      { className: "ap-row" },
+      el(
+        "div",
+        { className: "ap-user-head" },
+        el("span", { className: "ap-name" }, a.place),
+        el("span", { className: "ap-meta" }, `${formatCount(a.ideas)} ideas, ${uses.join(", ")}`),
+        el("span", { className: "ap-meta" }, a.last_requested_at ? `last researched ${formatDateTime(a.last_requested_at)}` : "not researched yet"),
+        run,
+      ),
+    );
+  });
+  const reasons = { weekly: "regular", more: "ran out", trip: "trip", admin: "by an admin" };
+  const runs = data.runs.map((r) =>
+    el(
+      "div",
+      { className: "ap-row" },
+      el(
+        "div",
+        { className: "ap-user-head" },
+        el("span", {}, formatDateTime(r.requested_at)),
+        el("span", { className: "ap-name" }, r.place || "?"),
+        el("span", { className: "badge" }, reasons[r.reason] || r.reason),
+        r.job_id ? el("span", { className: "ap-meta" }, `job ${r.job_id}`) : null,
+        r.error ? el("span", { className: "error" }, r.error) : null,
+      ),
+    ),
+  );
+  setChildren(
+    panel,
+    el(
+      "p",
+      { className: "muted" },
+      "Date ideas are researched with Claude (claude-opus-5-5) and web search for each account's area and trips: when someone sets their area, regularly after that, when someone runs out, and for every new trip. Each run costs roughly US$0.50 to $1.",
+    ),
+    el("p", { className: "muted small" }, ready),
+    form,
+    el("h2", {}, "Areas"),
+    areas.length ? el("div", { className: "ap-list" }, ...areas) : el("p", { className: "muted" }, "Nobody has set an area or added a trip yet."),
+    el("h2", {}, "Recent research runs"),
+    runs.length ? el("div", { className: "ap-list" }, ...runs) : el("p", { className: "muted" }, "None yet."),
+  );
 }
 
 function renderRestMessages() {

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 
 from app.deps import ContentGate, DbDep, SettingsDep, ViewerDep, obsession_guard
 from app.models import Creator
-from app.services import feed, media, recipes, visibility
+from app.services import feed, media, picks, recipes, visibility
 
 router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[ContentGate])
 
@@ -79,6 +79,19 @@ def avatar_file(
     thumb = media.fallback_avatar_thumb(db, creator.id)
     path = _resolve(settings.media_dir, thumb)
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": FALLBACK_CACHE})
+
+
+@router.get("/pick-thumbs/{pick_id}")
+def pick_thumb_file(
+    pick_id: int, viewer: ViewerDep, db: DbDep, settings: SettingsDep
+) -> FileResponse:
+    """A movie or series poster (or a date idea's picture), for viewers who can see it."""
+    obsession_guard(db, viewer.user, None)
+    pick = picks.viewable_pick(db, viewer.user, pick_id)
+    if pick is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+    path = _resolve(settings.media_dir, pick.thumb_path)
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": CACHE_CONTROL})
 
 
 @router.get("/recipe-thumbs/{recipe_id}")

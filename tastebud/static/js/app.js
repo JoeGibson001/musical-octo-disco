@@ -1,12 +1,15 @@
 // Tastebud front end: wires the player, burger menu and sheets together.
 //
 // Routes live in the URL hash so the back button works:
-//   #/                 the main feed
+//   #/                 the landing page: pick Videos, Recipes, Movies & TV or Date ideas
+//   #/videos           the main video feed
 //   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
 //   #/feed/history     your watched videos (also: disliked)
 //   #/recipes          the recipe card feed (and #/recipes/tag:3 etc. like the videos)
 //   #/recipes/category:3   the recipe feed narrowed to one category (unjudged only)
 //   #/recipes/match:5      recipes you and linked account 5 both like (partner:5: theirs to try)
+//   #/picks/watch          Movies and TV cards; #/picks/date Date ideas (CLAUDE.md section 22)
+//   #/picks/date/trip:4    a trip's date ideas (also liked, disliked, match:5, partner:5)
 
 import { api, ApiError } from "./api.js";
 import { el, formatCount, formatDate, formatDuration, foundByText, richText } from "./format.js";
@@ -31,6 +34,7 @@ import {
 import { captureInstallPrompt, openInstallHelp } from "./install.js";
 import { checkNewMatches, openLinked, showMatch } from "./links.js";
 import { openMenu } from "./menu.js";
+import { PICK_KINDS, PickDeck, openDateSetup, openPickMenu } from "./picks.js";
 import { Player } from "./player.js";
 import { RecipeDeck, capitalise, openCategoryPicker } from "./recipes.js";
 import { fetchMore, openRequests } from "./requests.js";
@@ -249,8 +253,15 @@ $("menu-button").addEventListener("click", () => {
     user: state.user,
     version: state.version,
     items: [
+      { label: "Home", current: state.mode === "home", onSelect: goHome },
       state.videos ? { label: "Videos", current: state.mode === "videos" && !state.filter, onSelect: () => go(null) } : null,
       { label: "Recipes", current: state.mode === "recipes", onSelect: () => goRecipes(null) },
+      state.user
+        ? { label: "Movies & TV", current: state.mode === "picks" && state.pickKind === "watch", onSelect: () => goPicks("watch") }
+        : null,
+      state.user
+        ? { label: "Date ideas", current: state.mode === "picks" && state.pickKind === "date", onSelect: () => goPicks("date") }
+        : null,
       { label: "Search", hint: state.videos ? "Creators and tags" : "Authors and tags", onSelect: openSearchSheet },
       state.user ? { label: "Moods", current: state.filter?.startsWith("mood:"), onSelect: () => openMoods(library) } : null,
       state.user
@@ -265,9 +276,9 @@ $("menu-button").addEventListener("click", () => {
       state.user
         ? {
             label: "Matches",
-            hint: "Compare recipe likes",
+            hint: "What you both like",
             current: /^(match|partner):/.test(state.filter || ""),
-            onSelect: () => openLinked({ openRecipes: openRecipesFiltered, videos: state.videos }),
+            onSelect: () => openLinked({ openRecipes: openRecipesFiltered, openPicks: goPicks, videos: state.videos }),
           }
         : null,
       { label: "Settings", onSelect: () => openSettings() },
@@ -285,7 +296,12 @@ const FILTER = "((?:creator|tag|source|collection|mood):\\d+|search:[a-z0-9,]+|h
 // The recipe feed also takes the linked-account feeds.
 const RECIPE_FILTER = "((?:creator|tag|source|collection|mood|match|partner):\\d+|search:[a-z0-9,]+|history|disliked)";
 
+const PICK_FILTER = "(liked|disliked|(?:match|partner|trip):\\d+)";
+
 function routeFromHash() {
+  if (["", "#", "#/"].includes(location.hash)) return { mode: "home", filter: null, category: null };
+  const picks = location.hash.match(new RegExp(`^#/picks/(watch|date)(?:/${PICK_FILTER})?$`));
+  if (picks) return { mode: "picks", pickKind: picks[1], filter: picks[2] || null, category: null };
   const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${RECIPE_FILTER}|category:(\\d+)))?$`));
   if (recipes) return { mode: "recipes", filter: recipes[1] || null, category: recipes[2] ? Number(recipes[2]) : null };
   const match = location.hash.match(new RegExp(`^#/feed/${FILTER}$`));
@@ -298,11 +314,49 @@ function setHash(hash, isHome) {
 }
 
 function go(filter) {
-  setHash(filter ? `#/feed/${filter}` : "#/", !filter);
+  setHash(filter ? `#/feed/${filter}` : "#/videos", false);
+}
+
+function goHome() {
+  setHash("#/", true);
 }
 
 function goRecipes(filter) {
   setHash(filter ? `#/recipes/${filter}` : "#/recipes", false);
+}
+
+function goPicks(kind, filter = null) {
+  setHash(filter ? `#/picks/${kind}/${filter}` : `#/picks/${kind}`, false);
+}
+
+// Movies and TV, and Date ideas: the top left button says what the cards are and
+// opens a menu (new ones, liked, disliked, trips). Linked-account feeds get the
+// filter chip (with a way back) instead.
+function setPickChip(title = "") {
+  const chip = $("category-chip");
+  const linked = /^(match|partner):/.test(state.filter || "");
+  chip.hidden = linked;
+  chip.classList.toggle("active", Boolean(state.filter));
+  const names = { liked: "Liked", disliked: "Disliked" };
+  $("category-title").textContent = state.filter ? names[state.filter] || title || "Trip" : PICK_KINDS[state.pickKind].label;
+  if (linked) {
+    $("filter-chip").hidden = false;
+    $("filter-title").textContent = title;
+  }
+}
+
+function openDateAreas() {
+  openDateSetup({ onChange: () => pickDeck.start(state.pickKind, state.filter) });
+}
+
+function pickMenu() {
+  openPickMenu({
+    kind: state.pickKind,
+    filter: state.filter,
+    trips: pickDeck.data?.trips || [],
+    onPick: (filter) => goPicks(state.pickKind, filter),
+    onSetup: openDateAreas,
+  });
 }
 
 function setFilterChip(title) {
@@ -327,11 +381,15 @@ function pickCategory() {
   });
 }
 
-$("category-chip").addEventListener("click", pickCategory);
+$("category-chip").addEventListener("click", () => (state.mode === "picks" ? pickMenu() : pickCategory()));
 
 function route() {
   closeOverlay();
-  const { mode, filter, category } = routeFromHash();
+  const { mode, filter, category, pickKind } = routeFromHash();
+  if (mode === "picks" && !state.user) {
+    location.replace("#/recipes");
+    return;
+  }
   // Recipes only (an admin turned videos off for this viewer): every video route
   // goes to the recipe feed.
   if (mode === "videos" && !state.videos) {
@@ -345,10 +403,24 @@ function route() {
   setFilterChip("");
   setCategoryChip("");
   const recipes = mode === "recipes";
-  document.body.classList.toggle("recipe-mode", recipes);
-  $("feed").hidden = recipes;
+  const picks = mode === "picks";
+  const home = mode === "home";
+  document.body.classList.toggle("recipe-mode", recipes || picks || home);
+  document.body.classList.toggle("home-mode", home);
+  $("feed").hidden = recipes || picks || home;
   $("recipes").hidden = !recipes;
-  if (recipes) {
+  $("picks").hidden = !picks;
+  $("home").hidden = !home;
+  if (!picks) pickDeck.stop();
+  if (home) {
+    player.stop();
+    renderHome();
+  } else if (picks) {
+    player.stop();
+    state.pickKind = pickKind;
+    setPickChip();
+    pickDeck.start(pickKind, filter);
+  } else if (recipes) {
     player.stop();
     deck.start(filter, category);
     lookForMatches();
@@ -433,6 +505,7 @@ window.addEventListener("hashchange", route);
 $("filter-chip").addEventListener("click", () => {
   if (history.length > 1 && state.cameFromMain) history.back();
   else if (state.mode === "recipes") goRecipes(null);
+  else if (state.mode === "picks") goPicks(state.pickKind);
   else go(null);
 });
 
@@ -571,6 +644,97 @@ const deck = new RecipeDeck($("recipes"), {
             "Import some",
           )
         : null,
+    );
+  },
+});
+
+// --- the landing page ------------------------------------------------------------------
+//
+// Opens first: a tile for each section this viewer has (CLAUDE.md section 7).
+
+function renderHome() {
+  const tile = (icon, title, text, onClick, cls) =>
+    el(
+      "button",
+      { type: "button", className: `home-tile ${cls}`, onClick },
+      el("span", { className: "home-icon", "aria-hidden": "true" }, icon),
+      el("span", { className: "home-text" }, el("strong", {}, title), el("span", {}, text)),
+    );
+  const tiles = [
+    state.videos ? tile("\u{1F3AC}", "Videos", "Short videos, mostly recipes", () => go(null), "home-videos") : null,
+    tile("\u{1F37D}", "Recipes", "Swipe recipes to cook", () => goRecipes(null), "home-recipes"),
+    state.user ? tile("\u{1F37F}", "Movies & TV", "What to watch together", () => goPicks("watch"), "home-watch") : null,
+    state.user ? tile("\u{1F496}", "Date ideas", "Things to do near you, and away", () => goPicks("date"), "home-date") : null,
+  ].filter(Boolean);
+  $("home").replaceChildren(
+    el(
+      "div",
+      { className: "home" },
+      el("h1", { className: "home-title" }, "Tastebud"),
+      el("p", { className: "home-sub" }, state.user ? `Hi ${state.user.username}. What are we picking?` : "What are we picking?"),
+      el("div", { className: "home-tiles" }, ...tiles),
+      state.user
+        ? null
+        : el(
+            "p",
+            { className: "home-note" },
+            "Log in to swipe, and to pick movies, TV and date ideas with someone. ",
+            el("button", { type: "button", className: "button small primary", onClick: openLogin }, "Log in"),
+          ),
+    ),
+  );
+}
+
+// --- Movies and TV, Date ideas ------------------------------------------------------------
+
+const pickDeck = new PickDeck($("picks"), {
+  onPage: (data) => {
+    if (state.mode === "picks") setPickChip(data.title || "");
+  },
+  onMatch: (item, users) =>
+    showMatch({
+      recipe: item,
+      users,
+      me: state.user.username,
+      openLabel: "Details",
+      placeholder: PICK_KINDS[item.kind].placeholder,
+      onOpen: () => pickDeck.openSheet(item),
+    }),
+  onAdvance: () => slowDown(),
+  emptyMessage: (kind, filter, data) => {
+    if (filter) return filteredEmpty();
+    if (kind === "watch") {
+      return el(
+        "div",
+        {},
+        el("p", {}, "No new movies or shows right now."),
+        el("p", { className: "muted small" }, "Ones you've liked are under Liked (top left)."),
+      );
+    }
+    if (!data?.home && !data?.partner_homes?.length) {
+      return el(
+        "div",
+        {},
+        el("p", {}, "Where are you?"),
+        el("p", { className: "muted small" }, "Tell Tastebud your area and it'll find date ideas near you."),
+        el("button", { type: "button", className: "button primary", onClick: openDateAreas }, "Set your area"),
+      );
+    }
+    if (data?.researching) {
+      return el(
+        "div",
+        {},
+        el("span", { className: "spinner" }),
+        el("p", {}, "Finding date ideas..."),
+        el("p", { className: "muted small" }, "This takes a few minutes. They'll show up here."),
+      );
+    }
+    return el(
+      "div",
+      {},
+      el("p", {}, "That's all the date ideas for now."),
+      el("p", { className: "muted small" }, "More are found every week, or when you run out."),
+      el("button", { type: "button", className: "button", onClick: openDateAreas }, "Your area and trips"),
     );
   },
 });
@@ -847,7 +1011,7 @@ async function logout() {
   }
   setMe({ user: null, version: state.version });
   toast("Logged out.");
-  go(null);
+  goHome();
 }
 
 function toggle(label, hint, checked, onChange) {
@@ -960,6 +1124,15 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "/") {
     event.preventDefault();
     openSearchSheet();
+    return;
+  }
+  if (state.mode === "home") return;
+  if (state.mode === "picks") {
+    const keys = { ArrowRight: () => pickDeck.judge("like"), ArrowLeft: () => pickDeck.judge("dislike"), u: () => pickDeck.undo(), i: () => pickDeck.current && pickDeck.openSheet(pickDeck.current) };
+    if (keys[event.key]) {
+      event.preventDefault();
+      keys[event.key]();
+    }
     return;
   }
   if (state.mode === "recipes") {

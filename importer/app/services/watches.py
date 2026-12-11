@@ -25,12 +25,14 @@ from app.models import (
     JOB_KIND_WATCH,
     JOB_QUEUED,
     JOB_RUNNING,
+    MEDIA_JELLYFIN,
     MEDIA_RECIPE,
     MEDIA_VIDEO,
     ORIGIN_FOLLOW,
     ORIGIN_WATCH,
     SLOT_PENDING,
     WATCH_KINDS,
+    WATCH_MEDIA,
     Cooldown,
     Job,
     ScheduleSlot,
@@ -113,7 +115,7 @@ def create_watch(
         source_id=source_id,
         label=label[:255],
         enabled=enabled,
-        media=media if media in (MEDIA_VIDEO, MEDIA_RECIPE) else MEDIA_VIDEO,
+        media=media if media in WATCH_MEDIA else MEDIA_VIDEO,
         origin=ORIGIN_FOLLOW if origin == ORIGIN_FOLLOW else ORIGIN_WATCH,
         created_at=utcnow(),
     )
@@ -169,7 +171,7 @@ def update_watch(
             watch.initial_done = False
             if source is not None:
                 watch.platform, watch.source_id = source[0] or None, source[1]
-            if media in (MEDIA_VIDEO, MEDIA_RECIPE):
+            if media in WATCH_MEDIA:
                 watch.media = media
     try:
         db.commit()
@@ -198,7 +200,7 @@ def create_watch_job(db: Session, watch: Watch, settings: Settings) -> Job:
     """A job that checks this watch. The first check takes INITIAL_IMPORT_LIMIT videos."""
     if active_job(db, watch.id) is not None:
         raise WatchBusyError("This watch is already being checked.")
-    if watch.media == MEDIA_RECIPE:
+    if watch.media in (MEDIA_RECIPE, MEDIA_JELLYFIN):
         # The recipe runner picks its own limit (whole catalogue first, then new ones).
         limit = None
     else:

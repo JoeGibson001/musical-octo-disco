@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.deps import DbDep, require_importer_token
+from app.deps import DbDep, SettingsDep, require_importer_token
 from app.schemas.media import (
     CreatorAvatarIn,
     CreatorAvatarOut,
@@ -20,8 +20,15 @@ from app.schemas.media import (
     VideoIn,
     VideoRegisteredOut,
 )
+from app.schemas.picks import (
+    PickIn,
+    PickRegisteredOut,
+    PresentIn,
+    PresentOut,
+    SourceCredentialsOut,
+)
 from app.schemas.recipes import RecipeIn, RecipeMetricsBulkIn, RecipeRegisteredOut
-from app.services import media, recipes, sources
+from app.services import jellyfin_source, media, picks, recipes, sources
 
 router = APIRouter(
     prefix="/internal", tags=["internal"], dependencies=[Depends(require_importer_token)]
@@ -38,6 +45,38 @@ def ping() -> dict[str, str]:
 def list_sources(db: DbDep) -> list[SourceOut]:
     """The importer asks before each job whether that source goes through the proxy."""
     return [SourceOut.model_validate(s) for s in sources.list_sources(db)]
+
+
+@router.get("/sources/{platform}/credentials", response_model=SourceCredentialsOut)
+def source_credentials(platform: str, db: DbDep, settings: SettingsDep) -> SourceCredentialsOut:
+    """A Jellyfin server's URL and API key, for a sync (CLAUDE.md section 22)."""
+    source = sources.get_source_by_platform(db, platform)
+    if source is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such source.")
+    return SourceCredentialsOut(
+        platform=source.platform,
+        base_url=source.base_url,
+        link_url=source.link_url or source.base_url,
+        api_key=jellyfin_source.api_key_for(source, settings),
+        use_proxy=source.use_proxy,
+    )
+
+
+@router.post("/picks", response_model=PickRegisteredOut)
+def register_pick(body: PickIn, db: DbDep) -> PickRegisteredOut:
+    """A movie or series (Jellyfin) or a date idea. Idempotent on platform + external_id."""
+    try:
+        pick, created = picks.register_pick(db, body)
+    except media.MediaError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+    return PickRegisteredOut(id=pick.id, created=created)
+
+
+@router.post("/picks/present", response_model=PresentOut)
+def picks_present(body: PresentIn, db: DbDep) -> PresentOut:
+    """Everything a full Jellyfin sync found: the rest of that server's picks go."""
+    gone, back = picks.mark_present(db, body.platform, body.external_ids)
+    return PresentOut(gone=gone, back=back)
 
 
 @router.post("/videos", response_model=VideoRegisteredOut)

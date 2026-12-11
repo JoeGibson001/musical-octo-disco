@@ -51,6 +51,10 @@ class Settings:
     # Token we use to call the importer's API.
     importer_api_token: str = field(default="", repr=False)
     importer_url: str = "http://tastebud-importer:8000"
+    # Movies and TV (CLAUDE.md section 22): a Jellyfin server, set in .env for now.
+    jellyfin_url: str = ""
+    jellyfin_api_key: str = field(default="", repr=False)
+    jellyfin_link_url: str = ""
     cookie_secure: bool = True
     session_days: int = 365
     login_max_failures: int = 5
@@ -84,6 +88,9 @@ class Settings:
             importer_token=_env("IMPORTER_TOKEN"),
             importer_api_token=_env("IMPORTER_API_TOKEN"),
             importer_url=_env("IMPORTER_URL", "http://tastebud-importer:8000"),
+            jellyfin_url=_env("JELLYFIN_URL"),
+            jellyfin_api_key=_env("JELLYFIN_API_KEY"),
+            jellyfin_link_url=_env("JELLYFIN_LINK_URL"),
             cookie_secure=_env_bool("COOKIE_SECURE", True),
             session_days=_env_int("SESSION_DAYS", 365),
             login_max_failures=_env_int("LOGIN_MAX_FAILURES", 5),

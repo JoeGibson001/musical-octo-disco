@@ -58,14 +58,19 @@ def list_sources(db: DbDep, user: RequesterDep) -> list[SourceOut]:
     return [
         SourceOut.model_validate(s)
         for s in sources.list_sources(db)
-        if s.is_enabled and (rule is None or rule.allows(s.id))
+        if s.is_enabled and s.kind in IMPORT_KINDS and (rule is None or rule.allows(s.id))
     ]
+
+
+# Movies and TV and Date ideas sources aren't sites to import links from.
+IMPORT_KINDS = ("video", "recipe")
 
 
 def _site_for(db: DbDep, user: User, url: str) -> Source | None:
     """The source a URL is on. Everyone but super admins needs it to be one they can see."""
     matched = sources.source_for_url(db, url)
-    if not scope.allows(scope.rule(db, user), matched.id if matched else None):
+    blocked = matched is not None and matched.kind not in IMPORT_KINDS
+    if blocked or not scope.allows(scope.rule(db, user), matched.id if matched else None):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, "That URL isn't on a site you can import from."
         )

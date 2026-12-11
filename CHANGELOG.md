@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.54 - 11 Dec 2026
+
+- New landing page: the app opens on tiles for Videos, Recipes, Movies & TV and Date ideas instead of going straight into a feed. The video feed moved to `#/videos`; burger > Home goes back.
+- Movies & TV: movies and series from a Jellyfin server (set in `.env`: `JELLYFIN_URL`, `JELLYFIN_API_KEY`, `JELLYFIN_LINK_URL`) as swipe cards, synced daily or with Sync now on the admin page.
+- Date ideas: researched with the Claude API and web search for your area and your linked accounts' areas, weekly and when you run out. Travel mode: add a trip and get ideas there, events included. Needs `ANTHROPIC_API_KEY` in `.env`.
+- Linked accounts get "It's a match!" and both-like counts for Movies & TV and Date ideas too. Admins (not only super admins) get a Date ideas tab with the research settings, areas and recent runs.
+
 ## 0.1.53 - 11 Dec 2026
 
 - Merging tags keeps a merge rule: later imports of videos and recipes (and admin re-tags) with a merged tag's name get the kept tag. Renaming a tag keeps its old name the same way. The Tags tab shows each tag's rules with a button to remove one.

@@ -89,6 +89,19 @@ class TastebudClient:
         external_id, job_id, kind, label, by, watch_id)."""
         return self._post("/internal/origins", {"items": items})
 
+    def source_credentials(self, platform: str) -> dict[str, Any]:
+        """A Jellyfin source's server URL, link URL and API key."""
+        return self._get(f"/internal/sources/{platform}/credentials")
+
+    def register_pick(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """A movie or series, or a date idea (CLAUDE.md section 22)."""
+        return self._post("/internal/picks", payload)
+
+    def picks_present(self, platform: str, external_ids: list[str]) -> dict[str, Any]:
+        return self._post(
+            "/internal/picks/present", {"platform": platform, "external_ids": external_ids}
+        )
+
     def register_recipe(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._post("/internal/recipes", payload)
 

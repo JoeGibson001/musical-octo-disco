@@ -94,7 +94,7 @@ def test_unreachable_importer(admin_client: TestClient, app: FastAPI) -> None:
 
 def test_sources_list(admin_client: TestClient) -> None:
     sources = admin_client.get("/api/v1/admin/sources").json()
-    assert [s["platform"] for s in sources] == ["youtube"]
+    assert [s["platform"] for s in sources] == ["dateideas", "youtube"]
 
 
 def test_import_rejects_bad_url(admin_client: TestClient) -> None:

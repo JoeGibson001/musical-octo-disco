@@ -660,11 +660,11 @@ function renderHome() {
       el("span", { className: "home-icon", "aria-hidden": "true" }, icon),
       el("span", { className: "home-text" }, el("strong", {}, title), el("span", {}, text)),
     );
-  const tiles = [
-    state.videos ? tile("\u{1F3AC}", "Videos", "Short videos, mostly recipes", () => go(null), "home-videos") : null,
-    tile("\u{1F35D}", "Recipes", "Swipe recipes to cook", () => goRecipes(null), "home-recipes"),
-    state.user ? tile("\u{1F37F}", "Movies & TV", "What to watch together", () => goPicks("watch"), "home-watch") : null,
+  // Spark (Joe, 11 Dec 2026): the cards you swipe with someone; a both-like is a match.
+  const spark = [
     state.user ? tile("\u{1F496}", "Date ideas", "Things to do near you, and away", () => goPicks("date"), "home-date") : null,
+    state.user ? tile("\u{1F37F}", "Movies & TV", "What to watch together", () => goPicks("watch"), "home-watch") : null,
+    tile("\u{1F35D}", "Recipes", "Swipe recipes to cook", () => goRecipes(null), "home-recipes"),
   ].filter(Boolean);
   $("home").replaceChildren(
     el(
@@ -672,7 +672,27 @@ function renderHome() {
       { className: "home" },
       el("h1", { className: "home-title" }, "Tastebud"),
       el("p", { className: "home-sub" }, state.user ? `Hi ${state.user.username}. What are we picking?` : "What are we picking?"),
-      el("div", { className: "home-tiles" }, ...tiles),
+      el(
+        "section",
+        { className: "home-spark", "aria-labelledby": "spark-title" },
+        el("h2", { className: "home-spark-title", id: "spark-title" }, "\u2728 Spark"),
+        el(
+          "p",
+          { className: "home-spark-sub" },
+          state.user
+            ? "Swipe on your own or with someone you've linked. When you both like one, it's a match."
+            : "Swipe with someone and see what you both like.",
+        ),
+        el("div", { className: "home-tiles" }, ...spark),
+      ),
+      // Videos stay separate, below Spark (Joe, 11 Dec 2026).
+      state.videos
+        ? el(
+            "div",
+            { className: "home-tiles home-more" },
+            tile("\u{1F3AC}", "Videos", "Short videos, mostly recipes", () => go(null), "home-videos"),
+          )
+        : null,
       state.user
         ? null
         : el(

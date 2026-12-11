@@ -2,6 +2,10 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.58 - 11 Dec 2026
+
+- Date ideas, Movies & TV and Recipes are now grouped as **Spark** at the top of the landing page, in that order, with Videos separate below.
+
 ## 0.1.57 - 11 Dec 2026
 
 - Claude spending cap: date idea research stops for the month once it would pass the limit, US$5 a month to start (admin page, Date ideas tab, which also shows this month's spend). Each run's cost is worked out from Claude's token and search counts.

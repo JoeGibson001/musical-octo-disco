@@ -2851,6 +2851,31 @@ body.recipe-mode #mute {
   gap: 0.8rem;
 }
 
+.home-spark {
+  margin-top: 0.6rem;
+}
+
+.home-more {
+  margin-top: 1.6rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.home-spark-title {
+  margin: 0;
+  font-size: 1.35rem;
+  background: linear-gradient(90deg, #ffb86b, #ff6f91 55%, #c86bff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.home-spark-sub {
+  margin: 0.2rem 0 0.8rem;
+  color: var(--muted, #aaa);
+  font-size: 0.92rem;
+}
+
 .home-tile {
   display: flex;
   align-items: center;

@@ -662,7 +662,7 @@ function renderHome() {
     );
   const tiles = [
     state.videos ? tile("\u{1F3AC}", "Videos", "Short videos, mostly recipes", () => go(null), "home-videos") : null,
-    tile("\u{1F37D}", "Recipes", "Swipe recipes to cook", () => goRecipes(null), "home-recipes"),
+    tile("\u{1F35D}", "Recipes", "Swipe recipes to cook", () => goRecipes(null), "home-recipes"),
     state.user ? tile("\u{1F37F}", "Movies & TV", "What to watch together", () => goPicks("watch"), "home-watch") : null,
     state.user ? tile("\u{1F496}", "Date ideas", "Things to do near you, and away", () => goPicks("date"), "home-date") : null,
   ].filter(Boolean);

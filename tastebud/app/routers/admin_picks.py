@@ -19,7 +19,13 @@ from app.deps import (
     require_admin,
 )
 from app.models import DateArea, Pick, Source
-from app.schemas.picks import AreaOut, DatesAdminOut, ResearchRunOut, ResearchSettingsIO
+from app.schemas.picks import (
+    AreaOut,
+    DatesAdminOut,
+    ResearchRunOut,
+    ResearchSettingsIO,
+    ResearchSpendOut,
+)
 from app.services import date_ideas, jellyfin_source, picks, scope
 from app.services.importer_client import ImporterError
 
@@ -60,8 +66,14 @@ def sync_source(
 
 
 def _dates_out(db: DbDep, importer: ImporterDep) -> DatesAdminOut:
+    spend = None
     try:
-        claude_ready = bool(importer.status().get("claude", {}).get("ready"))
+        claude = importer.status().get("claude", {})
+        claude_ready = bool(claude.get("ready"))
+        if "spent_month" in claude:
+            spend = ResearchSpendOut(
+                spent=claude["spent_month"], typical_run=claude.get("typical_run", 0)
+            )
     except (ImporterError, AttributeError):
         claude_ready = None
     counts = dict(
@@ -92,6 +104,7 @@ def _dates_out(db: DbDep, importer: ImporterDep) -> DatesAdminOut:
     return DatesAdminOut(
         settings=ResearchSettingsIO(**settings),  # type: ignore[arg-type]
         claude_ready=claude_ready,
+        spend=spend,
         areas=areas,
         runs=runs,
     )

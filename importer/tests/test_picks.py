@@ -280,7 +280,13 @@ def test_research_without_a_key_fails_clearly(factory, settings) -> None:
 
 def test_research_api_and_status(client, auth) -> None:
     status = client.get("/api/status", headers=auth).json()
-    assert status["claude"] == {"ready": False, "model": "claude-opus-5-5"}
+    assert status["claude"] == {
+        "ready": False,
+        "model": "claude-opus-5-5",
+        "spent_month": 0,
+        "typical_run": 1.25,
+        "cap": 5.0,
+    }
     response = client.post(
         "/api/research",
         headers=auth,
@@ -378,3 +384,68 @@ def test_research_falls_back_to_the_page_picture(factory, settings, png_image) -
     (pick,) = tastebud.picks.values()
     assert (settings.media_dir / pick["thumb_path"]).is_file()
     assert "Photos for 1 of 1 idea(s)." in job.log
+
+
+def test_cost_of_a_run() -> None:
+    from app.services.claude_budget import cost_of
+
+    # The first real run: 197,027 input and 9,518 output tokens, 20 searches.
+    cost = cost_of("claude-opus-5-5", input_tokens=197_027, output_tokens=9_518, searches=20)
+    assert round(cost, 2) == 1.18
+    # A model we don't know is costed like the dearest one.
+    assert cost_of("claude-new", input_tokens=1_000_000) == 8.0
+
+
+def _spent(factory, *costs: float) -> None:
+    from app.models import ORIGIN_RESEARCH
+
+    with factory() as db:
+        for cost in costs:
+            db.add(Job(kind="import", media="date", url="u", origin=ORIGIN_RESEARCH, cost_usd=cost))
+        db.commit()
+
+
+def test_monthly_cap(factory, client, auth) -> None:
+    import pytest
+
+    from app.services import claude_budget
+
+    _spent(factory, 1.2, 1.3)
+    with factory() as db:
+        assert claude_budget.month_spend(db) == 2.5
+        claude_budget.check(db, 5)  # 2.50 + 1.25 a run fits in US$5
+        _spent(factory, 1.4)  # 3.90 spent, runs average 1.30: the next could pass US$5
+        with pytest.raises(claude_budget.BudgetError, match=r"US\$3\.90 of US\$5 spent"):
+            claude_budget.check(db, 5)
+        claude_budget.check(db, 10)
+        with pytest.raises(claude_budget.BudgetError):
+            claude_budget.check(db, 0)
+    refused = client.post(
+        "/api/research",
+        headers=auth,
+        json={"area_key": "newtown", "place": "Newtown", "count": 10, "monthly_cap": 5},
+    )
+    assert refused.status_code == 409
+    assert "budget is used" in refused.json()["detail"]
+    assert client.get("/api/status", headers=auth).json()["claude"]["spent_month"] == 3.9
+
+
+def test_research_job_records_its_cost(factory, settings) -> None:
+    def researcher(s):
+        def run(params, write_log):
+            error = date_research.ResearchError("Claude finished without saving any ideas.")
+            error.cost = 0.42
+            raise error
+
+        return run
+
+    runner = jobs.JobRunner(factory, settings, FakeTastebud(), researcher_factory=researcher)
+    with factory() as db:
+        job = jobs.create_research_job(
+            db, {"area_key": "a b", "place": "Somewhere", "count": 5, "avoid": []}
+        )
+    runner.run_job(job.id)
+    with factory() as db:
+        job = db.get(Job, job.id)
+    assert job.status == "failed"
+    assert job.cost_usd == 0.42

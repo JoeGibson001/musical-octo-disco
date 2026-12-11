@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.config import Settings
+from app.services import claude_budget
 from app.services.downloader import LogFn
 
 SAVE_TOOL = "save_date_ideas"
@@ -129,7 +130,9 @@ def prompt(params: dict[str, Any]) -> str:
 
 
 class ResearchError(RuntimeError):
-    pass
+    """A run that went wrong; `cost` is what it had spent by then (US$)."""
+
+    cost: float = 0.0
 
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -227,6 +230,7 @@ class ResearchResult:
     searches: int
     input_tokens: int
     output_tokens: int
+    cost: float = 0.0
 
 
 Researcher = Callable[[dict[str, Any], LogFn], ResearchResult]
@@ -255,7 +259,23 @@ def claude_researcher(settings: Settings) -> Researcher:
             tool_schema(),
         ]
         messages: list[Any] = [{"role": "user", "content": prompt(params)}]
-        searches = input_tokens = output_tokens = 0
+        searches = input_tokens = output_tokens = cache_write = cache_read = 0
+
+        def spent() -> float:
+            return claude_budget.cost_of(
+                settings.claude_model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_write=cache_write,
+                cache_read=cache_read,
+                searches=searches,
+            )
+
+        def fail(message: str) -> ResearchError:
+            error = ResearchError(message)
+            error.cost = spent()
+            return error
+
         nudged = False
         try:
             for _turn in range(MAX_TURNS):
@@ -274,6 +294,8 @@ def claude_researcher(settings: Settings) -> Researcher:
                 usage = message.usage
                 input_tokens += getattr(usage, "input_tokens", 0) or 0
                 output_tokens += getattr(usage, "output_tokens", 0) or 0
+                cache_write += getattr(usage, "cache_creation_input_tokens", 0) or 0
+                cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
                 server = getattr(usage, "server_tool_use", None)
                 searches += getattr(server, "web_search_requests", 0) or 0 if server else 0
                 if message.stop_reason == "refusal":
@@ -292,9 +314,10 @@ def claude_researcher(settings: Settings) -> Researcher:
                     ideas = clean_ideas(saved.input)
                     write_log(
                         f"Claude found {len(ideas)} idea(s) with {searches} web search(es); "
-                        f"{input_tokens} input and {output_tokens} output tokens."
+                        f"{input_tokens} input and {output_tokens} output tokens, "
+                        f"about US${spent():.2f}."
                     )
-                    return ResearchResult(ideas, searches, input_tokens, output_tokens)
+                    return ResearchResult(ideas, searches, input_tokens, output_tokens, spent())
                 messages.append({"role": "assistant", "content": message.content})
                 if message.stop_reason == "pause_turn":
                     write_log("Claude is still researching...")
@@ -308,20 +331,19 @@ def claude_researcher(settings: Settings) -> Researcher:
                         "content": "Now call save_date_ideas with every idea you found.",
                     }
                 )
+        except ResearchError as exc:
+            exc.cost = spent()
+            raise
         except anthropic.AuthenticationError:
-            raise ResearchError(
-                "The Claude API key was refused (check ANTHROPIC_API_KEY)."
-            ) from None
+            raise fail("The Claude API key was refused (check ANTHROPIC_API_KEY).") from None
         except anthropic.PermissionDeniedError:
-            raise ResearchError("The Claude API key can't use this model or web search.") from None
+            raise fail("The Claude API key can't use this model or web search.") from None
         except anthropic.RateLimitError:
-            raise ResearchError("The Claude API is rate limiting us; try again later.") from None
+            raise fail("The Claude API is rate limiting us; try again later.") from None
         except anthropic.APIConnectionError as exc:
-            raise ResearchError(f"Could not reach the Claude API: {type(exc).__name__}") from None
+            raise fail(f"Could not reach the Claude API: {type(exc).__name__}") from None
         except anthropic.APIStatusError as exc:
-            raise ResearchError(
-                f"Claude API error {exc.status_code}: {exc.message[:300]}"
-            ) from None
-        raise ResearchError("Claude finished without saving any ideas.")
+            raise fail(f"Claude API error {exc.status_code}: {exc.message[:300]}") from None
+        raise fail("Claude finished without saving any ideas.")
 
     return run

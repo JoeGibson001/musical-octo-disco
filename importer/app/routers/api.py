@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.deps import DbDep, SettingsDep, require_api_token
 from app.models import Job, ScheduleSlot, Watch
-from app.services import jobs, netguard, plugins, removal, schedule, tools, watches
+from app.services import claude_budget, jobs, netguard, plugins, removal, schedule, tools, watches
+from app.services.pick_jobs import monthly_cap
 
 router = APIRouter(prefix="/api", tags=["api"], dependencies=[Depends(require_api_token)])
 
@@ -58,7 +59,7 @@ class JobDetailOut(JobOut):
 
 
 @router.get("/status")
-def get_status(settings: SettingsDep) -> dict[str, object]:
+def get_status(settings: SettingsDep, db: DbDep) -> dict[str, object]:
     """Versions of the importer and the tools it uses, and its network settings."""
     guard = netguard.active()
     return {
@@ -71,7 +72,13 @@ def get_status(settings: SettingsDep) -> dict[str, object]:
         "doh_urls": list(guard.resolver.urls) if guard else [],
         "blocked_connections": guard.blocked if guard else 0,
         # Date idea research (CLAUDE.md section 22): ready once ANTHROPIC_API_KEY is set.
-        "claude": {"ready": bool(settings.anthropic_api_key), "model": settings.claude_model},
+        "claude": {
+            "ready": bool(settings.anthropic_api_key),
+            "model": settings.claude_model,
+            "spent_month": claude_budget.month_spend(db),
+            "typical_run": claude_budget.typical_run(db),
+            "cap": settings.claude_monthly_cap,
+        },
     }
 
 
@@ -103,11 +110,18 @@ class ResearchIn(BaseModel):
     avoid: list[str] = Field(default=[], max_length=500)
     today: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     requested_by: str | None = Field(default=None, max_length=64)
+    # US$ a month (tastebud's admin setting); None: the importer's CLAUDE_MONTHLY_CAP.
+    monthly_cap: float | None = Field(default=None, ge=0, le=10000)
 
 
 @router.post("/research", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
 def start_research(body: ResearchIn, request: Request, db: DbDep) -> JobOut:
-    job = jobs.create_research_job(db, body.model_dump())
+    params = body.model_dump()
+    try:
+        claude_budget.check(db, monthly_cap(params, request.app.state.settings))
+    except claude_budget.BudgetError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+    job = jobs.create_research_job(db, params)
     request.app.state.runner.submit(job.id)
     return JobOut.model_validate(job)
 

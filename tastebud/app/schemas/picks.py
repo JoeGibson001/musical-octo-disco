@@ -169,8 +169,16 @@ class LinkPicksOut(BaseModel):
 class ResearchSettingsIO(BaseModel):
     enabled: bool | None = None
     ideas_per_run: int | None = None
+    monthly_cap: int | None = None
+    weekly_refresh: bool | None = None
+    more_when_out: bool | None = None
     refresh_days: int | None = None
     user_daily: int | None = None
+
+
+class ResearchSpendOut(BaseModel):
+    spent: float  # US$ this month (Sydney)
+    typical_run: float
 
 
 class AreaOut(BaseModel):
@@ -205,5 +213,6 @@ class ResearchRunOut(BaseModel):
 class DatesAdminOut(BaseModel):
     settings: ResearchSettingsIO
     claude_ready: bool | None  # None: the importer couldn't be asked
+    spend: ResearchSpendOut | None = None
     areas: list[AreaOut]
     runs: list[ResearchRunOut]

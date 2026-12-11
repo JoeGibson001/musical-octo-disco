@@ -52,11 +52,22 @@ AREA = "area"  # someone set an area nobody had researched lately
 class ResearchSettings:
     enabled: bool = True
     ideas_per_run: int = 20
+    # Most a month on Claude research, US$ (the importer refuses runs past it). 0 = none.
+    monthly_cap: int = 5
+    # Off by default (Joe, 11 Dec 2026): each place is researched once, 20 ideas.
+    weekly_refresh: bool = False
+    more_when_out: bool = False
     refresh_days: int = 7
     user_daily: int = 3
 
 
-LIMITS = {"ideas_per_run": (5, 40), "refresh_days": (1, 60), "user_daily": (0, 20)}
+LIMITS = {
+    "ideas_per_run": (5, 40),
+    "monthly_cap": (0, 500),
+    "refresh_days": (1, 60),
+    "user_daily": (0, 20),
+}
+SWITCHES = ("enabled", "weekly_refresh", "more_when_out")
 _PREFIX = "dates."
 
 
@@ -83,7 +94,7 @@ def save_settings(db: Session, **changes: object) -> ResearchSettings:
     for name, value in changes.items():
         if value is None:
             continue
-        if name not in LIMITS and name != "enabled":
+        if name not in LIMITS and name not in SWITCHES:
             raise picks.PickError(f"Unknown setting {name!r}.")
         if isinstance(value, bool):
             stored = "1" if value else "0"
@@ -156,6 +167,7 @@ def _request(
         "avoid": picks.known_titles(db, area.id),
         "today": picks.today().isoformat(),
         "requested_by": user.username if user else None,
+        "monthly_cap": settings.monthly_cap,
     }
     try:
         job = importer.start_research(body)
@@ -185,7 +197,7 @@ def maybe_more(
 ) -> DateResearch | None:
     """Someone is running out of ideas (home area, or a trip): ask for more, within the
     account's daily limit and not while a run for that place is probably still going."""
-    if not available(db):
+    if not available(db) or not get_settings(db).more_when_out:
         return None
     if picks.remaining(db, user, PICK_DATE, trip) >= LOW_WATER:
         return None
@@ -205,13 +217,12 @@ def maybe_more(
 
 
 def for_new_home(db: Session, importer: ImporterClient, user: User) -> DateResearch | None:
-    """A home area nobody has researched lately gets a run straight away."""
+    """A place nobody has ideas for yet gets one run straight away. Someone else setting
+    the same place shares its ideas instead of starting another run."""
     home = picks.home_of(db, user.id)
     if home is None or not available(db):
         return None
-    if _recent(
-        home.area.last_requested_at, timedelta(days=get_settings(db).refresh_days), utcnow()
-    ):
+    if has_ideas(db, home.area_id) or researching(db, home.area_id, home.area.last_requested_at):
         return None
     if runs_today(db, user.id) >= max(1, get_settings(db).user_daily):
         return None
@@ -230,9 +241,9 @@ def for_new_trip(
 def weekly(db: Session, importer: ImporterClient) -> int:
     """Areas someone calls home, and upcoming trips, researched again every refresh_days.
     Run by the background task; returns how many runs it asked for."""
-    if not available(db):
-        return 0
     settings = get_settings(db)
+    if not available(db) or not settings.weekly_refresh:
+        return 0
     now = utcnow()
     gap = timedelta(days=settings.refresh_days)
     count = 0
@@ -291,3 +302,13 @@ def researching(db: Session, area_id: int, since: datetime | None) -> bool:
         .where(Pick.area_id == area_id, Pick.updated_at >= since)
     )
     return not arrived
+
+
+def has_ideas(db: Session, area_id: int) -> bool:
+    return bool(
+        db.scalar(
+            select(func.count())
+            .select_from(Pick)
+            .where(Pick.area_id == area_id, Pick.kind == PICK_DATE)
+        )
+    )

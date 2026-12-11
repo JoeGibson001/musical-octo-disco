@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -110,6 +111,8 @@ class Job(Base):
     log: Mapped[str] = mapped_column(Text, default="")
     # JSON: what a date idea research run is for (place, dates, count, ideas to avoid).
     params: Mapped[str | None] = mapped_column(Text)
+    # What a research run cost in US$ (Claude tokens and web searches), for the monthly cap.
+    cost_usd: Mapped[float | None] = mapped_column(Float)
 
 
 class Download(Base):

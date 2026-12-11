@@ -1488,24 +1488,43 @@ async function renderDates() {
   const s = data.settings;
   const number = (value, min, max) => el("input", { type: "number", min, max, step: 1, value, required: true });
   const perRun = number(s.ideas_per_run, 5, 40);
+  const cap = number(s.monthly_cap, 0, 500);
   const refresh = number(s.refresh_days, 1, 60);
   const daily = number(s.user_daily, 0, 20);
   let enabled = s.enabled;
+  let weekly = s.weekly_refresh;
+  let more = s.more_when_out;
+  const toggle = (on, label, set) =>
+    el(
+      "div",
+      { className: "ap-user-head" },
+      switchInput(on, label, (value) => {
+        set(value);
+      }),
+      el("span", {}, label),
+    );
   const error = el("p", { className: "error", role: "alert" });
   const form = el(
     "form",
     { className: "form ap-panel" },
-    el(
-      "div",
-      { className: "ap-user-head" },
-      switchInput(enabled, "Research date ideas", (on) => {
-        enabled = on;
-      }),
-      el("span", {}, "Research new date ideas"),
-    ),
+    toggle(enabled, "Research new date ideas", (v) => {
+      enabled = v;
+    }),
+    el("label", {}, "Most to spend on Claude a month, US$ (0 to 500; 0 stops all research)", cap),
     el("label", {}, "Ideas per research run (5 to 40)", perRun),
-    el("label", {}, "Research each area again every (days)", refresh),
-    el("label", {}, "Extra runs when someone runs out, per account per day (0 to 20)", daily),
+    el(
+      "p",
+      { className: "muted small" },
+      "Each place is researched once when someone first sets it as their area (people sharing a place share its ideas), and each trip once. The two switches below add more runs.",
+    ),
+    toggle(weekly, "Research each area again regularly", (v) => {
+      weekly = v;
+    }),
+    el("label", {}, "... every (days)", refresh),
+    toggle(more, "Find more when someone runs out", (v) => {
+      more = v;
+    }),
+    el("label", {}, "... at most this many runs per account per day (0 to 20)", daily),
     error,
     el("div", {}, el("button", { type: "submit", className: "button primary" }, "Save")),
   );
@@ -1515,6 +1534,9 @@ async function renderDates() {
     try {
       await api("PUT", "/admin/dates/settings", {
         enabled,
+        weekly_refresh: weekly,
+        more_when_out: more,
+        monthly_cap: Number(cap.value),
         ideas_per_run: Number(perRun.value),
         refresh_days: Number(refresh.value),
         user_daily: Number(daily.value),
@@ -1531,6 +1553,9 @@ async function renderDates() {
       : data.claude_ready
         ? "The importer has a Claude API key."
         : "No Claude API key yet: set ANTHROPIC_API_KEY in .env and restart. Until then research runs fail.";
+  const spend = data.spend
+    ? `This month: US$${data.spend.spent.toFixed(2)} of US$${s.monthly_cap} spent. A run costs about US$${data.spend.typical_run.toFixed(2)}; one that could pass the limit doesn't start.`
+    : null;
   const areas = data.areas.map((a) => {
     const run = el("button", { type: "button", className: "button small" }, "Research now");
     run.addEventListener("click", async () => {
@@ -1579,9 +1604,10 @@ async function renderDates() {
     el(
       "p",
       { className: "muted" },
-      "Date ideas are researched with Claude (claude-opus-5-5) and web search for each account's area and trips: when someone sets their area, regularly after that, when someone runs out, and for every new trip. Each run costs about US$1 to $1.50.",
+      "Date ideas are researched with Claude (claude-opus-5-5) and web search for each account's area and trips: once for each place someone sets as their area, and once for each trip. Each run finds about 20 ideas and costs about US$1 to $1.50.",
     ),
     el("p", { className: "muted small" }, ready),
+    spend ? el("p", {}, spend) : null,
     form,
     el("h2", {}, "Areas"),
     areas.length ? el("div", { className: "ap-list" }, ...areas) : el("p", { className: "muted" }, "Nobody has set an area or added a trip yet."),

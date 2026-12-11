@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db import utcnow
 from app.models import Job
-from app.services import avatars, date_research, jellyfin, metadata, netguard
+from app.services import avatars, claude_budget, date_research, jellyfin, metadata, netguard
 from app.services.downloader import LogFn
 from app.services.tastebud_client import TastebudError
 
@@ -47,6 +47,12 @@ _ATTR = re.compile(r"""([a-zA-Z:_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 
 def default_jellyfin(base_url: str, api_key: str, settings: Settings) -> jellyfin.JellyfinClient:
     return jellyfin.JellyfinClient(base_url, api_key, settings.proxy_url)
+
+
+def monthly_cap(params: dict[str, Any], settings: Settings) -> float:
+    """The cap tastebud sent with the request (its admin setting), else the importer's own."""
+    cap = params.get("monthly_cap")
+    return float(cap) if cap is not None else settings.claude_monthly_cap
 
 
 def is_public_url(url: str) -> bool:
@@ -235,9 +241,19 @@ class PickJobsMixin:
         when = (
             f" for {params['starts_on']} to {params['ends_on']}" if params.get("starts_on") else ""
         )
+        cap = monthly_cap(params, settings)
+        claude_budget.check(db, cap)  # a run queued before the budget ran out
         write_log(f"Researching date ideas in {params['place']}{when}.")
         db.commit()
-        result = self.researcher_factory(settings)(params, write_log)
+        try:
+            result = self.researcher_factory(settings)(params, write_log)
+        except date_research.ResearchError as exc:
+            job.cost_usd = exc.cost
+            db.commit()
+            raise
+        job.cost_usd = result.cost
+        db.commit()
+        write_log(f"This month: US${claude_budget.month_spend(db):.2f} of the US${cap:g} budget.")
         job.found = len(result.ideas)
         photos = 0
         root = self.settings.media_dir

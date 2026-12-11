@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.57 - 11 Dec 2026
+
+- Claude spending cap: date idea research stops for the month once it would pass the limit, US$5 a month to start (admin page, Date ideas tab, which also shows this month's spend). Each run's cost is worked out from Claude's token and search counts.
+- Each place is researched once (about 20 ideas). Someone choosing a place that already has ideas shares them instead of starting another run. The regular refresh and "find more when someone runs out" are now switches on the Date ideas tab, off by default.
+- The Recipes tile on the landing page has a brighter icon.
+
 ## 0.1.56 - 11 Dec 2026
 
 - Date ideas get a photo from the idea's own web page (its preview picture) when Claude didn't find a working one. Those links are only followed to public addresses, never the home network.

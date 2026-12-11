@@ -58,6 +58,8 @@ class Settings:
     # set by Joe in .env) and model.
     anthropic_api_key: str = field(default="", repr=False)
     claude_model: str = "claude-opus-5-5"
+    # Monthly cap on research spend (US$) when tastebud doesn't send one with a request.
+    claude_monthly_cap: float = 5.0
     # Rate-limit cooldown per source; doubles on each repeat.
     cooldown_hours: float = 2.0
     # How often the scheduler looks for due checks.
@@ -116,6 +118,7 @@ class Settings:
             proxy_url=_env("PROXY_URL"),
             anthropic_api_key=_env("ANTHROPIC_API_KEY"),
             claude_model=_env("CLAUDE_MODEL", "claude-opus-5-5") or "claude-opus-5-5",
+            claude_monthly_cap=float(_env("CLAUDE_MONTHLY_CAP", "5") or 5),
             extra_pip_packages=_env("EXTRA_PIP_PACKAGES"),
             doh_urls=tuple(
                 u.strip()

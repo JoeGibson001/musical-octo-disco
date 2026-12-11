@@ -234,17 +234,20 @@ def test_home_area_research_and_shared_pool(
     assert feed(bob, "date")["partner_homes"] == ["Hobart"]
 
 
-def test_running_out_asks_for_more_within_the_daily_limit(
-    bob: TestClient, importer: dict, app: FastAPI
+def test_running_out_asks_for_more_only_when_switched_on(
+    admin_client: TestClient, bob: TestClient, importer: dict, app: FastAPI
 ) -> None:
     bob.put("/api/v1/picks/dates/home", json={"place": "Newtown"}, headers=csrf(bob))
-    assert len(importer["research"]) == 1
-    feed(bob, "date")  # asked just now: not again yet
     assert len(importer["research"]) == 1
     with app.state.sessionmaker() as db:
         area = db.query(DateArea).one()
         area.last_requested_at = utcnow() - timedelta(hours=7)
         db.commit()
+    feed(bob, "date")  # off by default: one run per place
+    assert len(importer["research"]) == 1
+    admin_client.put(
+        "/api/v1/admin/dates/settings", json={"more_when_out": True}, headers=csrf(admin_client)
+    )
     feed(bob, "date")
     assert len(importer["research"]) == 2
     assert importer["research"][1]["requested_by"] == "bob"
@@ -296,6 +299,9 @@ def test_admin_date_settings(admin_client: TestClient, bob: TestClient, importer
     assert data["settings"] == {
         "enabled": True,
         "ideas_per_run": 20,
+        "monthly_cap": 5,
+        "weekly_refresh": False,
+        "more_when_out": False,
         "refresh_days": 7,
         "user_daily": 3,
     }
@@ -339,3 +345,42 @@ def test_poster_needs_a_visible_pick(
         db.get(Pick, pick_id).status = "gone"
         db.commit()
     assert bob.get(f"/media/pick-thumbs/{pick_id}").status_code == 404
+
+
+def test_same_place_is_researched_once(
+    admin_client: TestClient, bob: TestClient, importer: dict, app: FastAPI
+) -> None:
+    bob.put("/api/v1/picks/dates/home", json={"place": "Newtown"}, headers=csrf(bob))
+    assert importer["research"][0]["monthly_cap"] == 5
+    # Someone else picks the same place while it's being researched: no second run.
+    admin_client.put(
+        "/api/v1/picks/dates/home", json={"place": "newtown"}, headers=csrf(admin_client)
+    )
+    assert len(importer["research"]) == 1
+    # ... nor once its ideas are in, however long ago.
+    idea(admin_client, "Pasta night", "newtown")
+    with app.state.sessionmaker() as db:
+        db.query(DateArea).one().last_requested_at = utcnow() - timedelta(days=60)
+        db.commit()
+    admin_client.delete("/api/v1/picks/dates/home", headers=csrf(admin_client))
+    admin_client.put(
+        "/api/v1/picks/dates/home", json={"place": "Newtown"}, headers=csrf(admin_client)
+    )
+    assert len(importer["research"]) == 1
+
+
+def test_no_weekly_refresh_unless_switched_on(
+    admin_client: TestClient, bob: TestClient, importer: dict, app: FastAPI
+) -> None:
+    from app.services import date_ideas
+
+    bob.put("/api/v1/picks/dates/home", json={"place": "Newtown"}, headers=csrf(bob))
+    with app.state.sessionmaker() as db:
+        db.query(DateArea).one().last_requested_at = utcnow() - timedelta(days=30)
+        db.commit()
+        assert date_ideas.weekly(db, app.state.importer) == 0
+    admin_client.put(
+        "/api/v1/admin/dates/settings", json={"weekly_refresh": True}, headers=csrf(admin_client)
+    )
+    with app.state.sessionmaker() as db:
+        assert date_ideas.weekly(db, app.state.importer) == 1

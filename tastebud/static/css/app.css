@@ -189,8 +189,34 @@ a {
 }
 
 .caption-text {
+  display: block;
   min-width: 0;
-  flex: 1;
+}
+
+/* Who made it: tapping it opens the info sheet. */
+.caption-who {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  flex: 0 1 auto;
+  margin-right: auto;
+  padding: 0.2rem 0.4rem 0.2rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.slide.caption-hidden .caption-who {
+  pointer-events: none;
+}
+
+.caption-user {
+  display: block;
 }
 
 /* Experimental Go deeper: a pink border around videos from the mood being let in. */
@@ -500,7 +526,7 @@ a {
 
 /* Press and hold: half speed, with a small badge at the top. */
 .slide.slowed::after {
-  content: "0.5x";
+  content: attr(data-rate);
   position: absolute;
   top: calc(1rem + var(--safe-top));
   left: 50%;
@@ -3069,4 +3095,139 @@ body.recipe-mode #mute {
 .home-note {
   margin-top: 1.25rem;
   color: var(--muted, #aaa);
+}
+
+/* --- a creator's page (#/creator/<id>) -------------------------------------------- */
+
+.creator-page {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.creator {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding-bottom: 2rem;
+}
+
+.creator-spinner {
+  margin: 4rem auto;
+}
+
+.creator-missing {
+  padding-top: 3rem;
+  text-align: center;
+}
+
+.creator-head {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0.4rem 0 0.9rem;
+}
+
+.creator-avatar {
+  width: 4.5rem;
+  height: 4.5rem;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-2);
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+}
+
+.creator-who {
+  min-width: 0;
+}
+
+.creator-name {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.creator-meta,
+.creator-count {
+  margin: 0.15rem 0 0;
+  font-size: 0.9rem;
+}
+
+.creator-count {
+  color: var(--muted, #aaa);
+}
+
+.creator-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.creator-status {
+  min-height: 1.2em;
+  margin: 0.3rem 0 0.6rem;
+}
+
+.creator-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.creator-tile {
+  position: relative;
+  display: block;
+  aspect-ratio: 9 / 16;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: #fff;
+  cursor: pointer;
+}
+
+.creator-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.creator-tile.like {
+  box-shadow: inset 0 0 0 2px rgba(80, 220, 140, 0.8);
+}
+
+.creator-tile.dislike img {
+  opacity: 0.45;
+}
+
+.creator-tile-views,
+.creator-tile-length {
+  position: absolute;
+  bottom: 0.35rem;
+  padding: 0.05rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.creator-tile-views {
+  left: 0.35rem;
+}
+
+.creator-tile-length {
+  right: 0.35rem;
+}
+
+.creator-sentinel {
+  height: 1px;
+}
+
+.creator-end {
+  margin: 1rem 0 0;
+  text-align: center;
 }

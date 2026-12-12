@@ -28,8 +28,11 @@ const SWIPE_VELOCITY = 0.6; // px per ms: a quick flick also commits
 const FLY_OUT_MS = 260;
 const KEEP_MAIN_MS = 60 * 60 * 1000; // the main feed kept aside comes back for an hour
 const GLIDE_RESUME_MS = 1200; // glide starts moving again this long after a hold
-const HOLD_MS = 450; // press and hold this long (without moving) to play at half speed
+// Press and hold this long (without moving): the left half of the screen plays at half
+// speed, the right half at double speed, until you let go.
+const HOLD_MS = 450;
 const SLOW_RATE = 0.5;
+const FAST_RATE = 2;
 
 export class Player {
   /**
@@ -163,6 +166,7 @@ export class Player {
     this.atEnd = false;
     this.nextCursor = null;
     this.filter = filter;
+    this.sort = null;
     this.loading = null;
     this.hideControls();
     this.pauseBadge.classList.remove("show");
@@ -173,6 +177,38 @@ export class Player {
     this.root.scrollTop = 0;
     this.setStatus("loading");
     await this.loadMore(true);
+  }
+
+  /** Start a filtered feed with videos already loaded, on one of them (a creator's
+   * page: tapping a video plays theirs from there, in the page's order). sort: the order
+   * the next pages come in, nextCursor: where they start. */
+  startWith(filter, { items, index = 0, nextCursor = null, sort = null }) {
+    this.keepMain();
+    this.generation += 1;
+    for (const slide of this.slides) this.unload(slide);
+    this.root.replaceChildren();
+    this.items = [];
+    this.slides = [];
+    this.active = -1;
+    this.atEnd = false;
+    this.nextCursor = nextCursor;
+    this.filter = filter;
+    this.sort = sort;
+    this.loading = null;
+    this.hideControls();
+    this.pauseBadge.classList.remove("show");
+    this.seed = Math.floor(Math.random() * 1_000_000_000) + 1;
+    for (const item of items) {
+      const at = this.items.length;
+      this.items.push(item);
+      this.slides.push(this.buildSlide(item, at));
+    }
+    this.root.replaceChildren(...this.slides);
+    this.setStatus(this.nextCursor ? "more" : this.items.length ? "end" : "empty");
+    const start = Math.max(0, Math.min(index, this.slides.length - 1));
+    if (!this.slides[start]) return;
+    this.setActive(start);
+    this.holdPosition(this.slides[start]);
   }
 
   /** Leaving the main feed (for a filtered feed or the recipes): put its videos aside,
@@ -254,6 +290,7 @@ export class Player {
     if (this.filter) {
       params.set("filter", this.filter);
       params.set("seed", this.seed);
+      if (this.sort) params.set("sort", this.sort);
       // "more": an only-new collection, mood or search, paged by exclusion like the main
       // feed. A guest's search also leaves out what they've watched on this device.
       const extra = this.filter.startsWith("search:") ? this.options.extraExclude?.() || [] : [];
@@ -417,9 +454,18 @@ export class Player {
     // Just who made it: profile picture and username (the title is in the info sheet).
     const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : item.source.name;
     const avatar = item.creator?.avatar_url;
-    const caption = el(
-      "div",
-      { className: "caption" },
+    // Tapping who made it opens the info sheet.
+    const who = el(
+      "button",
+      {
+        type: "button",
+        className: "caption-who",
+        "aria-label": `About this video by ${creator}`,
+        onClick: (event) => {
+          event.stopPropagation();
+          this.options.onCaption?.(item);
+        },
+      },
       avatar
         ? el("img", {
             className: "caption-avatar",
@@ -429,9 +475,9 @@ export class Player {
             onError: (e) => e.target.remove(),
           })
         : null,
-      el("div", { className: "caption-text" }, el("div", { className: "caption-user" }, creator)),
-      this.heartButton(item),
+      el("span", { className: "caption-text" }, el("span", { className: "caption-user" }, creator)),
     );
+    const caption = el("div", { className: "caption" }, who, this.heartButton(item));
     const failed = el("div", { className: "slide-message" }, "This video can't be played.");
     const slide = el(
       "section",
@@ -1036,9 +1082,15 @@ export class Player {
       held.holdTimer = setTimeout(() => {
         const video = this.currentVideo;
         if (g !== held || held.axis !== null || !video || video.paused) return;
+        const box = this.root.getBoundingClientRect();
+        const fast = held.x - box.left > box.width / 2;
         held.slowed = video;
-        video.playbackRate = SLOW_RATE;
-        this.slides[this.active]?.classList.add("slowed");
+        video.playbackRate = fast ? FAST_RATE : SLOW_RATE;
+        const slide = this.slides[this.active];
+        if (slide) {
+          slide.dataset.rate = fast ? `${FAST_RATE}x` : `${SLOW_RATE}x`;
+          slide.classList.add("slowed");
+        }
         this.hideControls();
       }, HOLD_MS);
     });

@@ -2,6 +2,12 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.63 - 12 Dec 2026
+
+- Creator pages: tapping a creator opens a page with all of their videos you can see, two wide and newest first. Tap one to play their videos from there. Follow, Fetch more (new videos appear in the grid as they download) and Obsess are on the page.
+- Press and hold the right half of a video to play it at double speed (the left half still plays at half speed).
+- Tapping the creator's picture or name on a video opens its details.
+
 ## 0.1.62 - 12 Dec 2026
 
 - Scrub bar: a faint line along the bottom of each video shows how far through it is; drag along it to move to another part, with the time showing. Press and hold a video to play it at half speed until you let go.

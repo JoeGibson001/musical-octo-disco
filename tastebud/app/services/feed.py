@@ -141,7 +141,16 @@ SORT_OLDEST = "oldest"
 SORT_SHUFFLE = "shuffle"
 SORTS = (SORT_ADDED, SORT_POPULAR, SORT_NEWEST, SORT_OLDEST, SORT_SHUFFLE)
 VIEW_KINDS = ("collection", "mood")
-DEFAULT_SORT = {"collection": SORT_SHUFFLE, "mood": SORT_POPULAR, SEARCH: SORT_POPULAR}
+DEFAULT_SORT = {
+    "collection": SORT_SHUFFLE,
+    "mood": SORT_POPULAR,
+    SEARCH: SORT_POPULAR,
+    "creator": SORT_POPULAR,
+    "tag": SORT_POPULAR,
+    "source": SORT_POPULAR,
+}
+# Creator, tag and source feeds take a sort when asked (the creator page: newest).
+SORTABLE_KINDS = ("creator", "tag", "source")
 _SHUFFLE_MULTIPLIER = 2654435761
 _SHUFFLE_MODULUS = 4294967291
 
@@ -639,6 +648,10 @@ def view_for_filter(
     FeedNotFoundError if it isn't yours."""
     if flt is not None and flt.kind == SEARCH:
         return resolve_view(SEARCH, None, not flt.everything, sort, new_only, seed)
+    if flt is not None and flt.kind in SORTABLE_KINDS:
+        if not sort:
+            return None
+        return resolve_view(flt.kind, None, False, sort, False, seed)
     if flt is None or flt.kind not in VIEW_KINDS:
         return None
     if user is None:

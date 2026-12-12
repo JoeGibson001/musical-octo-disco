@@ -22,16 +22,19 @@ from app.deps import (
 from app.models import ENTITY_CREATOR, Collection, Creator, Mood, Score, Source, Tag, User, Video
 from app.schemas.feed import (
     CreatorFetchOut,
+    CreatorPageOut,
     DeeperOut,
     FavouriteOut,
     FeedOut,
     FollowingNewOut,
     ScoreOut,
+    SourceRef,
     VerdictIn,
     VerdictOut,
     VideoOut,
     ViewIn,
     ViewOut,
+    avatar_url,
     obsession_out,
 )
 from app.schemas.users import LoginIn, MeOut, PasswordChangeIn, UserOut
@@ -41,6 +44,7 @@ from app.services import (
     creator_fetch,
     experiments,
     feed,
+    follows,
     taste,
     users,
     verdicts,
@@ -317,7 +321,10 @@ def get_video(video_id: int, viewer: ViewerDep, db: DbDep) -> VideoOut:
     return out
 
 
-def _creator_or_404(db: DbDep, user: User, creator_id: int) -> Creator:
+def _creator_or_404(db: DbDep, user: User | None, creator_id: int) -> Creator:
+    """A creator this viewer may see: not hidden, from a source they can see (so with
+    videos off, never a video creator). Anyone else's is 404, like one that doesn't
+    exist, so the answer says nothing about it."""
     creator = db.get(Creator, creator_id)
     if (
         creator is None
@@ -327,6 +334,31 @@ def _creator_or_404(db: DbDep, user: User, creator_id: int) -> Creator:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Creator not found.")
     obsession_guard(db, user, creator.id)
     return creator
+
+
+@router.get(
+    "/creators/{creator_id}",
+    response_model=CreatorPageOut,
+    tags=["feed"],
+    dependencies=[ContentGate],
+)
+def get_creator(creator_id: int, viewer: ViewerDep, db: DbDep) -> CreatorPageOut:
+    """A creator's page (their videos come from the feed: filter=creator:<id>&sort=newest)."""
+    user = viewer.user
+    creator = _creator_or_404(db, user, creator_id)
+    source = db.get(Source, creator.source_id)
+    can_follow = bool(user is not None and user.can_request)
+    return CreatorPageOut(
+        id=creator.id,
+        name=creator.name,
+        handle=creator.handle,
+        avatar_url=avatar_url(creator),
+        source=SourceRef(id=source.id, name=source.name, links=False),
+        video_count=feed.creator_video_count(db, user, creator.id),
+        can_fetch=user is not None,
+        can_follow=can_follow,
+        following=follows.is_following(db, user.id, creator.id) if can_follow else None,
+    )
 
 
 @router.post(
@@ -341,7 +373,9 @@ def fetch_creator(
     """Opening a creator's videos: ask the importer for more of them (at most one fetch
     per creator every few minutes, deeper each time). Then poll GET with `after`."""
     creator = _creator_or_404(db, user, creator_id)
-    after = db.scalar(select(func.max(Video.id))) or 0
+    # The newest video the viewer can see (not every video's), to poll from.
+    visible = feed.visible_videos(visibility.rule_for(db, user)).subquery()
+    after = db.scalar(select(func.max(visible.c.id))) or 0
     state = creator_fetch.start(db, user, creator, importer, settings.request_import_limit)
     return CreatorFetchOut(
         status=state.status, after=after, new=state.new, exhausted=state.exhausted

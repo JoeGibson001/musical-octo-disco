@@ -39,6 +39,7 @@ import { PICK_KINDS, PickDeck, openDateSetup, openPickMenu } from "./picks.js";
 import { Player } from "./player.js";
 import { RecipeDeck, capitalise, openCategoryPicker } from "./recipes.js";
 import { fetchMore, openRequests } from "./requests.js";
+import { CreatorPage } from "./creator.js";
 import { closeOverlay, openOverlay, overlayOpen, toast } from "./sheets.js";
 
 const $ = (id) => document.getElementById(id);
@@ -105,6 +106,7 @@ const player = new Player($("feed"), {
   canSwipe: () => Boolean(state.user),
   extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
   onVerdict: (item, value, index) => sendVerdict(item, value, index),
+  onCaption: (item) => openInfo(item),
   favourite: {
     visible: () => Boolean(state.user),
     toggle: (item) => toggleFavourite(item),
@@ -301,6 +303,8 @@ const PICK_FILTER = "(liked|disliked|(?:match|partner|trip):\\d+)";
 
 function routeFromHash() {
   if (["", "#", "#/"].includes(location.hash)) return { mode: "home", filter: null, category: null };
+  const creator = location.hash.match(/^#\/creator\/(\d{1,9})$/);
+  if (creator) return { mode: "creator", filter: null, category: null, creatorId: Number(creator[1]) };
   const picks = location.hash.match(new RegExp(`^#/picks/(watch|date)(?:/${PICK_FILTER})?$`));
   if (picks) return { mode: "picks", pickKind: picks[1], filter: picks[2] || null, category: null };
   const recipes = location.hash.match(new RegExp(`^#/recipes(?:/(?:${RECIPE_FILTER}|category:(\\d+)))?$`));
@@ -317,6 +321,30 @@ function setHash(hash, isHome) {
 function go(filter) {
   setHash(filter ? `#/feed/${filter}` : "#/videos", false);
 }
+
+/** A creator's page: their videos, newest first, with Follow and Fetch more. */
+function openCreator(id) {
+  state.cameFromMain = true;
+  setHash(`#/creator/${id}`, false);
+}
+
+// Tapping a video on a creator's page: their feed, starting there (route() picks it up).
+let pendingStart = null;
+
+const creatorPage = new CreatorPage($("creator"), {
+  title: (text) => {
+    if (state.mode !== "creator") return;
+    $("filter-chip").hidden = false;
+    $("filter-title").textContent = text;
+  },
+  play: (filter, start) => {
+    pendingStart = { filter, ...start };
+    state.cameFromMain = true;
+    go(filter);
+  },
+  canObsess: () => Boolean(state.user && state.videos && canObsess()),
+  obsess: (creator, name) => openObsessionLength(creator, name),
+});
 
 function goHome() {
   setHash("#/", true);
@@ -386,17 +414,23 @@ $("category-chip").addEventListener("click", () => (state.mode === "picks" ? pic
 
 function route() {
   closeOverlay();
-  const { mode, filter, category, pickKind } = routeFromHash();
+  const { mode, filter, category, pickKind, creatorId } = routeFromHash();
   if (mode === "picks" && !state.user) {
     location.replace("#/recipes");
     return;
   }
   // Recipes only (an admin turned videos off for this viewer): every video route
   // goes to the recipe feed.
-  if (mode === "videos" && !state.videos) {
-    location.replace(filter ? `#/recipes/${filter}` : "#/recipes");
+  if ((mode === "videos" || mode === "creator") && !state.videos) {
+    const to = mode === "creator" ? `creator:${creatorId}` : filter;
+    location.replace(to ? `#/recipes/${to}` : "#/recipes");
     return;
   }
+  // Off a creator's page: kept as it was only for playing their videos (and coming back).
+  if (state.mode === "creator" && mode !== "creator") {
+    creatorPage.close(mode === "videos" && filter === `creator:${state.creatorId}`);
+  }
+  state.creatorId = creatorId ?? null;
   state.mode = mode;
   state.filter = filter;
   state.category = category;
@@ -406,14 +440,19 @@ function route() {
   const recipes = mode === "recipes";
   const picks = mode === "picks";
   const home = mode === "home";
-  document.body.classList.toggle("recipe-mode", recipes || picks || home);
+  const creatorMode = mode === "creator";
+  document.body.classList.toggle("recipe-mode", recipes || picks || home || creatorMode);
   document.body.classList.toggle("home-mode", home);
-  $("feed").hidden = recipes || picks || home;
+  $("feed").hidden = recipes || picks || home || creatorMode;
   $("recipes").hidden = !recipes;
   $("picks").hidden = !picks;
   $("home").hidden = !home;
+  $("creator").hidden = !creatorMode;
   if (!picks) pickDeck.stop();
-  if (home) {
+  if (creatorMode) {
+    player.stop();
+    creatorPage.open(creatorId);
+  } else if (home) {
     player.stop();
     renderHome();
   } else if (picks) {
@@ -426,6 +465,15 @@ function route() {
     deck.start(filter, category);
     lookForMatches();
   } else {
+    const start = pendingStart?.filter === filter ? pendingStart : null;
+    pendingStart = null;
+    if (start) {
+      // From a creator's page: the videos it had loaded, from the one tapped (no fetch:
+      // the page has a Fetch more button).
+      player.startWith(filter, { ...start, sort: "newest" });
+      setFilterChip(start.title);
+      return;
+    }
     player.start(filter);
     const creator = filter?.match(/^(?:creator:|search:c)(\d+)(?:,all)?$/);
     if (creator) fetchCreator(filter, Number(creator[1]));
@@ -504,13 +552,18 @@ async function fetchCreator(filter, id) {
 window.addEventListener("hashchange", route);
 
 $("filter-chip").addEventListener("click", () => {
-  if (history.length > 1 && state.cameFromMain) history.back();
+  if (history.length > 1 && (state.cameFromMain || state.mode === "creator")) history.back();
   else if (state.mode === "recipes") goRecipes(null);
   else if (state.mode === "picks") goPicks(state.pickKind);
   else go(null);
 });
 
 function openFiltered(filter) {
+  const creator = filter.match(/^creator:(\d+)$/);
+  if (creator && state.videos) {
+    openCreator(Number(creator[1]));
+    return;
+  }
   state.cameFromMain = !state.filter;
   go(filter);
 }
@@ -808,18 +861,21 @@ document.addEventListener("visibilitychange", () => {
 
 // --- creators and tags -----------------------------------------------------------------
 //
-// Tapping a creator or tag opens a feed of it. Requesters and admins get a choice:
-// that feed, follow the creator (or fetch more of a tag now, or watch it). With
-// experimental features on, a creator can also be made the obsession for a while.
+// Tapping a creator opens their page (creator.js: Follow, Fetch more, Obsess). Tapping a
+// tag opens a feed of it; requesters and admins first get a choice of that feed, fetch
+// more of it now, or watch it.
 
 function openEntity(kind, entity, item) {
+  if (kind === "creator") {
+    openCreator(entity.id);
+    return;
+  }
   const filter = `${kind}:${entity.id}`;
-  const obsess = kind === "creator" && state.videos && canObsess();
-  if (!canRequest() && !obsess) {
+  if (!canRequest()) {
     openFiltered(filter);
     return;
   }
-  const name = kind === "creator" ? `@${entity.handle || entity.name}` : `#${entity.name}`;
+  const name = `#${entity.name}`;
   const source = item.source;
   let overlay = null;
   const action = (label, hint, run) =>
@@ -836,74 +892,18 @@ function openEntity(kind, entity, item) {
       el("span", {}, label),
       el("span", { className: "menu-hint" }, hint),
     );
-  const count = entity.video_count;
-  const everything =
-    count === undefined || count === null
-      ? `Everything in Tastebud from ${name}`
-      : count === 1
-        ? `The 1 video from ${name} in Tastebud`
-        : `All ${formatCount(count)} videos from ${name} in Tastebud`;
-  const show = action("Show videos", everything, () => openFiltered(filter));
-  // Creators are followed (an instant fetch plus a watch, and the Following mood);
-  // tags keep Fetch more and Watch.
-  const body =
-    kind === "creator"
-      ? el(
-          "div",
-          { className: "menu-list entity-actions" },
-          show,
-          canRequest() ? followAction(entity, name, source, () => overlay) : null,
-          obsess
-            ? action("Obsess", `Only ${name} in your feed for a while`, () => openObsessionLength(entity, name))
-            : null,
-        )
-      : el(
-          "div",
-          { className: "menu-list entity-actions" },
-          show,
-          action("Fetch more", `Import the latest from ${source.name} now`, () =>
-            fetchMore({ kind, id: entity.id, source_id: source.id }),
-          ),
-          action("Watch", `Check ${source.name} for new ones every day`, () =>
-            watchEntity({ kind, source_id: source.id, name: entity.name }),
-          ),
-        );
+  const body = el(
+    "div",
+    { className: "menu-list entity-actions" },
+    action("Show videos", `Everything in Tastebud from ${name}`, () => openFiltered(filter)),
+    action("Fetch more", `Import the latest from ${source.name} now`, () =>
+      fetchMore({ kind, id: entity.id, source_id: source.id }),
+    ),
+    action("Watch", `Check ${source.name} for new ones every day`, () =>
+      watchEntity({ kind, source_id: source.id, name: entity.name }),
+    ),
+  );
   overlay = openOverlay({ title: name, body });
-}
-
-/** Follow or Unfollow, once we know which (the button waits for the list). */
-function followAction(creator, name, source, getOverlay) {
-  const label = el("span", {}, "Follow");
-  const hint = el("span", { className: "menu-hint" }, "Checking...");
-  const button = el("button", { type: "button", className: "menu-item", disabled: true }, label, hint);
-  let following = false;
-  api("GET", "/requests/follows")
-    .then((list) => {
-      following = list.some((c) => c.id === creator.id);
-      label.textContent = following ? "Unfollow" : "Follow";
-      hint.textContent = following
-        ? "Stop fetching their new videos and take them out of Following"
-        : `Fetch their latest from ${source.name} now, keep checking for new ones and add them to Following`;
-      button.disabled = false;
-    })
-    .catch(() => {
-      hint.textContent = "Could not check who you follow.";
-    });
-  button.addEventListener("click", async () => {
-    getOverlay()?.close();
-    try {
-      if (following) {
-        await api("DELETE", `/requests/follows/${creator.id}`);
-        toast(`Unfollowed ${name}.`);
-      } else {
-        const result = await api("PUT", `/requests/follows/${creator.id}`);
-        toast(result.note || `Following ${name}. Fetching their latest now.`);
-      }
-    } catch (err) {
-      toast(err instanceof ApiError ? err.message : "Could not change who you follow.");
-    }
-  });
-  return button;
 }
 
 async function watchEntity(body) {

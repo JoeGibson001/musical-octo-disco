@@ -158,6 +158,23 @@ class VideoOut(BaseModel):
         )
 
 
+class CreatorPageOut(BaseModel):
+    """A creator's page: who they are and how many of their videos the viewer can see.
+    Only for creators the viewer can see (else 404), and never a link to the site."""
+
+    id: int
+    name: str
+    handle: str | None
+    avatar_url: str
+    source: SourceRef
+    video_count: int
+    # Signed in: they can ask for more of the creator. Requesters and admins: they can
+    # follow, and following says whether they do (None for everyone else).
+    can_fetch: bool = False
+    can_follow: bool = False
+    following: bool | None = None
+
+
 class CreatorFetchOut(BaseModel):
     """Opening a creator's videos asks the importer for more of them. status: queued,
     running, done or failed (the importer job), recent (one ran a moment ago) or none.

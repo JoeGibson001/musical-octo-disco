@@ -106,7 +106,8 @@ const player = new Player($("feed"), {
   canSwipe: () => Boolean(state.user),
   extraExclude: () => (state.user ? [] : guestWatched.list().slice(-200)),
   onVerdict: (item, value, index) => sendVerdict(item, value, index),
-  onCaption: (item) => openInfo(item),
+  // Who made it: their page (or the info sheet when it has no creator).
+  onCaption: (item) => (item.creator ? openCreator(item.creator.id) : openInfo(item)),
   favourite: {
     visible: () => Boolean(state.user),
     toggle: (item) => toggleFavourite(item),

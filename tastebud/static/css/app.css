@@ -3160,9 +3160,17 @@ body.recipe-mode #mute {
 
 .creator-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 0.5rem;
+}
+
+/* Follow, Fetch more and Obsess share the width of the line. */
+.creator-actions .button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 0.4rem;
+  padding-right: 0.4rem;
+  white-space: nowrap;
 }
 
 .creator-status {
@@ -3172,8 +3180,8 @@ body.recipe-mode #mute {
 
 .creator-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
 }
 
 .creator-tile {
@@ -3207,20 +3215,20 @@ body.recipe-mode #mute {
 .creator-tile-views,
 .creator-tile-length {
   position: absolute;
-  bottom: 0.35rem;
-  padding: 0.05rem 0.35rem;
+  bottom: 0.3rem;
+  padding: 0.05rem 0.3rem;
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.55);
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 600;
 }
 
 .creator-tile-views {
-  left: 0.35rem;
+  left: 0.3rem;
 }
 
 .creator-tile-length {
-  right: 0.35rem;
+  right: 0.3rem;
 }
 
 .creator-sentinel {

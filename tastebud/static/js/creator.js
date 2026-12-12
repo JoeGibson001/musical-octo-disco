@@ -1,5 +1,5 @@
 // The creator page (#/creator/<id>): who they are, and every video of theirs the viewer
-// can see, two thumbnails wide and newest first, loading more as you scroll. Tapping
+// can see, three thumbnails wide and newest first, loading more as you scroll. Tapping
 // one plays their videos from there (the player gets the ones loaded, in this order).
 // Signed in, Fetch more asks the importer for more of them and new ones join the grid
 // as they arrive; requesters and admins can follow them, and with experimental
@@ -99,7 +99,7 @@ export class CreatorPage {
 
   get name() {
     const c = this.page.creator;
-    return c.handle ? `@${c.handle}` : c.name;
+    return c.name || `@${c.handle}`;
   }
 
   render() {

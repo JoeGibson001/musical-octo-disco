@@ -2,6 +2,11 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.64 - 12 Dec 2026
+
+- Creator pages show videos three wide, and Follow, Fetch more and Obsess share the full width of their line.
+- Tapping the creator's picture or name on a video opens their page, and the caption shows their name instead of their @handle.
+
 ## 0.1.63 - 12 Dec 2026
 
 - Creator pages: tapping a creator opens a page with all of their videos you can see, two wide and newest first. Tap one to play their videos from there. Follow, Fetch more (new videos appear in the grid as they download) and Obsess are on the page.

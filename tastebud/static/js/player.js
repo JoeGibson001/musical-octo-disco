@@ -451,16 +451,16 @@ export class Player {
       if (Math.abs(video.currentTime - start) > 0.5) video.currentTime = start;
     });
 
-    // Just who made it: profile picture and username (the title is in the info sheet).
-    const creator = item.creator ? `@${item.creator.handle || item.creator.name}` : item.source.name;
+    // Just who made it: profile picture and name (the title is in the info sheet).
+    const creator = item.creator ? item.creator.name || `@${item.creator.handle}` : item.source.name;
     const avatar = item.creator?.avatar_url;
-    // Tapping who made it opens the info sheet.
+    // Tapping who made it opens their page.
     const who = el(
       "button",
       {
         type: "button",
         className: "caption-who",
-        "aria-label": `About this video by ${creator}`,
+        "aria-label": `${creator}'s videos`,
         onClick: (event) => {
           event.stopPropagation();
           this.options.onCaption?.(item);

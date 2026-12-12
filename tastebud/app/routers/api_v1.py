@@ -25,6 +25,7 @@ from app.schemas.feed import (
     DeeperOut,
     FavouriteOut,
     FeedOut,
+    FollowingNewOut,
     ScoreOut,
     VerdictIn,
     VerdictOut,
@@ -146,7 +147,12 @@ _FILTER_MODELS = {
     "collection": Collection,
     "mood": Mood,
 }
-_HISTORY_TITLES = {"disliked": "Disliked", "history": "History"}
+_HISTORY_TITLES = {
+    "disliked": "Disliked",
+    "history": "History",
+    feed.FOLLOWING: "New from people you follow",
+    feed.LIKE: "More like this",
+}
 
 
 @router.get("/feed", response_model=FeedOut, tags=["feed"], dependencies=[ContentGate])
@@ -169,8 +175,10 @@ def get_feed(
     with exclude = the ids you already have (comma separated).
     Filtered feeds include watched videos; pass next_cursor back for the next page.
     filter = 'creator:<id>', 'tag:<id>', 'source:<id>', 'search:c<id>,t<id>,...' (a creator
-    and/or tags, all on the video; only unwatched unless it ends ',all'), or for logged-in users
-    'collection:<id>', 'mood:<id>', 'disliked' or 'history'.
+    and/or tags, all on the video; only unwatched unless it ends ',all'), 'like:<video id>'
+    (More like this, paged by exclusion), or for logged-in users 'collection:<id>',
+    'mood:<id>', 'disliked', 'history' or 'following' (new from people you follow, paged
+    by exclusion).
     Collections and moods use their stored sort and only-new switch; sort, new_only and
     seed (for shuffle) override them. Only-new feeds page by exclusion (next_cursor
     'more': send exclude like the main feed).
@@ -182,7 +190,7 @@ def get_feed(
         )
     view = None
     try:
-        flt = feed.parse_filter(filter)
+        flt = feed.parse_filter(filter, feed.VIDEO_KINDS)
         rule = visibility.rule_for(db, viewer.user)
         deeper = None
         if flt is None:
@@ -240,6 +248,15 @@ def get_feed(
         sort=view.sort if view else None,
         new_only=view.new_only if view else None,
     )
+
+
+@router.get("/following/new", response_model=FollowingNewOut, tags=["feed"])
+def following_new(user: UserDep, db: DbDep, settings: SettingsDep) -> FollowingNewOut:
+    """How many new videos there are from creators you follow (the landing page shows
+    it; their feed is filter=following)."""
+    if not visibility.rule_for(db, user).videos:
+        return FollowingNewOut(count=0)
+    return FollowingNewOut(count=feed.following_count(db, user, settings))
 
 
 def _obsession_feed(

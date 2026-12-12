@@ -11,7 +11,7 @@
 // where the like / nope swipe lives (Phase 4).
 
 import { api, ApiError } from "./api.js";
-import { el } from "./format.js";
+import { el, formatDuration } from "./format.js";
 import { icons } from "./icons.js";
 
 const PRELOAD_AHEAD = 2;
@@ -28,6 +28,8 @@ const SWIPE_VELOCITY = 0.6; // px per ms: a quick flick also commits
 const FLY_OUT_MS = 260;
 const KEEP_MAIN_MS = 60 * 60 * 1000; // the main feed kept aside comes back for an hour
 const GLIDE_RESUME_MS = 1200; // glide starts moving again this long after a hold
+const HOLD_MS = 450; // press and hold this long (without moving) to play at half speed
+const SLOW_RATE = 0.5;
 
 export class Player {
   /**
@@ -387,8 +389,10 @@ export class Player {
     });
     video.addEventListener("playing", () => slide.classList.remove("failed", "waiting"));
     video.addEventListener("waiting", () => slide.classList.add("waiting"));
+    const scrub = this.buildScrub(video);
     video.addEventListener("timeupdate", () => {
       this.trackProgress(index, video);
+      this.syncScrub(scrub, video);
       // Fast scroll: the clip has played. Gliding, it plays on while it's
       // on screen; held by a tap or a sheet, the clip plays again.
       if (this.clipSeconds() && index === this.active) {
@@ -436,10 +440,87 @@ export class Player {
       el("div", { className: "slide-spinner spinner", "aria-hidden": "true" }),
       failed,
       caption,
+      scrub,
       el("div", { className: "stamp stamp-like", "aria-hidden": "true" }, "LIKE"),
       el("div", { className: "stamp stamp-nope", "aria-hidden": "true" }, "NOPE"),
     );
     return slide;
+  }
+
+  // --- scrub bar ----------------------------------------------------------------
+  //
+  // A thin line along the bottom of each video showing how far through it is. Drag
+  // along it (it has a taller touch area than it looks) to move to another part; the
+  // time shows while you do. Hidden with fast scroll, whose clips are a second or two.
+
+  buildScrub(video) {
+    const fill = el("div", { className: "scrub-fill" });
+    const time = el("div", { className: "scrub-time", "aria-hidden": "true" });
+    const scrub = el(
+      "div",
+      {
+        className: "scrub",
+        role: "slider",
+        "aria-label": "Position in the video",
+        "aria-valuemin": "0",
+        "aria-valuemax": "100",
+        "aria-valuenow": "0",
+      },
+      el("div", { className: "scrub-track" }, fill),
+      time,
+    );
+    let drag = null;
+    const seek = (event, done) => {
+      const duration = video.duration;
+      if (!Number.isFinite(duration) || duration <= 0) return;
+      const box = scrub.getBoundingClientRect();
+      const share = Math.min(1, Math.max(0, (event.clientX - box.left) / (box.width || 1)));
+      const at = Math.min(share * duration, Math.max(duration - 0.05, 0));
+      if (!done && typeof video.fastSeek === "function") video.fastSeek(at);
+      else video.currentTime = at;
+      fill.style.transform = `scaleX(${share})`;
+      time.textContent = `${formatDuration(at)} / ${formatDuration(duration)}`;
+    };
+    scrub.addEventListener("pointerdown", (event) => {
+      if (!event.isPrimary || drag !== null) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      // Not a tap or swipe on the video, and not a scroll.
+      event.stopPropagation();
+      event.preventDefault();
+      drag = event.pointerId;
+      try {
+        scrub.setPointerCapture(event.pointerId);
+      } catch {
+        // Not a live pointer (some browsers): dragging still works while over the bar.
+      }
+      scrub.classList.add("dragging");
+      this.pointerDown = true; // holds auto-scroll, fast scroll and glide
+      this.hideControls();
+      seek(event, false);
+    });
+    scrub.addEventListener("pointermove", (event) => {
+      if (event.pointerId === drag) seek(event, false);
+    });
+    const end = (event, cancelled) => {
+      if (event.pointerId !== drag) return;
+      drag = null;
+      this.pointerDown = false;
+      scrub.classList.remove("dragging");
+      if (!cancelled) seek(event, true);
+      if (video === this.currentVideo && video.paused && !this.userPaused) this.play();
+    };
+    scrub.addEventListener("pointerup", (event) => end(event, false));
+    scrub.addEventListener("pointercancel", (event) => end(event, true));
+    return scrub;
+  }
+
+  syncScrub(scrub, video) {
+    scrub.hidden = Boolean(this.clipSeconds());
+    if (scrub.hidden || scrub.classList.contains("dragging")) return;
+    const duration = video.duration;
+    const share = Number.isFinite(duration) && duration > 0 ? video.currentTime / duration : 0;
+    scrub.firstChild.firstChild.style.transform = `scaleX(${Math.min(1, share)})`;
+    scrub.setAttribute("aria-valuenow", String(Math.round(share * 100)));
   }
 
   /** The heart beside the caption: adds the video to Favourites (or takes it out). */
@@ -951,6 +1032,19 @@ export class Player {
       if (event.target.closest("button, a, input, select, textarea")) return;
       g = { id: event.pointerId, x: event.clientX, y: event.clientY, t: performance.now(), axis: null, dx: 0 };
       this.pointerDown = true;
+      const held = g;
+      held.holdTimer = setTimeout(() => {
+        const video = this.currentVideo;
+        if (g !== held || held.axis !== null || !video || video.paused) return;
+        held.slowed = video;
+        video.playbackRate = SLOW_RATE;
+        this.slides[this.active]?.classList.add("slowed");
+        this.hideControls();
+      }, HOLD_MS);
+    });
+    // A long press would open the browser's menu for the video (save, copy...).
+    this.root.addEventListener("contextmenu", (event) => {
+      if (!event.target.closest("a, input, textarea")) event.preventDefault();
     });
 
     this.root.addEventListener("pointermove", (event) => {
@@ -960,6 +1054,7 @@ export class Player {
       if (g.axis === null && Math.hypot(dx, dy) > AXIS_LOCK_PX) {
         const horizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
         g.axis = horizontal && this.options.canSwipe?.() && this.current ? "x" : "y";
+        if (!g.slowed) clearTimeout(g.holdTimer);
         if (g.axis === "x") {
           this.root.setPointerCapture(event.pointerId);
           this.slides[this.active]?.classList.add("swiping");
@@ -977,6 +1072,13 @@ export class Player {
       const gesture = g;
       g = null;
       this.pointerDown = false;
+      clearTimeout(gesture.holdTimer);
+      if (gesture.slowed) {
+        // Back to normal speed; letting go after a hold isn't a tap.
+        gesture.slowed.playbackRate = 1;
+        for (const slide of this.slides) slide.classList.remove("slowed");
+        if (gesture.axis !== "x") return;
+      }
       if (gesture.axis === "x") {
         const elapsed = Math.max(performance.now() - gesture.t, 1);
         const fast = Math.abs(gesture.dx) / elapsed > SWIPE_VELOCITY && Math.abs(gesture.dx) > 40;

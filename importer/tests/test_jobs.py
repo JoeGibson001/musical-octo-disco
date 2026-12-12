@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import pytest
 from sqlalchemy import select
 
 from app.models import JOB_DONE, JOB_FAILED, Download, Job
@@ -22,6 +23,7 @@ class FakeTastebud:
         self.avatars: list[tuple[str, dict[str, Any]]] = []
         self.fail_register = False
         self.thumbs: list[dict[str, str]] = []
+        self.fingerprints: list[dict[str, str]] = []
 
     def register_video(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self.fail_register:
@@ -39,6 +41,10 @@ class FakeTastebud:
 
     def set_thumbs(self, items: list[dict[str, str]]) -> dict[str, Any]:
         self.thumbs.extend(items)
+        return {"updated": len(items)}
+
+    def set_fingerprints(self, items: list[dict[str, str]]) -> dict[str, Any]:
+        self.fingerprints.extend(items)
         return {"updated": len(items)}
 
 
@@ -146,6 +152,7 @@ def test_import_writes_files_and_registers(factory, settings, h264_clip) -> None
     assert payload["tags"] == ["cooking", "pasta", "italian"]
     assert payload["metrics"]["view_count"] == 1000
     assert payload["published_at"].startswith("2026-12-04")
+    assert len(payload["fingerprint"]) == 48  # three frames' hashes, for spotting reposts
     assert settings.archive_file.read_text().splitlines() == ["youtube a1", "youtube b2"]
 
 
@@ -528,3 +535,57 @@ def test_profile_pictures_backfilled_for_videos_imported_earlier(
 
     _run(factory, fresh)  # already there: nothing more to do
     assert len(tastebud.avatars) == 1
+
+
+def test_dhash_compares_neighbouring_pixels() -> None:
+    from app.services.transcode import TranscodeError, dhash
+
+    rising = bytes(range(9)) * 8  # every pixel darker than the next: all bits 0
+    falling = bytes(range(9, 0, -1)) * 8  # every pixel brighter than the next: all 1
+    assert dhash(rising) == 0
+    assert dhash(falling) == 2**64 - 1
+    with pytest.raises(TranscodeError):
+        dhash(b"short")
+
+
+def test_fingerprint_of_a_clip(h264_clip) -> None:
+    from app.services.transcode import fingerprint
+
+    first = fingerprint(h264_clip)
+    assert len(first) == 48 and int(first, 16) >= 0
+    assert fingerprint(h264_clip) == first  # the same clip, the same fingerprint
+
+
+def test_earlier_downloads_get_fingerprints(factory, settings, h264_clip) -> None:
+    tastebud = FakeTastebud()
+    runner = jobs.JobRunner(
+        factory,
+        settings,
+        tastebud,
+        downloader_factory=lambda s, log: FakeDownloader(h264_clip, ["a1", "b2"]),
+        fingerprinter=lambda path: "",  # as if made before fingerprints existed
+    )
+    _run(factory, runner)
+    assert [p["fingerprint"] for p in tastebud.registered] == [None, None]
+    with factory() as db:
+        for record in db.scalars(select(Download)):
+            record.fingerprint = None  # downloaded before the column existed
+        db.commit()
+
+    made: list[str] = []
+
+    def fake_print(path: Path) -> str:
+        made.append(path.name)
+        return f"{len(made):048x}"
+
+    runner.fingerprinter = fake_print
+    runner.downloader_factory = lambda s, log: FakeDownloader(h264_clip, [])
+    _run(factory, runner)
+    assert sorted(made) == ["a1.mp4", "b2.mp4"]
+    assert sorted(f["external_id"] for f in tastebud.fingerprints) == ["a1", "b2"]
+    with factory() as db:
+        assert all(r.fingerprint_sent for r in db.scalars(select(Download)))
+
+    # Nothing left to do: none made or sent again.
+    _run(factory, runner)
+    assert len(made) == 2 and len(tastebud.fingerprints) == 2

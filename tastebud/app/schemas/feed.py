@@ -188,6 +188,10 @@ class DeeperOut(BaseModel):
     share: float
 
 
+class FollowingNewOut(BaseModel):
+    count: int
+
+
 class FeedOut(BaseModel):
     items: list[VideoOut]
     next_cursor: str | None

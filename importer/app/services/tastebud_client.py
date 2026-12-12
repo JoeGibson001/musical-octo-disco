@@ -84,6 +84,10 @@ class TastebudClient:
         """Thumbnails made for videos that had none (platform, external_id, thumb_path)."""
         return self._post("/internal/thumbs", {"items": items})
 
+    def set_fingerprints(self, items: list[dict[str, str]]) -> dict[str, Any]:
+        """Fingerprints of earlier downloads (platform, external_id, fingerprint)."""
+        return self._post("/internal/fingerprints", {"items": items})
+
     def set_origins(self, items: list[dict[str, Any]]) -> dict[str, Any]:
         """Which job found videos registered before that was recorded (platform,
         external_id, job_id, kind, label, by, watch_id)."""

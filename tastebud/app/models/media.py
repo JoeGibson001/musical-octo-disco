@@ -158,6 +158,10 @@ class Video(Base):
     found_kind: Mapped[str | None] = mapped_column(String(16))
     found_label: Mapped[str | None] = mapped_column(String(1024))
     found_by_user: Mapped[str | None] = mapped_column(String(64))
+    # Reposts (services/reposts.py): the importer's fingerprint of three frames, and the
+    # group of videos that are the same clip (the lowest id in it; None when there's none).
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    repost_group: Mapped[int | None] = mapped_column(Integer, index=True)
 
     source: Mapped[Source] = relationship()
     creator: Mapped[Creator | None] = relationship()

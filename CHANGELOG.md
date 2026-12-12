@@ -2,6 +2,13 @@
 
 All notable changes to Tastebud. Versions follow `VERSION` (semantic versioning).
 
+## 0.1.62 - 12 Dec 2026
+
+- Scrub bar: a faint line along the bottom of each video shows how far through it is; drag along it to move to another part, with the time showing. Press and hold a video to play it at half speed until you let go.
+- More like this: a button in a video's info sheet opens a feed of the videos most like it (shared tags, rarer ones counting for more, and the same creator), ones you haven't watched first.
+- New from people you follow: the landing page shows how many new videos there are from creators you follow (from the last two weeks), and opens a feed of just those, newest first.
+- Reposts: the importer fingerprints every video (three tiny frames) and the same clip uploaded again is shown once in your feeds of unseen videos, and not again after you've seen it. Earlier downloads are fingerprinted 100 at a time as the importer runs jobs.
+
 ## 0.1.61 - 12 Dec 2026
 
 - The play button that shows on a paused video no longer stays in the middle of the screen after leaving the video feed (for example logging out at the end of a timed session).

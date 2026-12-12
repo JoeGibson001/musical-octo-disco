@@ -432,6 +432,91 @@ a {
   color: var(--accent);
 }
 
+/* The scrub bar: a thin line along the bottom of a video, with a taller touch area. */
+.scrub {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: var(--safe-bottom);
+  height: 18px;
+  display: flex;
+  align-items: flex-end;
+  touch-action: none;
+  cursor: pointer;
+  z-index: 2;
+}
+
+.scrub[hidden] {
+  display: none;
+}
+
+.scrub-track {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+  transition: height 0.15s;
+}
+
+.scrub-fill {
+  position: absolute;
+  inset: 0;
+  background: rgba(255, 255, 255, 0.65);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.25s linear;
+}
+
+.scrub.dragging .scrub-track,
+.scrub:hover .scrub-track {
+  height: 6px;
+}
+
+.scrub.dragging .scrub-fill {
+  transition: none;
+  background: #fff;
+}
+
+.scrub-time {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+.scrub.dragging .scrub-time {
+  opacity: 1;
+}
+
+/* Press and hold: half speed, with a small badge at the top. */
+.slide.slowed::after {
+  content: "0.5x";
+  position: absolute;
+  top: calc(1rem + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  font-size: 0.9rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.slide video {
+  -webkit-touch-callout: none;
+}
+
 .pause-badge {
   position: fixed;
   top: 50%;
@@ -2853,6 +2938,49 @@ body.recipe-mode #mute {
 
 .home-spark {
   margin-top: 0.6rem;
+}
+
+.home-following {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-following[hidden] {
+  display: none;
+}
+
+.home-following-count {
+  min-width: 1.9rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: #ff3b6b;
+  color: #fff;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.home-following-go {
+  margin-left: auto;
+  font-size: 1.4rem;
+  line-height: 1;
+  opacity: 0.6;
+}
+
+.info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .home-more {

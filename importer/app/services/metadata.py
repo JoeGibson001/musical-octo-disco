@@ -145,6 +145,8 @@ def build_registration(
         "published_at": published.isoformat() if published else None,
         # Which job found it and why it ran (watch, follow, fetch, import, obsession).
         "found_by": info.get("_tastebud_found_by"),
+        # For spotting reposts (transcode.fingerprint).
+        "fingerprint": info.get("_tastebud_fingerprint") or None,
         "metrics": {
             **metrics_from_info(info),
             "fetched_at": info.get("_tastebud_fetched_at") or datetime.now(UTC).isoformat(),

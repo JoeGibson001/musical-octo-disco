@@ -7,6 +7,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+# Three 64-bit frame hashes as hex (services/reposts.py).
+FINGERPRINT_PATTERN = r"^[0-9a-f]{48}$"
+
 
 def _aware(value: datetime | None) -> datetime | None:
     if value is not None and value.tzinfo is None:
@@ -102,6 +105,8 @@ class VideoIn(BaseModel):
     published_at: datetime | None = None
     metrics: MetricsIn | None = None
     found_by: FoundByIn | None = None
+    # Three frames' difference hashes, for spotting reposts (services/reposts.py).
+    fingerprint: str | None = Field(default=None, pattern=FINGERPRINT_PATTERN)
 
     @field_validator("published_at")
     @classmethod
@@ -132,6 +137,18 @@ class ThumbItemIn(BaseModel):
     platform: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
     external_id: str = Field(min_length=1, max_length=255)
     thumb_path: str = Field(min_length=1, max_length=1024)
+
+
+class FingerprintItemIn(BaseModel):
+    platform: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
+    external_id: str = Field(min_length=1, max_length=255)
+    fingerprint: str = Field(pattern=FINGERPRINT_PATTERN)
+
+
+class FingerprintsIn(BaseModel):
+    """Fingerprints the importer made for videos downloaded before it sent them."""
+
+    items: list[FingerprintItemIn] = Field(max_length=2000)
 
 
 class ThumbsIn(BaseModel):

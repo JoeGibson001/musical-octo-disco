@@ -22,6 +22,7 @@ from app.models import (
 )
 from app.schemas.media import (
     CreatorIn,
+    FingerprintItemIn,
     FoundByIn,
     FoundByItemIn,
     MetricsIn,
@@ -29,7 +30,7 @@ from app.schemas.media import (
     ThumbItemIn,
     VideoIn,
 )
-from app.services import ranking
+from app.services import ranking, reposts
 from app.services.sources import ensure_source, get_source_by_platform
 
 TAG_MAX_LENGTH = 100
@@ -211,9 +212,26 @@ def register_video(db: Session, data: VideoIn) -> tuple[Video, bool]:
         set_found_by(video, data.found_by)
     if data.metrics is not None:
         apply_metrics(db, video, data.metrics)
+    reposts.set_fingerprint(db, video, data.fingerprint)
     db.commit()
     ranking.recompute_popularity(db, [video.source_id])
     return video, created
+
+
+def fill_fingerprints(db: Session, items: list[FingerprintItemIn]) -> int:
+    """Fingerprints for videos registered before the importer sent them."""
+    updated = 0
+    for item in items:
+        video = db.scalar(
+            select(Video).where(
+                Video.platform == item.platform, Video.external_id == item.external_id
+            )
+        )
+        if video is not None and video.fingerprint != item.fingerprint:
+            reposts.set_fingerprint(db, video, item.fingerprint)
+            updated += 1
+    db.commit()
+    return updated
 
 
 def set_found_by(video: Video, found: FoundByIn) -> bool:

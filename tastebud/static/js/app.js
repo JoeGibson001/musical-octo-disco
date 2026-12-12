@@ -4,7 +4,8 @@
 //   #/                 the landing page: pick Videos, Recipes, Movies & TV or Date ideas
 //   #/videos           the main video feed
 //   #/feed/tag:3       a feed filtered by creator, tag, source, collection or mood
-//   #/feed/history     your watched videos (also: disliked)
+//   #/feed/history     your watched videos (also: disliked, following = new from people
+//                      you follow, like:12 = more like video 12)
 //   #/recipes          the recipe card feed (and #/recipes/tag:3 etc. like the videos)
 //   #/recipes/category:3   the recipe feed narrowed to one category (unjudged only)
 //   #/recipes/match:5      recipes you and linked account 5 both like (partner:5: theirs to try)
@@ -292,7 +293,7 @@ $("menu-button").addEventListener("click", () => {
 // --- routing -------------------------------------------------------------------------
 
 // search:c12,t3,t5 = a creator and tags from Search, all of them on it (',all': seen ones too).
-const FILTER = "((?:creator|tag|source|collection|mood):\\d+|search:[a-z0-9,]+|history|disliked)";
+const FILTER = "((?:creator|tag|source|collection|mood|like):\\d+|search:[a-z0-9,]+|history|disliked|following)";
 // The recipe feed also takes the linked-account feeds.
 const RECIPE_FILTER = "((?:creator|tag|source|collection|mood|match|partner):\\d+|search:[a-z0-9,]+|history|disliked)";
 
@@ -653,6 +654,28 @@ const deck = new RecipeDeck($("recipes"), {
 // Opens first: a tile for each section this viewer has (CLAUDE.md section 7).
 
 function renderHome() {
+  // New videos from creators you follow: a button under Videos when there are any.
+  const followingNew = el("button", {
+    type: "button",
+    className: "home-following",
+    hidden: true,
+    onClick: () => openFiltered("following"),
+  });
+  if (state.user && state.videos) {
+    api("GET", "/following/new")
+      .then(({ count }) => {
+        if (!count || !followingNew.isConnected) return;
+        const shown = count > 98 ? "99+" : String(count);
+        followingNew.replaceChildren(
+          el("span", { className: "home-following-count" }, shown),
+          el("span", {}, `new from people you follow`),
+          el("span", { className: "home-following-go", "aria-hidden": "true" }, "\u203A"),
+        );
+        followingNew.setAttribute("aria-label", `${shown} new videos from people you follow`);
+        followingNew.hidden = false;
+      })
+      .catch(() => {});
+  }
   const tile = (icon, title, text, onClick, cls) =>
     el(
       "button",
@@ -691,6 +714,7 @@ function renderHome() {
             "div",
             { className: "home-tiles home-more" },
             tile("\u{1F3AC}", "Videos", "Short videos, mostly recipes", () => go(null), "home-videos"),
+            followingNew,
           )
         : null,
       state.user
@@ -974,10 +998,18 @@ function openInfo(item) {
         )
       : null;
 
+  // More like this: a feed of the videos most like it (shared tags, same creator).
+  const similar = el(
+    "button",
+    { type: "button", className: "button small primary", onClick: () => openFiltered(`like:${item.id}`) },
+    "More like this",
+  );
+
   const body = el(
     "div",
     { className: "info" },
     chips,
+    el("p", { className: "info-actions" }, similar),
     factList,
     item.tags.length ? tags : null,
     item.description ? description : el("p", { className: "muted" }, "No description."),

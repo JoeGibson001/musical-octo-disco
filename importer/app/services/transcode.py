@@ -88,6 +88,45 @@ def finalise_mp4(src: Path, dst: Path) -> ProbeResult:
 
 THUMB_WIDTH = 720
 
+# Reposts: a difference hash of three frames (a quarter, half and three quarters of the
+# way through), so tastebud can tell when the same clip was uploaded again.
+FINGERPRINT_AT = (0.25, 0.5, 0.75)
+_HASH_W, _HASH_H = 9, 8
+
+
+def dhash(pixels: bytes) -> int:
+    """64-bit difference hash of a 9x8 greyscale image (one byte a pixel, row by row):
+    each bit says whether a pixel is brighter than the one to its right."""
+    if len(pixels) != _HASH_W * _HASH_H:
+        raise TranscodeError("The frame for the fingerprint is the wrong size.")
+    value = 0
+    for row in range(_HASH_H):
+        line = pixels[row * _HASH_W : (row + 1) * _HASH_W]
+        for col in range(_HASH_W - 1):
+            value = (value << 1) | (1 if line[col] > line[col + 1] else 0)
+    return value
+
+
+def fingerprint(src: Path) -> str:
+    """Three frames' difference hashes as 48 hex digits. ffmpeg only reads the local
+    file. Raises TranscodeError if a frame can't be taken."""
+    duration = probe(src).duration
+    if not duration or duration <= 0:
+        raise TranscodeError("The video has no length, so no fingerprint.")
+    parts = []
+    for share in FINGERPRINT_AT:
+        cmd = [
+            "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{duration * share:.3f}", "-i", str(src),
+            "-frames:v", "1", "-vf", f"format=gray,scale={_HASH_W}:{_HASH_H}:flags=area",
+            "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+        ]  # fmt: skip
+        result = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+        if result.returncode != 0:
+            err = result.stderr.decode(errors="replace").strip()[:300]
+            raise TranscodeError(f"ffmpeg could not take a frame: {err}")
+        parts.append(f"{dhash(result.stdout):016x}")
+    return "".join(parts)
+
 
 def frame_thumbnail(src: Path, dst: Path) -> None:
     """Save one frame of a local video as a JPEG, for sites that give no thumbnail.

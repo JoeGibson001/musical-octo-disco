@@ -20,6 +20,7 @@ import logging
 import os
 import queue
 import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -74,7 +75,13 @@ from app.services.pick_jobs import (
 from app.services.recipe_jobs import FetcherFactory, RecipeJobsMixin
 from app.services.recipes import YtDlpFetcher
 from app.services.tastebud_client import TastebudClient, TastebudError
-from app.services.transcode import ProbeResult, TranscodeError, finalise_mp4, frame_thumbnail
+from app.services.transcode import (
+    ProbeResult,
+    TranscodeError,
+    finalise_mp4,
+    fingerprint,
+    frame_thumbnail,
+)
 
 log = logging.getLogger(__name__)
 
@@ -90,6 +97,10 @@ DownloaderFactory = Callable[[Settings, LogFn], Downloader]
 Finaliser = Callable[[Path, Path], ProbeResult]
 # Saves one frame of a video (first path) as a JPEG (second path); TranscodeError if not.
 Thumbnailer = Callable[[Path, Path], None]
+# The fingerprint of a local video, for spotting reposts; TranscodeError if not.
+Fingerprinter = Callable[[Path], str]
+# Earlier downloads fingerprinted per video job, until they all have one.
+FINGERPRINT_BACKFILL = 100
 
 
 class _JobLog:
@@ -181,6 +192,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
         downloader_factory: DownloaderFactory = YtDlpDownloader,
         finaliser: Finaliser = finalise_mp4,
         thumbnailer: Thumbnailer = frame_thumbnail,
+        fingerprinter: Fingerprinter = fingerprint,
         fetcher_factory: FetcherFactory = YtDlpFetcher,
         on_restart: Callable[[], None] | None = None,
         jellyfin_factory: JellyfinFactory = default_jellyfin,
@@ -198,6 +210,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
         self.downloader_factory = downloader_factory
         self.finaliser = finaliser
         self.thumbnailer = thumbnailer
+        self.fingerprinter = fingerprinter
         self.fetcher_factory = fetcher_factory
         # Videos imported before frame thumbnails existed get one, once per start.
         self._thumbs_backfilled = False
@@ -384,6 +397,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
         self._retry_unregistered(db, write_log)
         self._backfill_thumbs(db, write_log)
         self._backfill_origins(db, write_log)
+        self._backfill_fingerprints(db, write_log)
         limit = job.max_items or self.settings.default_import_limit
         refresh: list[tuple[Download, dict[str, int | None]]] = []
         already_had: list[Download] = []
@@ -710,6 +724,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
                 info["height"] = probed.height
             if not info.get("duration"):
                 info["duration"] = probed.duration
+            video_print = self._fingerprint(video_path, write_log)
 
             has_thumb = downloaded.thumb_file is not None
             placed.append(root / paths.thumb)
@@ -750,6 +765,8 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
             record.origin_sent = True  # the registration says which job found it
             record.created_at = imported_at
             record.published_at = metadata.published_at(info)
+            record.fingerprint = video_print
+            record.fingerprint_sent = False
             if earlier is None:
                 db.add(record)
             db.commit()
@@ -760,6 +777,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
             info["_tastebud_avatar"] = avatar
             info["_tastebud_fetched_at"] = imported_at.isoformat()
             info["_tastebud_found_by"] = found_by(db, job)
+            info["_tastebud_fingerprint"] = video_print
             payload = metadata.build_registration(
                 info, paths, downloaded.platform, downloaded.external_id
             )
@@ -789,7 +807,67 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
             write_log(f"Saved, but tastebud did not accept it yet (will retry): {exc}")
             return
         record.registered = True
+        if payload.get("fingerprint"):
+            record.fingerprint_sent = True
         db.commit()
+
+    def _fingerprint(self, video: Path, write_log: LogFn) -> str:
+        """The video's fingerprint, or "" (and a log line) when none can be made."""
+        try:
+            return self.fingerprinter(video)
+        except (TranscodeError, OSError, subprocess.SubprocessError) as exc:
+            write_log(f"No fingerprint for {video.name}: {exc}")
+            return ""
+
+    def _backfill_fingerprints(self, db: Session, write_log: LogFn) -> None:
+        """Fingerprints for earlier downloads: FINGERPRINT_BACKFILL more each video job,
+        then every one tastebud doesn't have yet is sent."""
+        root = self.settings.media_dir
+        todo = db.scalars(
+            select(Download)
+            .where(
+                Download.fingerprint.is_(None),
+                Download.status == DOWNLOAD_OK,
+                Download.media == MEDIA_VIDEO,
+            )
+            .order_by(Download.id.desc())
+            .limit(FINGERPRINT_BACKFILL)
+        )
+        made = 0
+        for record in todo:
+            video = root / metadata.media_paths(record.platform, record.external_id).video
+            record.fingerprint = self._fingerprint(video, write_log) if video.is_file() else ""
+            made += 1
+        if made:
+            db.commit()
+        unsent = list(
+            db.scalars(
+                select(Download).where(
+                    Download.fingerprint_sent.is_(False),
+                    Download.registered.is_(True),
+                    Download.fingerprint.is_not(None),
+                    Download.fingerprint != "",
+                    Download.media == MEDIA_VIDEO,
+                    Download.status == DOWNLOAD_OK,
+                )
+            )
+        )
+        for start in range(0, len(unsent), 1000):
+            batch = unsent[start : start + 1000]
+            items = [
+                {"platform": r.platform, "external_id": r.external_id, "fingerprint": r.fingerprint}
+                for r in batch
+            ]
+            try:
+                self.client.set_fingerprints(items)
+            except TastebudError as exc:
+                write_log(f"Tastebud did not take {len(items)} fingerprint(s) yet: {exc}")
+                return
+            for record in batch:
+                record.fingerprint_sent = True
+            db.commit()
+        if made:
+            write_log(f"Fingerprinted {made} earlier video(s), to spot reposts.")
 
     def _make_thumb(self, video: Path, thumb: Path, write_log: LogFn) -> bool:
         try:
@@ -893,6 +971,7 @@ class JobRunner(RecipeJobsMixin, PickJobsMixin):
             info["_tastebud_avatar"] = self._saved_avatar(record.platform, info)
             job = db.get(Job, record.job_id) if record.job_id is not None else None
             info["_tastebud_found_by"] = found_by(db, job)
+            info["_tastebud_fingerprint"] = record.fingerprint or None
             record.origin_sent = True
             payload = metadata.build_registration(info, paths, record.platform, record.external_id)
             self._register(db, record, payload, write_log)

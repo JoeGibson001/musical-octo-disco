@@ -12,6 +12,13 @@ Filtered feeds show watched videos too, paged with an offset cursor:
 - collection: shuffled (or as its settings say)
 - search: a creator and/or tags, all of them on it; only unwatched ones by default
 - disliked, history: most recent first (history = watched videos)
+- like:<video id> (More like this): videos sharing the most (and rarest) tags with it,
+  or its creator, unwatched ones first; paged by exclusion
+- following: unwatched videos from creators you follow, from the last FOLLOW.fresh_days,
+  newest first; paged by exclusion
+
+Feeds of things you haven't seen show a repost (the same clip uploaded again) once,
+and not again after you've seen one of them (services/reposts.py).
 
 Collections, moods, disliked and history belong to a user, so guests can't open
 them. A creator or tag the user hid on the Taste screen leaves the main feed and
@@ -20,11 +27,13 @@ moods, but not their lists or a feed they opened on purpose.
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -35,6 +44,7 @@ from app.models import (
     Collection,
     CollectionItem,
     Creator,
+    Follow,
     Mood,
     Tag,
     User,
@@ -48,6 +58,7 @@ from app.services import (
     follows,
     moods,
     ranking,
+    reposts,
     scoring,
     taste,
     verdicts,
@@ -63,7 +74,20 @@ HISTORY_KINDS = ("disliked", "history")
 # Recipe feeds only: recipes you and a linked account both like, and ones they like
 # that you haven't judged yet (the id is the other user's).
 LINK_KINDS = ("match", "partner")
-PERSONAL_KINDS = ("collection", "mood", *HISTORY_KINDS, *LINK_KINDS)
+# Video feed only: More like this (like:<video id>) and New from people you follow.
+LIKE = "like"
+FOLLOWING = "following"
+VIDEO_KINDS = (LIKE, FOLLOWING)
+NO_ID_KINDS = (*HISTORY_KINDS, FOLLOWING)
+PERSONAL_KINDS = ("collection", "mood", *HISTORY_KINDS, *LINK_KINDS, FOLLOWING)
+# More like this: the videos sharing the most tags with it, plus its creator's most
+# popular, are ranked by how alike they are, with a little popularity.
+LIKE_TAG_CANDIDATES = 300
+LIKE_CREATOR_CANDIDATES = 100
+LIKE_CREATOR_WEIGHT = 0.5  # the same creator counts as half of all its tags
+LIKE_POPULARITY_WEIGHT = 0.25
+# Most new videos from people you follow counted on the landing page.
+FOLLOWING_COUNT_MAX = 99
 PAGE_SIZE = 10
 MAX_PAGE_SIZE = 50
 MAX_EXCLUDE = 500
@@ -98,7 +122,7 @@ class FeedFilter:
     everything: bool = False
 
     def __str__(self) -> str:
-        if self.kind in HISTORY_KINDS:
+        if self.kind in NO_ID_KINDS:
             return self.kind
         if self.kind == SEARCH:
             parts = [f"c{self.id}"] if self.id else []
@@ -177,12 +201,13 @@ def parse_filter(raw: str | None, extra_kinds: tuple[str, ...] = ()) -> FeedFilt
     (the recipe feed: LINK_KINDS)."""
     if not raw:
         return None
-    if raw in HISTORY_KINDS:
+    if raw in HISTORY_KINDS or (raw in NO_ID_KINDS and raw in extra_kinds):
         return FeedFilter(raw, 0)
     kind, _, value = raw.partition(":")
     if kind == SEARCH:
         return _parse_search(raw, value)
-    if kind not in (*ID_KINDS, *extra_kinds) or not value.isdigit() or len(value) > 9:
+    id_kinds = (*ID_KINDS, *(k for k in extra_kinds if k not in NO_ID_KINDS))
+    if kind not in id_kinds or not value.isdigit() or len(value) > 9:
         raise FeedError(f"Unknown filter {raw!r}.")
     return FeedFilter(kind, int(value))
 
@@ -265,12 +290,17 @@ def main_feed(
     if exclude:
         query = query.where(Video.id.not_in(exclude))
 
+    if exclude:
+        query = query.where(reposts.unseen_clause(exclude))
+
     if user is None:
-        rows = list(db.scalars(query.order_by(*_POPULAR_FIRST).limit(limit + 1)))
+        rows = reposts.once(db.scalars(query.order_by(*_POPULAR_FIRST).limit(limit * 2 + 2)))
         return rows[:limit], MORE if len(rows) > limit else None
 
+    watched = verdicts.watched_video_ids(user.id, settings)
     query = query.where(
-        Video.id.not_in(verdicts.watched_video_ids(user.id, settings)),
+        Video.id.not_in(watched),
+        reposts.unseen_clause(watched),
         taste.not_hidden_by(user.id),
     )
     candidates = list(db.scalars(query.order_by(*_POPULAR_FIRST).limit(CANDIDATES)))
@@ -318,8 +348,8 @@ def main_feed(
             )
         return ranking.rank(video.popularity, pref, settings.preference_weight)
 
-    ranked = sorted(candidates, key=lambda v: (-score(v), v.id))
-    more = len(candidates) > limit
+    ranked = reposts.once(sorted(candidates, key=lambda v: (-score(v), v.id)))
+    more = len(ranked) > limit
     if deeper is None:
         return ranked[:limit], MORE if more else None
     mood, share = deeper
@@ -358,6 +388,11 @@ def filtered_feed(
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     if flt.kind in PERSONAL_KINDS and user is None:
         raise FeedNotFoundError
+    if flt.kind == LIKE:
+        return like_feed(db, user, rule, flt.id, settings, exclude or set(), limit)
+    if flt.kind == FOLLOWING:
+        assert user is not None
+        return following_feed(db, user, rule, settings, exclude or set(), limit)
     query = visible_videos(rule)
     order: tuple[Any, ...] = _POPULAR_FIRST
     if view is not None:
@@ -416,14 +451,152 @@ def filtered_feed(
     if view is not None and view.new_only:
         # Guests (search only): what they've watched is in the browser, sent as exclude.
         if user is not None:
-            query = query.where(Video.id.not_in(verdicts.watched_video_ids(user.id, settings)))
+            watched = verdicts.watched_video_ids(user.id, settings)
+            query = query.where(Video.id.not_in(watched), reposts.unseen_clause(watched))
         if exclude:
-            query = query.where(Video.id.not_in(exclude))
-        rows = list(db.scalars(query.order_by(*order).limit(limit + 1)))
+            query = query.where(Video.id.not_in(exclude), reposts.unseen_clause(exclude))
+        rows = reposts.once(db.scalars(query.order_by(*order).limit(limit * 2 + 2)))
         return rows[:limit], MORE if len(rows) > limit else None
     rows = list(db.scalars(query.order_by(*order).offset(offset).limit(limit + 1)))
     next_cursor = str(offset + limit) if len(rows) > limit else None
     return rows[:limit], next_cursor
+
+
+def like_feed(
+    db: Session,
+    user: User | None,
+    rule: visibility.Rule,
+    video_id: int,
+    settings: Settings,
+    exclude: set[int],
+    limit: int = PAGE_SIZE,
+) -> tuple[list[Video], str | None]:
+    """More like this: videos sharing tags with the video (rarer tags count for more) or
+    made by its creator, the most alike first, then by popularity; unwatched ones before
+    watched ones, never disliked ones or reposts of it. Paged by exclusion."""
+    limit = max(1, min(limit, MAX_PAGE_SIZE))
+    video = db.get(Video, video_id)
+    if video is None or video.status != VIDEO_READY or not rule.allows(video.source_id):
+        raise FeedNotFoundError
+    seen = exclude | {video.id}
+    query = visible_videos(rule).where(Video.id.not_in(seen), reposts.unseen_clause(seen))
+    watched: set[int] = set()
+    if user is not None:
+        disliked = select(Verdict.video_id).where(
+            Verdict.user_id == user.id, Verdict.value == DISLIKE
+        )
+        query = query.where(Video.id.not_in(disliked), taste.not_hidden_by(user.id))
+
+    weights = _tag_weights(db, [t.id for t in video.tags if not t.is_hidden])
+    shared: dict[int, float] = {}
+    if weights:
+        total = func.sum(case(weights, value=video_tags.c.tag_id, else_=0.0))
+        shared = {
+            vid: float(score)
+            for vid, score in db.execute(
+                select(video_tags.c.video_id, total)
+                .where(video_tags.c.tag_id.in_(weights), video_tags.c.video_id.not_in(seen))
+                .group_by(video_tags.c.video_id)
+                .order_by(total.desc(), video_tags.c.video_id.desc())
+                .limit(LIKE_TAG_CANDIDATES)
+            )
+        }
+    ids = set(shared)
+    if video.creator_id is not None:
+        ids |= set(
+            db.scalars(
+                select(Video.id)
+                .where(Video.creator_id == video.creator_id, Video.id.not_in(seen))
+                .order_by(*_POPULAR_FIRST)
+                .limit(LIKE_CREATOR_CANDIDATES)
+            )
+        )
+    if not ids:
+        return [], None
+    candidates = list(db.scalars(query.where(Video.id.in_(ids))))
+    if user is not None:
+        watched = set(
+            db.scalars(
+                select(Video.id).where(
+                    Video.id.in_([v.id for v in candidates]),
+                    Video.id.in_(verdicts.watched_video_ids(user.id, settings)),
+                )
+            )
+        )
+    full = sum(weights.values()) or 1.0
+
+    def alike(v: Video) -> float:
+        score = shared.get(v.id, 0.0) / full
+        if video.creator_id is not None and v.creator_id == video.creator_id:
+            score += LIKE_CREATOR_WEIGHT
+        return score + LIKE_POPULARITY_WEIGHT * (v.popularity or 0.0)
+
+    ranked = reposts.once(sorted(candidates, key=lambda v: (v.id in watched, -alike(v), v.id)))
+    return ranked[:limit], MORE if len(ranked) > limit else None
+
+
+def _tag_weights(db: Session, tag_ids: list[int]) -> dict[int, float]:
+    """How much sharing each tag counts: rare tags more than common ones (inverse
+    document frequency over ready videos)."""
+    if not tag_ids:
+        return {}
+    total = db.scalar(select(func.count(Video.id)).where(Video.status == VIDEO_READY)) or 1
+    counts = dict(
+        db.execute(
+            select(video_tags.c.tag_id, func.count())
+            .where(video_tags.c.tag_id.in_(tag_ids))
+            .group_by(video_tags.c.tag_id)
+        ).all()
+    )
+    return {t: math.log(1 + total / max(counts.get(t, 1), 1)) for t in tag_ids}
+
+
+def _following_query(
+    db: Session, user: User, rule: visibility.Rule, settings: Settings
+) -> Select[tuple[Video]]:
+    since = utcnow() - timedelta(days=ranking.FOLLOW.fresh_days)
+    watched = verdicts.watched_video_ids(user.id, settings)
+    return visible_videos(rule).where(
+        Video.creator_id.in_(select(Follow.creator_id).where(Follow.user_id == user.id)),
+        func.coalesce(Video.published_at, Video.imported_at) >= since,
+        Video.id.not_in(watched),
+        reposts.unseen_clause(watched),
+    )
+
+
+def following_feed(
+    db: Session,
+    user: User,
+    rule: visibility.Rule,
+    settings: Settings,
+    exclude: set[int],
+    limit: int = PAGE_SIZE,
+) -> tuple[list[Video], str | None]:
+    """New from people you follow: their unwatched videos from the last
+    FOLLOW.fresh_days, newest first. Paged by exclusion."""
+    limit = max(1, min(limit, MAX_PAGE_SIZE))
+    query = _following_query(db, user, rule, settings)
+    if exclude:
+        query = query.where(Video.id.not_in(exclude), reposts.unseen_clause(exclude))
+    newest = func.coalesce(Video.published_at, Video.imported_at).desc()
+    rows = reposts.once(db.scalars(query.order_by(newest, Video.id.desc()).limit(limit * 2 + 2)))
+    return rows[:limit], MORE if len(rows) > limit else None
+
+
+def following_count(db: Session, user: User, settings: Settings) -> int:
+    """How many new videos from people you follow there are (a repost counts once),
+    at most FOLLOWING_COUNT_MAX."""
+    rule = visibility.rule_for(db, user)
+    query = (
+        _following_query(db, user, rule, settings)
+        .with_only_columns(func.coalesce(Video.repost_group, -Video.id))
+        .distinct()
+        .limit(FOLLOWING_COUNT_MAX + 1)
+    )
+    return min(
+        db.scalar(select(func.count()).select_from(query.subquery())) or 0,
+        FOLLOWING_COUNT_MAX,
+    )
 
 
 def creator_video_count(db: Session, user: User | None, creator_id: int) -> int:

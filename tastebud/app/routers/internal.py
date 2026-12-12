@@ -11,6 +11,7 @@ from app.deps import DbDep, SettingsDep, require_importer_token
 from app.schemas.media import (
     CreatorAvatarIn,
     CreatorAvatarOut,
+    FingerprintsIn,
     MetricsBulkIn,
     MetricsBulkOut,
     OriginsIn,
@@ -112,6 +113,13 @@ def set_thumbs(body: ThumbsIn, db: DbDep) -> ThumbsOut:
     except media.MediaError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
     return ThumbsOut(updated=updated)
+
+
+@router.post("/fingerprints", response_model=ThumbsOut)
+def set_fingerprints(body: FingerprintsIn, db: DbDep) -> ThumbsOut:
+    """Fingerprints (for spotting reposts) of videos registered before the importer
+    sent them with each one."""
+    return ThumbsOut(updated=media.fill_fingerprints(db, body.items))
 
 
 @router.post("/origins", response_model=ThumbsOut)

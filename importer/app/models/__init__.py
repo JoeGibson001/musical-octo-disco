@@ -134,6 +134,10 @@ class Download(Base):
     # True once tastebud knows which job found it (sent with the registration, or later
     # for downloads from before that).
     origin_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Reposts: three frames' hashes (transcode.fingerprint); "" when none could be made.
+    # fingerprint_sent: tastebud has it.
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    fingerprint_sent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # When the source published it; metrics stop being refreshed once it's old.
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
